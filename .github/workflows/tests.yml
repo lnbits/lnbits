@@ -20,6 +20,9 @@ on:
         default: "lnbits"
         type: string
 
+permissions:
+  contents: read
+
 jobs:
   tests:
     runs-on: ${{ inputs.os-version }}
