@@ -1,4 +1,6 @@
+import asyncio
 import struct
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
@@ -16,6 +18,11 @@ from lnbits.utils.electrum import (
     HistoryEntry,
     network_from_name,
 )
+
+
+@pytest.fixture(autouse=True)
+def reset_endpoint_limits(monkeypatch):
+    monkeypatch.setattr(blockexplorer, "_mempool_rate_limits", {}, raising=False)
 
 
 def test_default_provider_matches_enabled_network(settings):
@@ -382,64 +389,148 @@ async def test_mempool_pending_limit_does_not_drop_cached_transactions(
 
 
 @pytest.mark.parametrize(
-    ("retry_after", "attempt", "expected"),
+    ("retry_after", "backoff", "expected"),
     [
-        ("2", 0, 2),
-        ("3600", 3, blockexplorer.MAX_RATE_LIMIT_WAIT),
-        ("soon", 0, blockexplorer.RATE_LIMIT_BACKOFF),
-        ("\u00b2", 0, blockexplorer.RATE_LIMIT_BACKOFF),
-        (None, 2, blockexplorer.RATE_LIMIT_BACKOFF * 4),
+        ("2", 5, 2),
+        ("3600", 5, blockexplorer.MAX_RATE_LIMIT_WAIT),
+        ("soon", 5, blockexplorer.RATE_LIMIT_BACKOFF),
+        ("\u00b2", 5, blockexplorer.RATE_LIMIT_BACKOFF),
+        (None, 20, blockexplorer.RATE_LIMIT_BACKOFF * 4),
     ],
 )
-def test_rate_limit_wait_is_bounded(retry_after, attempt, expected):
-    assert blockexplorer._rate_limit_wait(retry_after, attempt) == expected
+def test_rate_limit_wait_is_bounded(retry_after, backoff, expected):
+    assert blockexplorer._rate_limit_wait(retry_after, backoff) == expected
 
 
 @pytest.mark.anyio
-async def test_mempool_rate_limit_backs_off_then_retries(monkeypatch):
-    statuses = [429, 429, 200]
-    sleeps = []
-
-    async def sleep(seconds):
-        sleeps.append(seconds)
+async def test_mempool_cooldown_is_shared_and_recovers(monkeypatch):
+    now = 1000
+    statuses = [429, 429, 200, 429]
+    requests = []
+    sleep = AsyncMock()
 
     def respond(request):
+        requests.append(request)
         return httpx.Response(statuses.pop(0), json={"fastestFee": 1})
 
     monkeypatch.setattr(blockexplorer.asyncio, "sleep", sleep)
-    client = httpx.AsyncClient(
-        base_url="https://mempool.space/", transport=httpx.MockTransport(respond)
+    monkeypatch.setattr(blockexplorer, "monotonic", lambda: now, raising=False)
+
+    async def fees(endpoint="https://mempool.space", network="Mainnet"):
+        client = httpx.AsyncClient(
+            base_url=endpoint + "/", transport=httpx.MockTransport(respond)
+        )
+        async with blockexplorer.MempoolExplorer(
+            OnchainConfig(mempool_endpoint=endpoint), network, client
+        ) as provider:
+            return await provider.fees()
+
+    with pytest.raises(blockexplorer.ExplorerRateLimitedError):
+        await fees()
+    now += 4
+    with pytest.raises(blockexplorer.ExplorerRateLimitedError):
+        await fees("https://mempool.space/", "Testnet4")
+    assert len(requests) == 1
+    now += 1
+    with pytest.raises(blockexplorer.ExplorerRateLimitedError):
+        await fees()
+    now += 9
+    with pytest.raises(blockexplorer.ExplorerRateLimitedError):
+        await fees()
+    assert len(requests) == 2
+    now += 1
+    assert await fees() == {"fastestFee": 1}
+    with pytest.raises(blockexplorer.ExplorerRateLimitedError):
+        await fees()
+    assert (
+        blockexplorer._mempool_rate_limits["https://mempool.space"].retry_at == now + 5
     )
-    async with blockexplorer.MempoolExplorer(
-        OnchainConfig(), "Mainnet", client
-    ) as provider:
-        assert await provider.fees() == {"fastestFee": 1}
-    assert sleeps == [
-        blockexplorer.RATE_LIMIT_BACKOFF,
-        blockexplorer.RATE_LIMIT_BACKOFF * 2,
-    ]
+    sleep.assert_not_awaited()
 
 
 @pytest.mark.anyio
-async def test_mempool_rate_limit_stops_after_retries(monkeypatch):
-    attempts = []
-    sleeps = []
+async def test_mempool_concurrent_requests_share_retry_after(monkeypatch):
+    now = 1000
+    requests = []
+    started = asyncio.Event()
+    release = asyncio.Event()
+    second_started = asyncio.Event()
 
-    async def sleep(seconds):
-        sleeps.append(seconds)
+    async def respond(request):
+        requests.append(request)
+        started.set()
+        await release.wait()
+        return httpx.Response(429, headers={"Retry-After": "30"})
+
+    monkeypatch.setattr(blockexplorer, "monotonic", lambda: now, raising=False)
+    monkeypatch.setattr(blockexplorer.asyncio, "sleep", AsyncMock())
+
+    async def fees(second=False):
+        client = httpx.AsyncClient(
+            base_url="https://mempool.space/", transport=httpx.MockTransport(respond)
+        )
+        async with blockexplorer.MempoolExplorer(
+            OnchainConfig(), "Mainnet", client
+        ) as provider:
+            if second:
+                second_started.set()
+            return await provider.fees()
+
+    first = asyncio.create_task(fees())
+    await started.wait()
+    second = asyncio.create_task(fees(second=True))
+    await second_started.wait()
+    release.set()
+    results = await asyncio.gather(first, second, return_exceptions=True)
+    assert all(isinstance(r, blockexplorer.ExplorerRateLimitedError) for r in results)
+    assert len(requests) == 1
+    now += 29
+    with pytest.raises(blockexplorer.ExplorerRateLimitedError):
+        await fees()
+    assert len(requests) == 1
+    now += 1
+    with pytest.raises(blockexplorer.ExplorerRateLimitedError):
+        await fees()
+    assert len(requests) == 2
+
+
+@pytest.mark.anyio
+async def test_rate_limited_endpoint_does_not_block_other_explorers(
+    settings, monkeypatch
+):
+    requests = []
+    sleep = AsyncMock()
 
     def respond(request):
-        attempts.append(request)
-        return httpx.Response(429, headers={"Retry-After": "1"}, json={})
+        requests.append(request)
+        return httpx.Response(
+            429 if request.url.host == "mempool.space" else 200,
+            json={"fastestFee": 1},
+        )
 
     monkeypatch.setattr(blockexplorer.asyncio, "sleep", sleep)
-    client = httpx.AsyncClient(
-        base_url="https://mempool.space/", transport=httpx.MockTransport(respond)
-    )
-    async with blockexplorer.MempoolExplorer(
-        OnchainConfig(), "Mainnet", client
-    ) as provider:
-        with pytest.raises(blockexplorer.ExplorerRateLimitedError, match="rate limit"):
-            await provider.fees()
-    assert len(attempts) == blockexplorer.RATE_LIMIT_RETRIES + 1
-    assert sleeps == [1] * blockexplorer.RATE_LIMIT_RETRIES
+    settings.lnbits_onchain_explorer_urls = [
+        "https://mempool.space",
+        "https://other.example",
+    ]
+    for endpoint in settings.lnbits_onchain_explorer_urls:
+        client = httpx.AsyncClient(
+            base_url=endpoint + "/", transport=httpx.MockTransport(respond)
+        )
+        async with blockexplorer.MempoolExplorer(
+            OnchainConfig(mempool_endpoint=endpoint), "Mainnet", client
+        ) as provider:
+            if endpoint == "https://mempool.space":
+                with pytest.raises(blockexplorer.ExplorerRateLimitedError):
+                    await provider.fees()
+            else:
+                assert await provider.fees() == {"fastestFee": 1}
+    settings.lnbits_blockexplorer_enabled = True
+    settings.lnbits_blockexplorer_network = "main"
+    local = SimpleNamespace(broadcast=AsyncMock(return_value="local-tx"))
+    monkeypatch.setattr(blockexplorer, "_client", lambda: local)
+    provider = blockexplorer.explorer_client(OnchainConfig(), "Mainnet")
+    assert isinstance(provider, blockexplorer.LnbitsExplorer)
+    assert await provider.broadcast("raw") == "local-tx"
+    assert len(requests) == 2
+    sleep.assert_not_awaited()
