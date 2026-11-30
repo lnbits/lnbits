@@ -416,11 +416,13 @@ window.PageWallet = {
         })
     },
     lnurlScan() {
+      const decodeId = this.parse.decodeId
       LNbits.api
         .request('POST', '/api/v1/lnurlscan', this.g.wallet.adminkey, {
           lnurl: this.parse.data.request
         })
         .then(response => {
+          if (decodeId !== this.parse.decodeId) return
           const data = response.data
           if (data.status === 'ERROR') {
             Quasar.Notify.create({
@@ -465,10 +467,14 @@ window.PageWallet = {
           }
         })
         .catch(err => {
-          LNbits.utils.notifyApiError(err)
+          if (decodeId === this.parse.decodeId) LNbits.utils.notifyApiError(err)
         })
     },
     decodeQR(val) {
+      if (this.parse.sending) return
+      this.parse.decodeId++
+      this.parse.decoding = false
+      this.showParseDialog()
       this.parse.data.request = val
       this.decodeRequest()
       this.parse.camera.show = false
