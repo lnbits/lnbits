@@ -26,7 +26,6 @@ window.PageExtensions = {
       selectedExtension: null,
       selectedImage: null,
       selectedExtensionDetails: null,
-      selectedExtensionDetailsDescription: '',
       selectedExtensionRepos: null,
       selectedRelease: null,
       permissionGrant: {
@@ -126,6 +125,12 @@ window.PageExtensions = {
     }
   },
   computed: {
+    selectedExtensionDetailsDescription() {
+      return this.extensionDescriptionDocument(
+        this.selectedExtensionDetails?.description_md,
+        this.$q.dark.isActive
+      )
+    },
     managedUserPermissionRows() {
       const rows = []
       const userPermissions =
@@ -701,7 +706,6 @@ window.PageExtensions = {
       this.selectedExtension =
         this.extensions.find(ext => ext.id === extId) || this.selectedExtension
       this.selectedExtensionDetails = null
-      this.selectedExtensionDetailsDescription = ''
       this.showExtensionDetailsDialog = true
       this.slide = 0
       this.fullscreen = false
@@ -713,13 +717,11 @@ window.PageExtensions = {
         )
 
         this.selectedExtensionDetails = data
-        this.selectedExtensionDetailsDescription =
-          this.extensionDescriptionDocument(data.description_md)
       } catch (error) {
         console.warn(error)
       }
     },
-    extensionDescriptionDocument(markdown) {
+    extensionDescriptionDocument(markdown, dark) {
       const source = typeof markdown === 'string' ? markdown : ''
       const rendered = LNbits.utils.convertMarkdown(source)
       const parsed = new DOMParser().parseFromString(rendered, 'text/html')
@@ -772,8 +774,10 @@ window.PageExtensions = {
         "object-src 'none'"
       ].join('; ')
       const styles = `
-        :root { color-scheme: light dark; font-family: Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-        body { margin: 0; color: CanvasText; background: Canvas; line-height: 1.5; overflow-wrap: anywhere; }
+        :root { color-scheme: normal; font-family: Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+        html { scrollbar-width: none; }
+        html::-webkit-scrollbar { display: none; }
+        body { color-scheme: ${dark ? 'dark' : 'light'}; margin: 0; padding: 0 .75rem; color: CanvasText; background: transparent; line-height: 1.5; overflow-wrap: anywhere; }
         img { max-width: 100%; height: auto; }
         pre { overflow: auto; padding: 0.75rem; background: color-mix(in srgb, CanvasText 8%, Canvas); }
         code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
