@@ -204,6 +204,7 @@ class CLNRestWallet(Wallet):
 
         if unhashed_description:
             data["description"] = unhashed_description.decode()
+            data["deschashonly"] = True
 
         if kwargs.get("expiry"):
             data["expiry"] = kwargs["expiry"]
