@@ -1,6 +1,30 @@
 window.app.component('lnbits-language-dropdown', {
   template: '#lnbits-language-dropdown',
+  props: {compact: Boolean},
   computed: {
+    nativeFlags() {
+      const canvas = document.createElement('canvas')
+      canvas.width = 128
+      canvas.height = 40
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return {}
+      ctx.font = '24px sans-serif'
+      function draw(text) {
+        ctx.clearRect(0, 0, 128, 40)
+        ctx.fillText(text, 0, 30)
+        return canvas.toDataURL()
+      }
+      const supported = {}
+      for (const lang of this.langs) {
+        const [flag] = lang.display.split(' ')
+        const characters = Array.from(flag)
+        const glyph = draw(flag)
+        supported[lang.value] =
+          glyph !== draw(characters.join('\u200b')) &&
+          glyph !== draw(characters[0])
+      }
+      return supported
+    },
     currentLanguage() {
       return (
         this.langs.find(lang => lang.value === window.i18n.global.locale) || {

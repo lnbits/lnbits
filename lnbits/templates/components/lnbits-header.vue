@@ -75,6 +75,7 @@
       </q-badge>
 
       <lnbits-language-dropdown
+        compact
         @language-changed="handleLanguageChanged({locale: $event})"
       ></lnbits-language-dropdown>
 
