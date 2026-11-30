@@ -1259,29 +1259,29 @@
       style="width: 800px; max-width: 95vw"
     >
       <q-card-section>
-        <div class="row">
-          <div class="col-2 gt-md">
+        <div class="extension-details-header">
+          <div v-if="selectedExtensionDetails.icon" class="extension-details-icon">
             <q-img
               :src="selectedExtensionDetails.icon"
-              style="width: 100px"
+              ratio="1" fit="contain"
               type="image"
             ></q-img>
           </div>
-          <div class="col-9 q-pl-md gt-xs">
+          <div class="col gt-xs">
             <h3 class="q-my-sm" v-text="selectedExtensionDetails.name"></h3>
             <h6
               class="q-my-sm"
               v-text="selectedExtensionDetails.short_description"
             ></h6>
           </div>
-          <div class="col-9 q-pl-md lt-sm">
+          <div class="col lt-sm">
             <h5 class="q-my-sm" v-text="selectedExtensionDetails.name"></h5>
             <p
               class="q-my-sm"
               v-text="selectedExtensionDetails.short_description"
             ></p>
           </div>
-          <div class="col-1">
+          <div class="extension-details-close">
             <q-btn
               v-close-popup
               flat

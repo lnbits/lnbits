@@ -105,3 +105,21 @@ body.body--light .lnbits-extension-card {
 .extension-viewer-close { right: 1rem; top: 1rem; }
 .extension-viewer-prev { left: .5rem; top: 48%; }
 .extension-viewer-next { right: .5rem; top: 48%; }
+
+.extension-details-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding-inline-end: 32px;
+  .col { min-width: 0; }
+}
+.extension-details-icon { width: clamp(44px, 12vw, 100px); }
+.extension-details-close {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+}
+
+body.body--light .wallet-card .q-table__container {
+  background-color: transparent;
+}
