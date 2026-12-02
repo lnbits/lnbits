@@ -1100,8 +1100,9 @@ async def test_change_pubkey_npub_ok(http_client: AsyncClient, settings: Setting
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("use_npub", [False, True])
 async def test_change_pubkey_ok(
-    http_client: AsyncClient, user_alan: User, settings: Settings
+    http_client: AsyncClient, user_alan: User, settings: Settings, use_npub: bool
 ):
     tiny_id = shortuuid.uuid()[:8]
     response = await http_client.post(
@@ -1179,7 +1180,7 @@ async def test_change_pubkey_ok(
         headers={"Authorization": f"Bearer {access_token}"},
         json={
             "user_id": user_alan.id,
-            "pubkey": pubkey_hex,
+            "pubkey": hex_to_npub(pubkey_hex) if use_npub else pubkey_hex,
         },
     )
 
