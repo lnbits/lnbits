@@ -1,4 +1,6 @@
 import hashlib
+from http.client import HTTPResponse
+from io import BytesIO
 
 import jwt
 import pytest
@@ -219,6 +221,35 @@ def test_download_url_rejects_non_http_schemes(tmp_path):
         ValueError, match="Invalid URL: ftp://example.com. Must start with 'http'"
     ):
         download_url("ftp://example.com", tmp_path / "download.bin")
+
+
+def test_download_url_accepts_exact_size_limit(tmp_path, mocker):
+    payload = b"abcd" * (64 * 1024)
+    mocker.patch("lnbits.helpers.MAX_EXTENSION_ARCHIVE_BYTES", len(payload))
+    response = BytesIO(payload)
+    read = mocker.spy(response, "read")
+    mocker.patch("lnbits.helpers.request.urlopen", return_value=response)
+    archive = tmp_path / "extension.zip"
+
+    download_url("https://example.com/extension.zip", archive)
+
+    assert archive.read_bytes() == payload
+    assert all(0 < call.args[0] < len(payload) for call in read.call_args_list)
+
+
+def test_download_url_discards_incomplete_archive(tmp_path, mocker):
+    socket = mocker.Mock()
+    socket.makefile.return_value = BytesIO(
+        b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nshort"
+    )
+    response = HTTPResponse(socket)
+    response.begin()
+    mocker.patch("lnbits.helpers.request.urlopen", return_value=response)
+
+    with pytest.raises(OSError, match="Incomplete extension archive"):
+        download_url("https://example.com/extension.zip", tmp_path / "extension.zip")
+
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_file_hash(tmp_path):
