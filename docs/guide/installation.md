@@ -64,10 +64,19 @@ LNBITS_ADMIN_UI=true HOST=0.0.0.0 PORT=5000 AUTH_HTTPS_ONLY=false ./LNbits-lates
 ## Option 2: UV (recommended for developers)
 
 > [!IMPORTANT]
-> **Use the latest version of UV with Python 3.11 through 3.13.**
+> **Use the latest version of uv with Python 3.11 through 3.15.**
+>
+> If you use the Breez or Breez Liquid funding source, select Python 3.11–3.13
+> with `uv sync --python 3.13 --all-extras`. Both SDKs publish wheels only
+> through Python 3.13.
 
-Python 3.13 requires UV; the legacy Poetry workflow supports Python 3.11 through
-3.12 because LNURL's package metadata declares an older Python limit.
+Use uv for Python 3.13 and newer. The legacy Poetry install supports Python
+3.11–3.12 because of LNURL's Python version constraint.
+
+On Linux and macOS, Python 3.15 builds Wally from its upstream 1.5.6 sources.
+Install a C compiler, pkg-config, Autoconf, Automake, Libtool, and SWIG (tested with 4.2.0 and 4.4.1).
+On macOS, also install GNU sed and set
+`CFLAGS="-std=c17 -D__STDC_WANT_LIB_EXT1__=1"` when running `uv sync`.
 
 ### Verify Python
 
@@ -88,7 +97,7 @@ export PATH="$HOME/.local/bin:$PATH"
 git clone https://github.com/lnbits/lnbits.git
 cd lnbits
 git checkout main
-uv sync --all-extras
+uv sync --python 3.15 --all-extras
 
 cp .env.example .env
 # Optional: set funding source and other options in .env (e.g., `nano .env`)
@@ -223,6 +232,7 @@ chmod +x lnbits.sh &&
 ./lnbits.sh
 ```
 
+- The installer uses Python 3.15 for a new environment. For Breez or Breez Liquid, run `UV_PYTHON=3.13 ./lnbits.sh`. Rerunning the script reuses the existing interpreter unless you set `UV_PYTHON`.
 - You can use `./lnbits.sh` to run, but for more control: `cd lnbits` and use `uv run lnbits` (see Option 2).
 
 > ![NOTE](https://img.shields.io/badge/NOTE-3b82f6?labelColor=494949)

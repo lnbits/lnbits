@@ -73,7 +73,9 @@ async def handle(
         raise InvalidLnurl from exc
 
     if parsed_lnurl.is_login:
-        callback = TypeAdapter(CallbackUrl).validate_python(parsed_lnurl.url)
+        callback: CallbackUrl = TypeAdapter(CallbackUrl).validate_python(
+            parsed_lnurl.url
+        )
         return LnurlAuthResponse(
             callback=callback, k1=dict(parsed_lnurl.url.query_params())["k1"]
         )
