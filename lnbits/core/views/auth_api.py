@@ -59,7 +59,7 @@ from lnbits.helpers import (
 )
 from lnbits.settings import AuthMethods, settings
 from lnbits.utils.cache import cache
-from lnbits.utils.nostr import normalize_public_key, verify_event
+from lnbits.utils.nostr import verify_event
 
 from ..crud import (
     get_account,
@@ -505,14 +505,11 @@ async def update_pubkey(
         raise ValueError("Invalid user ID.")
 
     _validate_auth_timeout(payload.auth_time)
-    if (
-        data.pubkey
-        and data.pubkey != account.pubkey
-        and await get_account_by_pubkey(data.pubkey)
-    ):
+    existing = await get_account_by_pubkey(data.pubkey, active_only=False)
+    if existing and existing.id != account.id:
         raise ValueError("Public key already in use.")
 
-    account.pubkey = normalize_public_key(data.pubkey)
+    account.pubkey = data.pubkey
     await update_account(account)
     return await get_user_from_account(account)
 

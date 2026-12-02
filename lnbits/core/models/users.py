@@ -17,6 +17,7 @@ from lnbits.helpers import (
     is_valid_username,
 )
 from lnbits.settings import settings
+from lnbits.utils.nostr import normalize_public_key
 
 from .wallets import Wallet
 
@@ -229,7 +230,7 @@ class Account(AccountId):
             raise ValueError("Invalid username.")
         if self.email and not is_valid_email_address(self.email):
             raise ValueError("Invalid email.")
-        if self.pubkey and not is_valid_pubkey(self.pubkey):
+        if self.pubkey and not is_valid_pubkey(normalize_public_key(self.pubkey)):
             raise ValueError("Invalid pubkey.")
         if self.external_id and not is_valid_external_id(self.external_id):
             raise ValueError(

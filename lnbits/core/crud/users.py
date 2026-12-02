@@ -17,6 +17,7 @@ from lnbits.db import Connection, Filters, Page
 from lnbits.helpers import sha256s
 from lnbits.settings import settings
 from lnbits.utils.cache import cache
+from lnbits.utils.nostr import normalize_public_key
 
 from ..models import (
     Account,
@@ -31,6 +32,8 @@ async def create_account(
     conn: Connection | None = None,
 ) -> Account:
     if account:
+        if account.pubkey:
+            account.pubkey = normalize_public_key(account.pubkey).lower()
         account.validate_fields()
     else:
         now = datetime.now(timezone.utc)
@@ -47,6 +50,8 @@ async def get_accounts_count(conn: Connection | None = None) -> int:
 
 
 async def update_account(account: Account, conn: Connection | None = None) -> Account:
+    if account.pubkey:
+        account.pubkey = normalize_public_key(account.pubkey).lower()
     account.updated_at = datetime.now(timezone.utc)
     await (conn or db).update("accounts", account)
     return account
@@ -208,7 +213,7 @@ async def get_account_by_pubkey(
                 LOWER(pubkey) = :pubkey
                 AND (activated = true OR activated = :activated)
         """,
-        {"pubkey": pubkey.lower(), "activated": active_only},
+        {"pubkey": normalize_public_key(pubkey).lower(), "activated": active_only},
         Account,
     )
 
