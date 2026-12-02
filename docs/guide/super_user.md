@@ -32,9 +32,9 @@ nav_order: 1
   <summary><strong>TLDR</strong></summary>
 
 - **No Admin UI → No Super User.** The Super User (SU) exists only when `LNBITS_ADMIN_UI=true`.
-- **Why SU exists:** SU can do a few high impact actions regular admins cannot, like **changing the funding source**, **restarting the server from the UI**, and **crediting or debiting accounts**.
+- Certain built-in actions require the SU, including **changing the funding source**, **restarting the server from the UI**, and **crediting or debiting accounts**.
 - **Login changes since v1:** Logging in by **user ID** for SU and admins is **disabled**. On first visit after enabling the Admin UI you will be prompted to set a **username and password** for the SU.
-- **Trust model:** Admins and the SU share about **99 percent of the same powers**, but the SU is the one trusted with funding source control and cannot be demoted by regular admins.
+- Admins are trusted server operators. They can install Python extensions that run with the permissions of the LNbits server process and read spending keys for any wallet, including the SU's.
 
 </details>
 
@@ -50,10 +50,9 @@ The SU is created alongside the [Admin UI](./admin_ui.md) and is meant to keep e
 - **Restart the LNbits server** from the web UI
 - **Credit or debit accounts** for operational corrections
 
-> Note
-> These are separated from regular admin tasks on purpose. It helps maintain least privilege and reduces the chance of accidental or malicious changes.
-
 ## Admin vs Super User
+
+This table covers direct access through the built-in UI and API. Python extensions installed by an Admin have the same access to files and data as LNbits itself.
 
 | Capability               | Admin      | Super User |
 | ------------------------ | ---------- | ---------- |
@@ -66,9 +65,6 @@ The SU is created alongside the [Admin UI](./admin_ui.md) and is meant to keep e
 | Manage notifications     | ✓          | ✓          |
 | Exchange rates           | ✓          | ✓          |
 | View all Payments        | ✓          | ✓          |
-
-**Why both roles?**
-In many teams the person running the server prefers to **delegate day-to-day admin work** while keeping funding and final authority safe. Admins can do almost everything; the SU retains the last few high risk powers.
 
 ## When is the Super User created?
 
@@ -96,19 +92,18 @@ LNbits stores the **Super User ID** at:
 ```
 
 - Back this up along with the rest of `/lnbits/data` as part of your secure backup routine.
-- **Changing who is the SU** can only be done by someone with **CLI access to the host OS** where LNbits runs. **Regular admins cannot revoke or replace the SU in the Admin UI.**
+- Changing who is the SU is a host CLI operation. The Admin UI protects the SU account from demotion and deactivation.
 
 ## Security model since v1
 
 - **User-ID logins are disabled** for SU and admin roles.
 - **Credentialed login is required:** set a **username and password** for the SU at first run of the Admin UI.
-- **SU secrecy:** Regular users and admins **cannot discover the SU user ID** through normal UI flows.
 
 ## Operational guidance
 
 These are practical tips for running a safe and friendly instance.
 
-- It is normal to **delegate admin** duties to trusted people. Admins have about **99 percent** of SU powers for day-to-day work.
+- Grant **Admin** only to someone you trust to run code on the server and spend from its wallets.
 - Keep the **SU** reserved for the person legally or operationally responsible for the **funding source**.
 - Use admin roles for regular day-to-day management and keep the SU for reserved SU tasks only.
 

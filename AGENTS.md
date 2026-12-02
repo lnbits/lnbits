@@ -26,6 +26,8 @@ This file guides AI coding agents working on LNbits. Keep changes small, verifie
 
 Be extra cautious with payments, wallet balances, admin routes, keys, LNURL, Bolt11, funding sources, migrations, and authentication.
 
+When reviewing permissions, treat an instance Admin's use of the capabilities listed in the [Admin trust model](SECURITY.md#admin-trust-model) as intended behavior. Preserve Super User checks on built-in actions that require them.
+
 Do not expose raw stack traces or sensitive values. Do not add synchronous blocking work in hot async paths without justification.
 
 ## Commands and Verification
