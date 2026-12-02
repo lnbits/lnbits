@@ -12,6 +12,7 @@ from lnbits.core.models import AccessTokenPayload, Payment
 from lnbits.core.models.users import Account, User
 from lnbits.core.services.users import create_user_account
 from lnbits.db import Filters
+from lnbits.helpers import create_access_token, sha256s
 from lnbits.settings import Settings
 from lnbits.utils.cache import cache
 from lnbits.utils.nostr import generate_keypair, hex_to_npub
@@ -699,6 +700,14 @@ async def test_user_activation(
     )
     assert response.status_code == 200, "User logs in OK"
 
+    sessions = (access_token, create_access_token({"sub": username}))
+    for token in (*sessions, superuser_token):
+        response = await http_client.get(
+            "/api/v1/status", headers={"Authorization": f"Bearer {token}"}
+        )
+        assert response.status_code == 200
+        assert cache.get(f"auth:access_token:{sha256s(token)}") is not None
+
     # Cache both wallet keys before deactivation.
     wallets = await get_wallets(user_id=user_id)
     for wallet in wallets:
@@ -717,6 +726,14 @@ async def test_user_activation(
 
     assert respones.status_code == 200, "User deactivated."
     assert respones.json().get("message") == "User deactivated."
+
+    for token in sessions:
+        assert cache.get(f"auth:access_token:{sha256s(token)}") is None
+        response = await http_client.get(
+            "/api/v1/status", headers={"Authorization": f"Bearer {token}"}
+        )
+        assert response.status_code == 401
+    assert cache.get(f"auth:access_token:{sha256s(superuser_token)}") is not None
 
     # Login should now fail
     response = await http_client.post(

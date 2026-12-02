@@ -22,6 +22,7 @@ from lnbits.core.crud import (
 )
 from lnbits.core.crud.users import clear_user_id_cache, get_account, update_account
 from lnbits.core.crud.wallets import delete_wallet_by_id
+from lnbits.core.db import db
 from lnbits.core.models import (
     AccountFilters,
     AccountOverview,
@@ -248,15 +249,16 @@ async def api_users_toggle_activated(
     if settings.is_admin_user(user_id):
         settings.lnbits_admin_users.remove(user_id)
 
-    user_account = await get_account(user_id, active_only=False)
-    if not user_account:
-        raise HTTPException(
-            status_code=HTTPStatus.NOT_FOUND,
-            detail="User not found.",
-        )
-    user_account.activated = not user_account.activated
-    await update_account(user_account)
-    await clear_user_id_cache(user_id)
+    async with db.connect() as conn:
+        user_account = await get_account(user_id, active_only=False, conn=conn)
+        if not user_account:
+            raise HTTPException(
+                status_code=HTTPStatus.NOT_FOUND,
+                detail="User not found.",
+            )
+        await clear_user_id_cache(user_id, conn)
+        user_account.activated = not user_account.activated
+        await update_account(user_account, conn)
 
     return SimpleStatus(
         success=True,

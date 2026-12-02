@@ -289,13 +289,12 @@ async def check_account_id_exists(
         account = await _check_account_exists(r, access_token, usr, conn=conn)
         account_id = AccountId(id=account.id)
 
-    if cache_key and settings.auth_authentication_cache_minutes > 0:
-        cache.set(
-            cache_key,
-            account_id,
-            expiry=settings.auth_authentication_cache_minutes * 60,
-        )
-        cache.set(f"auth:user:cache_key:{sha256s(account.id)}", cache_key)
+        if cache_key and settings.auth_authentication_cache_minutes > 0:
+            cache.set(
+                cache_key,
+                account_id,
+                expiry=settings.auth_authentication_cache_minutes * 60,
+            )
 
     return account_id
 
