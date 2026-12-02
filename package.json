@@ -20,7 +20,7 @@
     "prettier": "^3.8.3",
     "pyright": "1.1.409",
     "sass": "^1.99.0",
-    "terser": "^5.47.1"
+    "terser": "^5.51.3"
   },
   "dependencies": {
     "axios": "^1.18.0",
