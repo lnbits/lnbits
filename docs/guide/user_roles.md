@@ -31,6 +31,8 @@ nav_order: 1
 
 ## Roles at a Glance
 
+The table describes what each role can do directly through the built-in UI and API.
+
 | Capability                       | **Super User** (owner) | **Admin** (manager) | **Regular User** (end user) |
 | -------------------------------- | :--------------------: | :-----------------: | :-------------------------: |
 | Change **funding source**        |           ✅           |         ❌          |             ❌              |
@@ -55,9 +57,11 @@ For initial setup and rare, high-impact changes.
 
 ### Admin — Day-to-Day Manager
 
-For running the service without touching the most sensitive knobs.
+Grant **Admin** only to someone you trust to run code on the server and spend from its wallets.
 
-- Manage **Users**, **Admins**, and **Extensions** in the Admin UI.
+- Choose extension sources and install Python extensions that run with the permissions of the LNbits server process.
+- Read wallet spending keys, including those for the Super User's wallets.
+- Grant or revoke the Admin role and deactivate other Admins.
 - Adjust security-related settings (e.g., `rate_limiter`, `ip_blocker`).
 - Handle operations settings (e.g., `service_fee`, `invoice_expiry`).
 - Build brand design in **Site Customization**.
