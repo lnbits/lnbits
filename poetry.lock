@@ -5397,4 +5397,4 @@ migration = ["psycopg2-binary"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11,<3.13"
-content-hash = "f7e47ffa77e150f69fbfa90fffcdc1f9d9fe88309678ecdd892e8a0dd1ea1ac1"
+content-hash = "82db76fca6c666ad0355b7edb3280576b28477a7e38a9ebf34cfef0ce372dc6e"
