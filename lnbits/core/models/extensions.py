@@ -20,7 +20,13 @@ from loguru import logger
 from packaging.version import InvalidVersion, Version
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
 
-from lnbits.helpers import file_hash, is_lnbits_version_ok, version_parse
+from lnbits.helpers import (
+    ARCHIVE_CHUNK_SIZE,
+    archive_download_writer,
+    file_hash,
+    is_lnbits_version_ok,
+    version_parse,
+)
 from lnbits.settings import settings
 from lnbits.task_manager import task_manager
 from lnbits.utils.cache import cache
@@ -1324,28 +1330,23 @@ def wasm_extension_icon_url(ext_id: str) -> str:
 
 
 async def _download_extension_archive(url: str, destination: Path) -> None:
-    limit_mb = settings.lnbits_max_extension_archive_size_mb
-    limit_bytes = limit_mb * 1024 * 1024
-    async with (
-        SafeHttpClient(
-            timeout=60, apply_callback_rules=False, follow_redirects=True
-        ) as client,
-        client.stream("GET", url, headers={"Accept-Encoding": "identity"}) as response,
-    ):
-        if not response.is_success:
-            raise ValueError(f"Archive download returned HTTP {response.status_code}")
-        with TemporaryDirectory(dir=destination.parent) as tmp_dir:
-            partial = Path(tmp_dir, destination.name)
-            with partial.open("wb") as out_file:
-                size = 0
-                async for chunk in response.aiter_raw(chunk_size=64 * 1024):
-                    if not settings.lnbits_running:
-                        raise RuntimeError("Archive download stopped at shutdown.")
-                    size += len(chunk)
-                    if size > limit_bytes:
-                        raise ValueError(f"Extension archive exceeds {limit_mb} MB")
-                    await asyncio.to_thread(out_file.write, chunk)
-            partial.replace(destination)
+    with archive_download_writer(destination) as write_chunk:
+        async with (
+            SafeHttpClient(
+                timeout=60, apply_callback_rules=False, follow_redirects=True
+            ) as client,
+            client.stream(
+                "GET", url, headers={"Accept-Encoding": "identity"}
+            ) as response,
+        ):
+            if not response.is_success:
+                raise ValueError(
+                    f"Archive download returned HTTP {response.status_code}"
+                )
+            async for chunk in response.aiter_raw(chunk_size=ARCHIVE_CHUNK_SIZE):
+                if not settings.lnbits_running:
+                    raise RuntimeError("Archive download stopped at shutdown.")
+                await asyncio.to_thread(write_chunk, chunk)
 
 
 def _extension_tile(ext_info: InstallableExtension) -> str | None:

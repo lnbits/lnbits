@@ -1,6 +1,8 @@
 import hashlib
 import json
 import re
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from http.client import HTTPResponse
 from pathlib import Path
@@ -23,6 +25,8 @@ from lnbits.utils.crypto import AESCipher
 from lnbits.utils.exchange_rates import currencies
 
 from .db import FilterModel
+
+ARCHIVE_CHUNK_SIZE = 64 * 1024
 
 
 def generate_ln_address() -> str:
@@ -296,29 +300,40 @@ def download_url(url: str, save_path: Path):
     if not url.startswith(("http:", "https:")):
         raise ValueError(f"Invalid URL: {url}. Must start with 'http' or 'https'.")
 
+    with (
+        archive_download_writer(save_path) as write_chunk,
+        request.urlopen(url, timeout=60) as response,  # noqa: S310
+    ):
+        while settings.lnbits_running:
+            chunk = response.read(ARCHIVE_CHUNK_SIZE)
+            if not chunk:
+                break
+            write_chunk(chunk)
+        else:
+            raise RuntimeError("Extension archive download stopped at shutdown.")
+        # HTTPResponse.read(size) can return EOF before Content-Length is met.
+        if isinstance(response, HTTPResponse) and response.length:
+            raise OSError("Incomplete extension archive download.")
+
+
+@contextmanager
+def archive_download_writer(destination: Path) -> Iterator[Callable[[bytes], None]]:
+    """Replace the destination only after all chunks have been written successfully."""
     limit_mb = settings.lnbits_max_extension_archive_size_mb
-    limit_bytes = limit_mb * 1024 * 1024
-    with TemporaryDirectory(dir=save_path.parent) as tmp_dir:
-        partial = Path(tmp_dir, save_path.name)
-        with (
-            request.urlopen(url, timeout=60) as response,  # noqa: S310
-            partial.open("wb") as out_file,
-        ):
-            size = 0
-            while settings.lnbits_running:
-                chunk = response.read(64 * 1024)
-                if not chunk:
-                    break
-                size += len(chunk)
-                if size > limit_bytes:
+    remaining = limit_mb * 1024 * 1024
+    with TemporaryDirectory(dir=destination.parent) as tmp_dir:
+        partial = Path(tmp_dir, destination.name)
+        with partial.open("wb") as out_file:
+
+            def write_chunk(chunk: bytes) -> None:
+                nonlocal remaining
+                if len(chunk) > remaining:
                     raise ValueError(f"Extension archive exceeds {limit_mb} MB")
                 out_file.write(chunk)
-            else:
-                raise RuntimeError("Extension archive download stopped at shutdown.")
-            # HTTPResponse.read(size) can return EOF before Content-Length is met.
-            if isinstance(response, HTTPResponse) and response.length:
-                raise OSError("Incomplete extension archive download.")
-        partial.replace(save_path)
+                remaining -= len(chunk)
+
+            yield write_chunk
+        partial.replace(destination)
 
 
 def file_hash(filename):
