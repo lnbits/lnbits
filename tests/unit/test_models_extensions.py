@@ -1,6 +1,5 @@
 import hashlib
 import socket
-from io import BytesIO
 
 import httpx
 import pytest
@@ -25,11 +24,12 @@ from tests.helpers import make_installable_extension
 
 @pytest.mark.anyio
 async def test_download_archive_preserves_cached_zip_when_oversized(
-    tmp_path, mocker, settings: Settings
+    tmp_path, safe_http_mock, settings: Settings
 ):
     settings.lnbits_max_extension_archive_size_mb = 1
-    response = BytesIO(b"x" * (1024 * 1024 + 1))
-    mocker.patch("lnbits.helpers.request.urlopen", return_value=response)
+    _, handler = safe_http_mock
+    content = b"x" * (1024 * 1024 + 1)
+    handler.side_effect = [httpx.Response(200, stream=httpx.ByteStream(content))]
     archive = tmp_path / "extension.zip"
     archive.write_bytes(b"previous archive")
     extension = make_installable_extension("demo")
@@ -387,9 +387,12 @@ def test_check_release_updates_ignores_unusable_candidate(missing_release: bool)
 
 
 @pytest.mark.anyio
-async def test_download_archive_follows_public_redirect(safe_http_mock, tmp_path):
+async def test_download_archive_follows_public_redirect(
+    safe_http_mock, tmp_path, settings: Settings
+):
+    settings.lnbits_max_extension_archive_size_mb = 2
     resolver, handler = safe_http_mock
-    content = b"x" * (1024 * 1024 + 1)
+    content = b"x" * (2 * 1024 * 1024)
     handler.side_effect = [
         httpx.Response(302, headers={"Location": "https://cdn.example/demo.zip"}),
         httpx.Response(200, stream=httpx.ByteStream(content)),
@@ -422,7 +425,9 @@ async def test_download_archive_rejects_private_destination(
     archive = tmp_path / "demo.zip"
     archive.write_bytes(b"cached archive")
 
-    with pytest.raises(AssertionError, match="Cannot fetch extension archive") as error:
+    with pytest.raises(
+        ExtensionDownloadError, match="Cannot fetch extension archive"
+    ) as error:
         await make_installable_extension("demo").download_archive(archive_path=archive)
 
     assert isinstance(error.value.__cause__, UnsafeHttpDestinationError)

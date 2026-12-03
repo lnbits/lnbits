@@ -1324,6 +1324,8 @@ def wasm_extension_icon_url(ext_id: str) -> str:
 
 
 async def _download_extension_archive(url: str, destination: Path) -> None:
+    limit_mb = settings.lnbits_max_extension_archive_size_mb
+    limit_bytes = limit_mb * 1024 * 1024
     async with (
         SafeHttpClient(
             timeout=60, apply_callback_rules=False, follow_redirects=True
@@ -1335,9 +1337,13 @@ async def _download_extension_archive(url: str, destination: Path) -> None:
         with TemporaryDirectory(dir=destination.parent) as tmp_dir:
             partial = Path(tmp_dir, destination.name)
             with partial.open("wb") as out_file:
+                size = 0
                 async for chunk in response.aiter_raw(chunk_size=64 * 1024):
                     if not settings.lnbits_running:
                         raise RuntimeError("Archive download stopped at shutdown.")
+                    size += len(chunk)
+                    if size > limit_bytes:
+                        raise ValueError(f"Extension archive exceeds {limit_mb} MB")
                     await asyncio.to_thread(out_file.write, chunk)
             partial.replace(destination)
 
