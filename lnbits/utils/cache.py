@@ -41,6 +41,15 @@ class Cache:
             return cached.value
         return default
 
+    def pop_by_value(self, prefix: str, value: Any) -> None:
+        keys = [
+            key
+            for key, entry in self._values.items()
+            if key.startswith(prefix) and entry.value == value
+        ]
+        for key in keys:
+            self._values.pop(key)
+
     async def save_result(self, coro, key: str, expiry: float = 10) -> Any:
         """
         If `key` exists, return its value, otherwise call coro and cache its result
