@@ -21,10 +21,11 @@ from tests.helpers import make_installable_extension
 
 
 @pytest.mark.anyio
-async def test_download_archive_preserves_cached_zip_when_oversized(tmp_path, mocker):
-    limit = 128 * 1024
-    mocker.patch("lnbits.helpers.MAX_EXTENSION_ARCHIVE_BYTES", limit)
-    response = BytesIO(b"x" * (limit + 1))
+async def test_download_archive_preserves_cached_zip_when_oversized(
+    tmp_path, mocker, settings: Settings
+):
+    settings.lnbits_max_extension_archive_size_mb = 1
+    response = BytesIO(b"x" * (1024 * 1024 + 1))
     mocker.patch("lnbits.helpers.request.urlopen", return_value=response)
     archive = tmp_path / "extension.zip"
     archive.write_bytes(b"previous archive")
@@ -34,7 +35,7 @@ async def test_download_archive_preserves_cached_zip_when_oversized(tmp_path, mo
         await extension.download_archive(archive_path=archive)
 
     assert isinstance(error.value.__cause__, ValueError)
-    assert "Extension archive exceeds" in str(error.value.__cause__)
+    assert str(error.value.__cause__) == "Extension archive exceeds 1 MB"
     assert archive.read_bytes() == b"previous archive"
     assert list(tmp_path.iterdir()) == [archive]
 

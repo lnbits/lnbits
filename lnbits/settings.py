@@ -89,6 +89,7 @@ class ExtensionsSettings(LNbitsSettings):
     lnbits_extensions_deactivate_all: bool = Field(default=False)
     lnbits_autoupdate_extensions_on_startup: bool = Field(default=True)
     lnbits_autoupdate_extensions_interval_hours: int = Field(default=24, ge=0)
+    lnbits_max_extension_archive_size_mb: int = Field(default=100, gt=0)
     lnbits_wasm_invocation_retention_days: int = Field(default=7, ge=0)
     lnbits_wasm_compiler_memory_limit_mb: int = Field(default=600, gt=0)
     lnbits_extensions_reviews_url: str = Field(

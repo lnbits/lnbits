@@ -24,8 +24,6 @@ from lnbits.utils.exchange_rates import currencies
 
 from .db import FilterModel
 
-MAX_EXTENSION_ARCHIVE_BYTES = 100 * 1024 * 1024
-
 
 def generate_ln_address() -> str:
     return generate_username(1)[0].lower()
@@ -298,6 +296,8 @@ def download_url(url: str, save_path: Path):
     if not url.startswith(("http:", "https:")):
         raise ValueError(f"Invalid URL: {url}. Must start with 'http' or 'https'.")
 
+    limit_mb = settings.lnbits_max_extension_archive_size_mb
+    limit_bytes = limit_mb * 1024 * 1024
     with TemporaryDirectory(dir=save_path.parent) as tmp_dir:
         partial = Path(tmp_dir, save_path.name)
         with (
@@ -310,10 +310,8 @@ def download_url(url: str, save_path: Path):
                 if not chunk:
                     break
                 size += len(chunk)
-                if size > MAX_EXTENSION_ARCHIVE_BYTES:
-                    raise ValueError(
-                        f"Extension archive exceeds {MAX_EXTENSION_ARCHIVE_BYTES} bytes"
-                    )
+                if size > limit_bytes:
+                    raise ValueError(f"Extension archive exceeds {limit_mb} MB")
                 out_file.write(chunk)
             else:
                 raise RuntimeError("Extension archive download stopped at shutdown.")

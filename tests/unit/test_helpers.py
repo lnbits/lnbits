@@ -223,9 +223,9 @@ def test_download_url_rejects_non_http_schemes(tmp_path):
         download_url("ftp://example.com", tmp_path / "download.bin")
 
 
-def test_download_url_accepts_exact_size_limit(tmp_path, mocker):
-    payload = b"abcd" * (64 * 1024)
-    mocker.patch("lnbits.helpers.MAX_EXTENSION_ARCHIVE_BYTES", len(payload))
+def test_download_url_accepts_exact_size_limit(tmp_path, mocker, settings: Settings):
+    settings.lnbits_max_extension_archive_size_mb = 1
+    payload = b"x" * (1024 * 1024)
     response = BytesIO(payload)
     read = mocker.spy(response, "read")
     mocker.patch("lnbits.helpers.request.urlopen", return_value=response)
