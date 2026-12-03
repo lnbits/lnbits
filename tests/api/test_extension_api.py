@@ -1,5 +1,6 @@
 import json
 import zipfile
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -211,6 +212,58 @@ async def test_extension_api_install_details_and_release_endpoints(mocker):
     )
     release_info = await get_extension_release("org", ext_id, "v1.0.0")
     assert release_info["is_version_compatible"] is True
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("failure", ["network", "oversized"])
+async def test_extension_api_download_failure_preserves_installed_wasm(
+    tmp_path, settings, mocker, monkeypatch, failure
+):
+    monkeypatch.setattr(settings, "lnbits_data_folder", str(tmp_path))
+    monkeypatch.setattr(settings, "lnbits_wasm_extensions_path", str(tmp_path / "wasm"))
+    settings.lnbits_max_extension_archive_size_mb = 1
+    installed = make_installable_extension("download_failure")
+    installed.wasm_ext_dir.mkdir(parents=True)
+    wasm_file = installed.wasm_ext_dir / "extension.wasm"
+    wasm_file.write_bytes(b"installed wasm")
+    with zipfile.ZipFile(installed.zip_path, "w") as archive:
+        archive.writestr(
+            "download_failure/config.json", json.dumps({"extension_type": "wasm"})
+        )
+    cached_archive = installed.zip_path.read_bytes()
+    release = make_extension_release(installed.id, version="2.0.0")
+    mocker.patch.object(
+        InstallableExtension,
+        "get_extension_release",
+        mocker.AsyncMock(return_value=release),
+    )
+    mocker.patch(
+        "lnbits.core.services.extensions.get_installed_extension",
+        mocker.AsyncMock(return_value=installed),
+    )
+    mocker.patch(
+        "lnbits.core.services.extensions.check_extensions_limit", mocker.AsyncMock()
+    )
+    download = mocker.patch("lnbits.helpers.request.urlopen")
+    if failure == "network":
+        download.side_effect = OSError("Offline")
+    else:
+        download.return_value = BytesIO(b"x" * (1024 * 1024 + 1))
+
+    with pytest.raises(HTTPException) as exc:
+        await api_install_extension(
+            CreateExtension(
+                ext_id=installed.id,
+                archive=release.archive,
+                source_repo=release.source_repo,
+                version=release.version,
+            )
+        )
+
+    assert exc.value.status_code == 400
+    assert exc.value.detail == "Cannot fetch extension archive file"
+    assert wasm_file.read_bytes() == b"installed wasm"
+    assert installed.zip_path.read_bytes() == cached_archive
 
 
 @pytest.mark.anyio
