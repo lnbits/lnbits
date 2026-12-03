@@ -8,6 +8,7 @@ from pytest_mock.plugin import MockerFixture
 from lnbits.app import build_all_installed_extensions_list
 from lnbits.core.models.extensions import (
     ExtensionConfig,
+    ExtensionDownloadError,
     ExtensionManifestType,
     ExtensionMeta,
     ExtensionRelease,
@@ -31,7 +32,9 @@ async def test_download_archive_preserves_cached_zip_when_oversized(
     archive.write_bytes(b"previous archive")
     extension = make_installable_extension("demo")
 
-    with pytest.raises(AssertionError, match="Cannot fetch extension archive") as error:
+    with pytest.raises(
+        ExtensionDownloadError, match="Cannot fetch extension archive"
+    ) as error:
         await extension.download_archive(archive_path=archive)
 
     assert isinstance(error.value.__cause__, ValueError)
