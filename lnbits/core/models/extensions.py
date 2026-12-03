@@ -38,6 +38,10 @@ class ExtensionArchiveValidationError(ValueError):
     pass
 
 
+class ExtensionDownloadError(ValueError):
+    pass
+
+
 class ExplicitRelease(BaseModel):
     id: str = Field(pattern=EXTENSION_ID_PATTERN)
     name: str
@@ -678,7 +682,7 @@ class InstallableExtension(BaseModel):
 
         except Exception as exc:
             logger.warning(exc)
-            raise AssertionError("Cannot fetch extension archive file") from exc
+            raise ExtensionDownloadError("Cannot fetch extension archive file") from exc
 
         archive_hash = file_hash(ext_zip_file)
         if (
