@@ -38,6 +38,10 @@ class ExtensionArchiveValidationError(ValueError):
     pass
 
 
+class ExtensionDownloadError(ValueError):
+    pass
+
+
 class ExplicitRelease(BaseModel):
     id: str = Field(pattern=EXTENSION_ID_PATTERN)
     name: str
@@ -664,8 +668,6 @@ class InstallableExtension(BaseModel):
     async def download_archive(self, archive_path: Path | None = None):
         logger.info(f"Downloading extension {self.name} ({self.installed_version}).")
         ext_zip_file = archive_path or self.zip_path
-        if ext_zip_file.is_file():
-            os.remove(ext_zip_file)
         try:
             if not self.meta or not self.meta.installed_release:
                 raise ValueError("No installed release.")
@@ -680,7 +682,7 @@ class InstallableExtension(BaseModel):
 
         except Exception as exc:
             logger.warning(exc)
-            raise AssertionError("Cannot fetch extension archive file") from exc
+            raise ExtensionDownloadError("Cannot fetch extension archive file") from exc
 
         archive_hash = file_hash(ext_zip_file)
         if (

@@ -33,6 +33,7 @@ from lnbits.core.models.extensions import (
     ExtensionBackgroundPaymentGrant,
     ExtensionBackgroundPaymentGrantRequest,
     ExtensionConfig,
+    ExtensionDownloadError,
     ExtensionMeta,
     ExtensionPermissionCheckRequest,
     ExtensionPermissionCheckResponse,
@@ -138,6 +139,8 @@ async def api_install_extension(data: CreateExtension):
             allow_admin_policy_overrides=True,
         )
 
+    except ExtensionDownloadError as exc:
+        raise HTTPException(HTTPStatus.BAD_REQUEST, str(exc)) from exc
     except WasmCompilationError as exc:
         # The compiler rejected the staged release before replacing installed files.
         ext_info.zip_path.unlink(missing_ok=True)

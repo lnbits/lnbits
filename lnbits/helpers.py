@@ -2,7 +2,9 @@ import hashlib
 import json
 import re
 from datetime import datetime, timedelta, timezone
+from http.client import HTTPResponse
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 from urllib import request
 from urllib.parse import urlparse
@@ -294,9 +296,29 @@ def download_url(url: str, save_path: Path):
     if not url.startswith(("http:", "https:")):
         raise ValueError(f"Invalid URL: {url}. Must start with 'http' or 'https'.")
 
-    with request.urlopen(url, timeout=60) as dl_file:  # noqa: S310
-        with open(save_path, "wb") as out_file:
-            out_file.write(dl_file.read())
+    limit_mb = settings.lnbits_max_extension_archive_size_mb
+    limit_bytes = limit_mb * 1024 * 1024
+    with TemporaryDirectory(dir=save_path.parent) as tmp_dir:
+        partial = Path(tmp_dir, save_path.name)
+        with (
+            request.urlopen(url, timeout=60) as response,  # noqa: S310
+            partial.open("wb") as out_file,
+        ):
+            size = 0
+            while settings.lnbits_running:
+                chunk = response.read(64 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > limit_bytes:
+                    raise ValueError(f"Extension archive exceeds {limit_mb} MB")
+                out_file.write(chunk)
+            else:
+                raise RuntimeError("Extension archive download stopped at shutdown.")
+            # HTTPResponse.read(size) can return EOF before Content-Length is met.
+            if isinstance(response, HTTPResponse) and response.length:
+                raise OSError("Incomplete extension archive download.")
+        partial.replace(save_path)
 
 
 def file_hash(filename):
