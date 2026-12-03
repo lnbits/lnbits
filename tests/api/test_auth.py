@@ -2166,7 +2166,6 @@ async def test_cached_acl_api_token_access_is_revalidated(
     finally:
         for cache_key in cache_keys:
             cache.pop(cache_key)
-        cache.pop(f"auth:user:cache_key:{sha256s(user.id)}")
         await delete_account(user.id)
 
 

@@ -12,9 +12,8 @@ from lnbits.core.crud.wallets import (
 )
 from lnbits.core.db import db
 from lnbits.core.models import UserAcls
-from lnbits.core.models.users import TwoFactorConfig
+from lnbits.core.models.users import AccountId, TwoFactorConfig
 from lnbits.db import Connection, Filters, Page
-from lnbits.helpers import sha256s
 from lnbits.settings import settings
 from lnbits.utils.cache import cache
 from lnbits.utils.nostr import normalize_public_key
@@ -82,11 +81,9 @@ async def update_account_credentials(
 
 
 async def delete_account(user_id: str, conn: Connection | None = None) -> None:
-    await (conn or db).execute(
-        "DELETE from accounts WHERE id = :user",
-        {"user": user_id},
-    )
-    await clear_user_id_cache(user_id)
+    async with db.reuse_conn(conn) if conn else db.connect() as conn:
+        _clear_user_sessions(user_id)
+        await conn.execute("DELETE from accounts WHERE id = :user", {"user": user_id})
 
 
 async def get_accounts(
@@ -318,18 +315,14 @@ async def get_user_access_control_lists(
     return user_acls or UserAcls(id=user_id)
 
 
-async def clear_user_id_cache(user_id: str):
-    user = await get_user(user_id, active_only=False)
+async def clear_user_id_cache(user_id: str, conn: Connection | None = None):
+    user = await get_user(user_id, active_only=False, conn=conn)
     if user:
         clear_user_cache(user)
 
 
 def clear_user_cache(user: User):
-    user_cache_key: str | None = cache.pop(
-        f"auth:user:cache_key:{sha256s(user.id)}", None
-    )
-    if user_cache_key:
-        cache.pop(user_cache_key)
+    _clear_user_sessions(user.id)
     for wallet in user.wallets:
         clear_wallet_cache(wallet)
 
@@ -351,3 +344,7 @@ async def save_two_factor_config(user_id: str, config: TwoFactorConfig) -> None:
         "UPDATE accounts SET two_factor = :value WHERE id = :id",
         {"id": user_id, "value": config.model_dump_json()},
     )
+
+
+def _clear_user_sessions(user_id: str) -> None:
+    cache.pop_by_value("auth:access_token:", AccountId(id=user_id))
