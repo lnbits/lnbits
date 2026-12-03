@@ -23,7 +23,11 @@ from lnbits.core.models import CreatePayment
 from lnbits.core.models.onchain import ScanCheckpoint
 from lnbits.core.models.wallets import WalletType
 from lnbits.core.services import create_user_account, onchain, update_wallet_balance
-from lnbits.core.services.blockexplorer import MempoolExplorer, mempool_url
+from lnbits.core.services.blockexplorer import (
+    ExplorerRateLimitedError,
+    MempoolExplorer,
+    mempool_url,
+)
 from lnbits.core.views import onchain_api, wallet_api
 from lnbits.settings import settings
 from lnbits.utils.onchain import wallet_descriptor
@@ -547,6 +551,38 @@ async def test_scan_checkpoint_advances_only_after_complete_stable_scan(
             call.kwargs["checkpoint"] is None
             for call in provider.history.await_args_list
         )
+
+
+@pytest.mark.anyio
+async def test_rate_limited_scan_reports_error_without_wallet_cooldown(
+    http_client, onchain_wallet, monkeypatch
+):
+    wallet, _, headers = onchain_wallet
+    await add_watch(http_client, headers)
+    now = 1000
+    monkeypatch.setattr(onchain, "time", SimpleNamespace(time=lambda: now))
+    scans = []
+
+    async def rate_limited(wallet_id):
+        scans.append(wallet_id)
+        if len(scans) == 1:
+            raise ExplorerRateLimitedError()
+        return ScanCheckpoint(height=1, block_hash="a" * 64)
+
+    monkeypatch.setattr(onchain, "_scan", rate_limited)
+    await onchain.scan_wallet(wallet.id)
+    assert scans == [wallet.id]
+    state = await onchain.get_wallet_state(wallet.id)
+    assert state["error"] == str(ExplorerRateLimitedError())
+    assert not state["sync_due"]
+
+    # The explorer client decides whether it can retry, not stored wallet state.
+    now += 1
+    await onchain.scan_wallet(wallet.id)
+    assert scans == [wallet.id, wallet.id]
+    state = await onchain.get_wallet_state(wallet.id)
+    assert state["error"] is None
+    assert state["checked_at"] == now
 
 
 @pytest.mark.anyio

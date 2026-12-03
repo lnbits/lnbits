@@ -52,6 +52,7 @@ from lnbits.core.services.blockexplorer import (
     TXID,
     Explorer,
     ExplorerNotAllowedError,
+    ExplorerRateLimitedError,
     explorer_client,
 )
 from lnbits.core.services.wallets import get_wallet_addresses
@@ -661,7 +662,7 @@ async def _scan_with_lease(wallet_id: str, *, max_age: int | None = None) -> Non
         # Never return credentials, explorer URLs, raw responses or stack traces.
         error = (
             str(exc)
-            if isinstance(exc, ExplorerNotAllowedError)
+            if isinstance(exc, (ExplorerNotAllowedError, ExplorerRateLimitedError))
             else "Blockchain update failed. Previous balances and history are retained."
         )
     finally:

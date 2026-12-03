@@ -1,6 +1,9 @@
 import asyncio
 import math
 import re
+from dataclasses import dataclass, field
+from http import HTTPStatus
+from time import monotonic
 
 import httpx
 from embit.transaction import Transaction as EmbitTransaction
@@ -30,6 +33,19 @@ from lnbits.utils.electrum import (
 TXID = re.compile(r"^[0-9a-f]{64}$")
 NETWORKS = {"main": "Mainnet", "test": "Testnet", "test4": "Testnet4"}
 _WALLET_TXID = re.compile(r"^[0-9a-f]{64}$")
+RATE_LIMIT_BACKOFF = 5
+MAX_RATE_LIMIT_WAIT = 60
+
+
+@dataclass
+class _MempoolRateLimit:
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    retry_at: float = 0
+    backoff: int = RATE_LIMIT_BACKOFF
+
+
+# shortcut: cooldowns are per process; share storage if scans use multiple workers.
+_mempool_rate_limits: dict[str, _MempoolRateLimit] = {}
 
 
 class BlockExplorerWalletSession:
@@ -223,6 +239,14 @@ class ExplorerNotAllowedError(ValueError):
         )
 
 
+class ExplorerRateLimitedError(ValueError):
+    def __init__(self):
+        super().__init__(
+            "The blockchain explorer is rate limiting requests. Retry later or "
+            "select a different explorer in wallet settings."
+        )
+
+
 class MempoolExplorer:
     def __init__(
         self,
@@ -350,11 +374,24 @@ class MempoolExplorer:
     async def _request(
         self, method: str, path: str, *, content: str | None = None
     ) -> httpx.Response:
-        # Recheck long-running scans when an administrator revokes approval.
-        validate_mempool_endpoint(self.endpoint)
-        return await self.client.request(
-            method, path, content=content, follow_redirects=False
-        )
+        limit = _mempool_rate_limits.setdefault(self.endpoint, _MempoolRateLimit())
+        async with limit.lock:
+            # Recheck long-running scans when an administrator revokes approval.
+            validate_mempool_endpoint(self.endpoint)
+            if monotonic() < limit.retry_at:
+                raise ExplorerRateLimitedError()
+            response = await self.client.request(
+                method, path, content=content, follow_redirects=False
+            )
+            if response.status_code == HTTPStatus.TOO_MANY_REQUESTS:
+                limit.retry_at = monotonic() + _rate_limit_wait(
+                    response.headers.get("Retry-After"), limit.backoff
+                )
+                limit.backoff = min(MAX_RATE_LIMIT_WAIT, limit.backoff * 2)
+                raise ExplorerRateLimitedError()
+            limit.retry_at = 0
+            limit.backoff = RATE_LIMIT_BACKOFF
+            return response
 
 
 class LnbitsExplorer(BlockExplorerWalletSession):
@@ -505,6 +542,14 @@ def validate_mempool_endpoint(endpoint: str) -> None:
     # Exact base URLs only: approving a host does not approve other ports or paths.
     if endpoint.rstrip("/") not in settings.lnbits_onchain_explorer_urls:
         raise ExplorerNotAllowedError()
+
+
+def _rate_limit_wait(retry_after: str | None, backoff: int) -> int:
+    # Honour the explorer's hint when it is a bounded number of seconds.
+    hint = (retry_after or "").strip()
+    if hint.isdecimal():
+        return min(MAX_RATE_LIMIT_WAIT, int(hint))
+    return min(MAX_RATE_LIMIT_WAIT, backoff)
 
 
 def _client() -> ElectrumClient:
