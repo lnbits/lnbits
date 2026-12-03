@@ -1,3 +1,4 @@
+import hashlib
 import socket
 from io import BytesIO
 
@@ -18,6 +19,7 @@ from lnbits.core.models.extensions import (
     github_api_get,
 )
 from lnbits.settings import Settings
+from lnbits.utils.safe_http import UnsafeHttpDestinationError
 from tests.helpers import make_installable_extension
 
 
@@ -382,6 +384,50 @@ def test_check_release_updates_ignores_unusable_candidate(missing_release: bool)
     extension.check_release_updates(release, candidate=candidate)
 
     assert extension.dict() == before
+
+
+@pytest.mark.anyio
+async def test_download_archive_follows_public_redirect(safe_http_mock, tmp_path):
+    resolver, handler = safe_http_mock
+    content = b"x" * (1024 * 1024 + 1)
+    handler.side_effect = [
+        httpx.Response(302, headers={"Location": "https://cdn.example/demo.zip"}),
+        httpx.Response(200, stream=httpx.ByteStream(content)),
+    ]
+    extension = make_installable_extension("demo")
+    assert extension.meta and extension.meta.installed_release
+    extension.meta.installed_release.hash = hashlib.sha256(content).hexdigest()
+    archive = tmp_path / "demo.zip"
+
+    await extension.download_archive(archive_path=archive)
+
+    assert archive.read_bytes() == content
+    assert [call.args[0] for call in resolver.await_args_list] == [
+        "example.com",
+        "cdn.example",
+    ]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("redirect", [False, True])
+async def test_download_archive_rejects_private_destination(
+    safe_http_mock, tmp_path, redirect
+):
+    resolver, handler = safe_http_mock
+    private = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443))]
+    resolver.side_effect = [resolver.return_value, private] if redirect else [private]
+    handler.side_effect = [
+        httpx.Response(302, headers={"Location": "https://cdn.example/demo.zip"})
+    ]
+    archive = tmp_path / "demo.zip"
+    archive.write_bytes(b"cached archive")
+
+    with pytest.raises(AssertionError, match="Cannot fetch extension archive") as error:
+        await make_installable_extension("demo").download_archive(archive_path=archive)
+
+    assert isinstance(error.value.__cause__, UnsafeHttpDestinationError)
+    assert handler.call_count == (1 if redirect else 0)
+    assert archive.read_bytes() == b"cached archive"
 
 
 @pytest.mark.anyio

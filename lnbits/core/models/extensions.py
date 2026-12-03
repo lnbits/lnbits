@@ -20,12 +20,7 @@ from loguru import logger
 from packaging.version import InvalidVersion, Version
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
 
-from lnbits.helpers import (
-    download_url,
-    file_hash,
-    is_lnbits_version_ok,
-    version_parse,
-)
+from lnbits.helpers import file_hash, is_lnbits_version_ok, version_parse
 from lnbits.settings import settings
 from lnbits.task_manager import task_manager
 from lnbits.utils.cache import cache
@@ -674,8 +669,8 @@ class InstallableExtension(BaseModel):
 
             self._restore_payment_info()
 
-            await asyncio.to_thread(
-                download_url, self.meta.installed_release.archive_url, ext_zip_file
+            await _download_extension_archive(
+                self.meta.installed_release.archive_url, ext_zip_file
             )
 
             self._remember_payment_info()
@@ -1326,6 +1321,25 @@ def icon_to_github_url(source_repo: str, path: str | None) -> str:
 
 def wasm_extension_icon_url(ext_id: str) -> str:
     return f"/ext-assets/{ext_id}/assets/icon.png"
+
+
+async def _download_extension_archive(url: str, destination: Path) -> None:
+    async with (
+        SafeHttpClient(
+            timeout=60, apply_callback_rules=False, follow_redirects=True
+        ) as client,
+        client.stream("GET", url, headers={"Accept-Encoding": "identity"}) as response,
+    ):
+        if not response.is_success:
+            raise ValueError(f"Archive download returned HTTP {response.status_code}")
+        with TemporaryDirectory(dir=destination.parent) as tmp_dir:
+            partial = Path(tmp_dir, destination.name)
+            with partial.open("wb") as out_file:
+                async for chunk in response.aiter_raw(chunk_size=64 * 1024):
+                    if not settings.lnbits_running:
+                        raise RuntimeError("Archive download stopped at shutdown.")
+                    await asyncio.to_thread(out_file.write, chunk)
+            partial.replace(destination)
 
 
 def _extension_tile(ext_info: InstallableExtension) -> str | None:
