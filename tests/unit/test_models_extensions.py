@@ -1,4 +1,5 @@
 import socket
+from io import BytesIO
 
 import httpx
 import pytest
@@ -7,6 +8,7 @@ from pytest_mock.plugin import MockerFixture
 from lnbits.app import build_all_installed_extensions_list
 from lnbits.core.models.extensions import (
     ExtensionConfig,
+    ExtensionDownloadError,
     ExtensionManifestType,
     ExtensionMeta,
     ExtensionRelease,
@@ -17,6 +19,28 @@ from lnbits.core.models.extensions import (
 )
 from lnbits.settings import Settings
 from tests.helpers import make_installable_extension
+
+
+@pytest.mark.anyio
+async def test_download_archive_preserves_cached_zip_when_oversized(
+    tmp_path, mocker, settings: Settings
+):
+    settings.lnbits_max_extension_archive_size_mb = 1
+    response = BytesIO(b"x" * (1024 * 1024 + 1))
+    mocker.patch("lnbits.helpers.request.urlopen", return_value=response)
+    archive = tmp_path / "extension.zip"
+    archive.write_bytes(b"previous archive")
+    extension = make_installable_extension("demo")
+
+    with pytest.raises(
+        ExtensionDownloadError, match="Cannot fetch extension archive"
+    ) as error:
+        await extension.download_archive(archive_path=archive)
+
+    assert isinstance(error.value.__cause__, ValueError)
+    assert str(error.value.__cause__) == "Extension archive exceeds 1 MB"
+    assert archive.read_bytes() == b"previous archive"
+    assert list(tmp_path.iterdir()) == [archive]
 
 
 def _mock_json_response(mocker: MockerFixture, url: str, payload: dict):

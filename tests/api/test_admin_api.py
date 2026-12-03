@@ -26,6 +26,7 @@ async def test_admin_get_settings(client: AsyncClient, superuser_token: str):
     assert "super_user" not in result
     assert result["lnbits_wasm_extensions_manifests"] == DEFAULT_WASM_MANIFESTS
     assert result["lnbits_wasm_compiler_memory_limit_mb"] == 600
+    assert result["lnbits_max_extension_archive_size_mb"] == 100
 
 
 @pytest.mark.anyio
@@ -38,6 +39,7 @@ async def test_admin_update_settings(
         json={
             "lnbits_site_title": new_site_title,
             "lnbits_wasm_compiler_memory_limit_mb": 350,
+            "lnbits_max_extension_archive_size_mb": 25,
         },
         headers={"Authorization": f"Bearer {superuser_token}"},
     )
@@ -47,6 +49,7 @@ async def test_admin_update_settings(
     assert result.get("status") == "Success"
     assert settings.lnbits_site_title == new_site_title
     assert settings.lnbits_wasm_compiler_memory_limit_mb == 350
+    assert settings.lnbits_max_extension_archive_size_mb == 25
     stored = await get_settings_field("lnbits_wasm_compiler_memory_limit_mb")
     assert stored and stored.value == 350
 

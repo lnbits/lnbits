@@ -147,6 +147,16 @@
             label="Extension update interval (hours)"
             hint="0 disables scheduled updates. Startup updates use the toggle above."
           ></q-input>
+          <q-input
+            dense
+            filled
+            class="q-mb-md"
+            v-model.number="formData.lnbits_max_extension_archive_size_mb"
+            type="number"
+            min="1"
+            step="1"
+            label="Maximum extension archive size (MB)"
+          ></q-input>
           <q-item tag="label" v-ripple>
             <q-item-section>
               <q-item-label>
