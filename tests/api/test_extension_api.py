@@ -1,10 +1,10 @@
 import json
 import zipfile
-from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi import HTTPException
 from starlette.requests import Request
@@ -71,6 +71,7 @@ from lnbits.core.wasm_ext.wasm.invoke import _check_admin_extension_owner
 from lnbits.decorators import check_user_extension_access
 from lnbits.helpers import sha256s
 from lnbits.settings import Settings
+from lnbits.utils.safe_http import SafeHttpClient
 from tests.helpers import make_extension_release, make_installable_extension
 
 
@@ -244,11 +245,15 @@ async def test_extension_api_download_failure_preserves_installed_wasm(
     mocker.patch(
         "lnbits.core.services.extensions.check_extensions_limit", mocker.AsyncMock()
     )
-    download = mocker.patch("lnbits.helpers.request.urlopen")
+    stream = mocker.patch.object(SafeHttpClient, "stream").return_value
     if failure == "network":
-        download.side_effect = OSError("Offline")
+        expected_error = "Offline"
+        stream.__aenter__.side_effect = httpx.ConnectError(expected_error)
     else:
-        download.return_value = BytesIO(b"x" * (1024 * 1024 + 1))
+        expected_error = "Extension archive exceeds 1 MB"
+        stream.__aenter__.return_value = httpx.Response(
+            200, stream=httpx.ByteStream(b"x" * (1024 * 1024 + 1))
+        )
 
     with pytest.raises(HTTPException) as exc:
         await api_install_extension(
@@ -262,6 +267,8 @@ async def test_extension_api_download_failure_preserves_installed_wasm(
 
     assert exc.value.status_code == 400
     assert exc.value.detail == "Cannot fetch extension archive file"
+    assert exc.value.__cause__ is not None
+    assert str(exc.value.__cause__.__cause__) == expected_error
     assert wasm_file.read_bytes() == b"installed wasm"
     assert installed.zip_path.read_bytes() == cached_archive
 
