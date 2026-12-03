@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import os
@@ -21,8 +20,7 @@ from packaging.version import InvalidVersion, Version
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
 
 from lnbits.helpers import (
-    ARCHIVE_CHUNK_SIZE,
-    archive_download_writer,
+    download_url_async,
     file_hash,
     is_lnbits_version_ok,
     version_parse,
@@ -675,7 +673,7 @@ class InstallableExtension(BaseModel):
 
             self._restore_payment_info()
 
-            await _download_extension_archive(
+            await download_url_async(
                 self.meta.installed_release.archive_url, ext_zip_file
             )
 
@@ -1327,26 +1325,6 @@ def icon_to_github_url(source_repo: str, path: str | None) -> str:
 
 def wasm_extension_icon_url(ext_id: str) -> str:
     return f"/ext-assets/{ext_id}/assets/icon.png"
-
-
-async def _download_extension_archive(url: str, destination: Path) -> None:
-    with archive_download_writer(destination) as write_chunk:
-        async with (
-            SafeHttpClient(
-                timeout=60, apply_callback_rules=False, follow_redirects=True
-            ) as client,
-            client.stream(
-                "GET", url, headers={"Accept-Encoding": "identity"}
-            ) as response,
-        ):
-            if not response.is_success:
-                raise ValueError(
-                    f"Archive download returned HTTP {response.status_code}"
-                )
-            async for chunk in response.aiter_raw(chunk_size=ARCHIVE_CHUNK_SIZE):
-                if not settings.lnbits_running:
-                    raise RuntimeError("Archive download stopped at shutdown.")
-                await asyncio.to_thread(write_chunk, chunk)
 
 
 def _extension_tile(ext_info: InstallableExtension) -> str | None:
