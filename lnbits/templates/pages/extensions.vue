@@ -116,7 +116,7 @@
       v-for="extension in filteredExtensions"
       :key="extension.id + extension.hash"
     >
-      <q-card>
+      <q-card class="lnbits-extension-card">
         <q-card-section>
           <div class="row">
             <div class="col-3">
@@ -154,7 +154,7 @@
                 @click="showManageExtension(extension)"
                 class="float-right"
                 color="transparent"
-                style="cursor: pointer"
+                style="cursor: pointer; color: inherit"
               >
                 <span v-text="extension.installedRelease.version"></span>
                 <q-tooltip
@@ -187,7 +187,7 @@
                   :clickable="!!reviewsUrl"
                   @click="openReviews(extension)"
                 ></lnbits-extension-rating>
-                <q-btn-group size="xs" style="margin: 5px 0">
+                <q-btn-group rounded size="xs" style="margin: 5px 0; border-radius: 999px">
                   <q-btn
                     v-if="extension.hasFreeRelease"
                     color="green"
@@ -257,11 +257,7 @@
               </div>
               <div>
                 <p
-                  style="
-                    overflow: hidden;
-                    white-space: nowrap;
-                    text-overflow: ellipsis;
-                  "
+                  class="extension-summary"
                   v-text="extension.shortDescription"
                 ></p>
                 <q-tooltip
@@ -1199,8 +1195,9 @@
               v-close-popup
               flat
               color="grey"
-              class="float-right q-ml-lg"
-              v-text="$t('close')"
+              class="float-right"
+              round dense icon="close"
+              :aria-label="$t('close')"
             ></q-btn>
           </div>
         </div>
@@ -1258,33 +1255,33 @@
   <q-dialog v-model="showExtensionDetailsDialog" position="top">
     <q-card
       v-if="selectedExtensionDetails"
-      class="q-pa-sm"
+      class="q-pa-sm lnbits-extension-card extension-details"
       style="width: 800px; max-width: 95vw"
     >
       <q-card-section>
-        <div class="row">
-          <div class="col-2 gt-md">
+        <div class="extension-details-header">
+          <div v-if="selectedExtensionDetails.icon" class="extension-details-icon">
             <q-img
               :src="selectedExtensionDetails.icon"
-              style="width: 100px"
+              ratio="1" fit="contain"
               type="image"
             ></q-img>
           </div>
-          <div class="col-9 q-pl-md gt-xs">
+          <div class="col gt-xs">
             <h3 class="q-my-sm" v-text="selectedExtensionDetails.name"></h3>
             <h6
               class="q-my-sm"
               v-text="selectedExtensionDetails.short_description"
             ></h6>
           </div>
-          <div class="col-9 q-pl-md lt-sm">
+          <div class="col lt-sm">
             <h5 class="q-my-sm" v-text="selectedExtensionDetails.name"></h5>
             <p
               class="q-my-sm"
               v-text="selectedExtensionDetails.short_description"
             ></p>
           </div>
-          <div class="col-1">
+          <div class="extension-details-close">
             <q-btn
               v-close-popup
               flat
@@ -1301,10 +1298,10 @@
               swipeable
               animated
               v-model="slide"
-              v-model:fullscreen="fullscreen"
+              class="extension-media"
               thumbnails
               infinite
-              :autoplay="autoplay"
+              :autoplay="autoplay && !fullscreen"
               arrows
               transition-prev="slide-right"
               transition-next="slide-left"
@@ -1320,8 +1317,9 @@
                     dense
                     color="white"
                     text-color="primary"
-                    :icon="fullscreen ? 'fullscreen_exit' : 'fullscreen'"
-                    @click="fullscreen = !fullscreen"
+                    icon="fullscreen"
+                    aria-label="Fullscreen"
+                    @click="fullscreen = true"
                   ></q-btn>
                 </q-carousel-control>
               </template>
@@ -1330,9 +1328,10 @@
                 :img-src="image.uri"
                 :key="i"
                 :name="i"
+                @click="!image.link && (fullscreen = true)"
               >
                 <q-video
-                  v-if="image.link"
+                  v-if="image.link && !fullscreen"
                   class="absolute-full"
                   :src="image.link"
                 />
@@ -1342,7 +1341,7 @@
         </div>
 
         <div class="row">
-          <div class="col-sm-12 col-md-8 q-pr-sm">
+          <div class="col-12 col-md-8 q-pr-sm">
             <iframe
               ref="extensionDescriptionFrame"
               :srcdoc="selectedExtensionDetailsDescription"
@@ -1350,10 +1349,10 @@
               sandbox="allow-popups allow-popups-to-escape-sandbox"
               referrerpolicy="no-referrer"
               loading="lazy"
-              style="width: 100%; min-height: 480px; border: 0"
+              class="extension-notes"
             ></iframe>
           </div>
-          <div class="col-sm-12 col-md-4 q-pl-sm">
+          <div class="col-12 col-md-4 q-pl-sm">
             <lnbits-extension-rating
               :rating="
                 formatAvg(
@@ -1387,8 +1386,7 @@
                     <span
                       v-text="
                         (contributor.name || contributor) +
-                        ' - ' +
-                        (contributor.role || 'dev')
+                        (contributor.role ? ' - ' + contributor.role : '')
                       "
                     ></span>
                   </a>
@@ -1408,8 +1406,8 @@
                   ><q-tooltip>repository</q-tooltip></q-btn
                 >
               </div>
-              <div class="q-pt-lg">
-                <div>
+              <div v-if="selectedExtensionDetails.license" class="q-pt-lg">
+                <div class="row items-center q-gutter-x-xs">
                   <b>
                     <span v-text="$t('license')"></span>
                   </b>
@@ -1424,6 +1422,28 @@
           </div>
         </div>
       </q-card-section>
+      <q-dialog v-model="fullscreen" maximized>
+        <q-card class="extension-media-viewer">
+          <q-btn class="extension-viewer-close" round icon="close"
+            :aria-label="$t('close')" @click="fullscreen = false"></q-btn>
+          <template v-for="(media, index) in selectedExtensionDetails.images" :key="index">
+            <template v-if="slide === index && fullscreen">
+              <video v-if="/\.(mp4|webm|ogv|ogg|mov)(?:[?#]|$)/i.test(media.link || media.uri)"
+                controls playsinline :src="media.link || media.uri"></video>
+              <q-video v-else-if="media.link" :src="media.link"></q-video>
+              <img v-else :src="media.uri" :alt="selectedExtensionDetails.name" />
+            </template>
+          </template>
+          <template v-if="selectedExtensionDetails.images.length > 1">
+            <q-btn class="extension-viewer-prev" round icon="chevron_left"
+              :aria-label="$q.lang.pagination.prev"
+              @click="slide = (slide + selectedExtensionDetails.images.length - 1) % selectedExtensionDetails.images.length"></q-btn>
+            <q-btn class="extension-viewer-next" round icon="chevron_right"
+              :aria-label="$q.lang.pagination.next"
+              @click="slide = (slide + 1) % selectedExtensionDetails.images.length"></q-btn>
+          </template>
+        </q-card>
+      </q-dialog>
     </q-card>
   </q-dialog>
   <q-dialog v-model="reviewsDialog.show" position="top">
