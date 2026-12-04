@@ -163,6 +163,7 @@ class LightKeyChecker(BaseKeyChecker):
                 if key_info:
                     request.scope["user_id"] = key_info.wallet.user
                     await _check_user_access(request, key_info.wallet.user, conn=conn)
+                    await self._extract_key_type(key_value, key_info.wallet)
                     return key_info
 
             wallet = await get_base_wallet_for_key(key_value, conn=conn)
