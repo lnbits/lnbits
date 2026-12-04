@@ -7,6 +7,27 @@ from starlette.requests import Request
 from lnbits.helpers import template_renderer
 
 
+def test_extension_template_response_accepts_legacy_calls(tmp_path):
+    name = "extension.vue"
+    (tmp_path / name).write_text("{{ request.url.path }} {{ label }}")
+    renderer = template_renderer([str(tmp_path)])
+    request = Request({"type": "http", "path": "/ext", "headers": []})
+    context = {"request": request, "label": "<label>"}
+    headers = {"X-Extension": "demo"}
+
+    responses = (
+        renderer.TemplateResponse(name, context, 201, headers),
+        renderer.TemplateResponse(
+            name=name, context=context, status_code=201, headers=headers
+        ),
+        renderer.TemplateResponse(request, name, context, 201, headers),
+    )
+    for response in responses:
+        assert response.body == b"/ext &lt;label&gt;"
+        assert response.status_code == 201
+        assert response.headers["X-Extension"] == "demo"
+
+
 @pytest.mark.parametrize("template", ["base.html", "print.html"])
 @pytest.mark.parametrize(
     "path",
