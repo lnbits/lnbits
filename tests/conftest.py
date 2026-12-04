@@ -1,6 +1,6 @@
 import asyncio
 import copy
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -348,7 +348,7 @@ async def external_funding_source():
 @pytest.fixture(scope="session")
 async def fake_payments(client, inkey_fresh_headers_to):
 
-    ts = datetime.now(timezone.utc).timestamp()
+    ts = datetime.now(UTC).timestamp()
 
     # Because sqlite only stores timestamps with milliseconds
     # we have to wait a second to ensure a different timestamp than previous invoices
@@ -376,7 +376,7 @@ async def fake_payments(client, inkey_fresh_headers_to):
 
     params = {
         "created_at[ge]": ts,
-        "created_at[le]": datetime.now(timezone.utc).timestamp(),
+        "created_at[le]": datetime.now(UTC).timestamp(),
     }
     return fake_data, params
 

@@ -450,7 +450,7 @@ class BlinkWallet(Wallet):
                         timeout=self.pending_invoices_maintenance_interval,
                     )
                     yield value
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     await self._maintain_pending_invoices()
         finally:
             ws_task.cancel()

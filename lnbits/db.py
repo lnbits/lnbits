@@ -6,7 +6,7 @@ import os
 import re
 import time
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from types import UnionType
 from typing import (
@@ -767,9 +767,9 @@ def dict_to_model(_row: dict, model: type[TModel]) -> TModel:  # noqa: C901
             continue
         if _is_subclass(type_, datetime):
             if DB_TYPE == SQLITE:
-                _dict[key] = datetime.fromtimestamp(value, timezone.utc)
+                _dict[key] = datetime.fromtimestamp(value, UTC)
             else:
-                _dict[key] = value.replace(tzinfo=timezone.utc)
+                _dict[key] = value.replace(tzinfo=UTC)
             continue
         if _is_subclass(type_, BaseModel):
             _dict[key] = dict_to_submodel(type_, value)

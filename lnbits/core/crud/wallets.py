@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from time import time
 from typing import Literal
 from uuid import uuid4
@@ -72,7 +72,7 @@ async def update_wallet(
     wallet: Wallet,
     conn: Connection | None = None,
 ) -> Wallet:
-    wallet.updated_at = datetime.now(timezone.utc)
+    wallet.updated_at = datetime.now(UTC)
     await (conn or db).update("wallets", wallet)
     return wallet
 

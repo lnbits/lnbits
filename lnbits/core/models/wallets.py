@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Literal
 from urllib.parse import urlsplit
@@ -129,8 +129,8 @@ class Wallet(BaseWallet):
     # Must be set only for shared wallets
     shared_wallet_id: str | None = None
     deleted: bool = False
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     currency: str | None = None
     lightning_address: str | None = None
     onchain_network: Literal["Mainnet", "Testnet", "Testnet4"] | None = None

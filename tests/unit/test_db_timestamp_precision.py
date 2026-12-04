@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -15,7 +15,7 @@ async def test_datetime_filter_preserves_fractional_seconds(db, operator, expect
     if db.type != SQLITE:
         pytest.skip("SQLite stores timestamps as numeric Unix seconds")
 
-    cutoff = datetime(2026, 10, 1, 12, 0, 0, 500000, tzinfo=timezone.utc)
+    cutoff = datetime(2026, 10, 1, 12, 0, 0, 500000, tzinfo=UTC)
     async with db.connect() as conn:
         await conn.execute("DROP TABLE IF EXISTS test_timestamp_precision")
         await conn.execute("CREATE TABLE test_timestamp_precision (id TEXT, time REAL)")

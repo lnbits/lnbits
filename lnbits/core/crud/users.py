@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from time import time
 from typing import Any
 from uuid import uuid4
@@ -35,7 +35,7 @@ async def create_account(
             account.pubkey = normalize_public_key(account.pubkey).lower()
         account.validate_fields()
     else:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         account = Account(id=uuid4().hex, created_at=now, updated_at=now)
     await (conn or db).insert("accounts", account)
     return account
@@ -51,7 +51,7 @@ async def get_accounts_count(conn: Connection | None = None) -> int:
 async def update_account(account: Account, conn: Connection | None = None) -> Account:
     if account.pubkey:
         account.pubkey = normalize_public_key(account.pubkey).lower()
-    account.updated_at = datetime.now(timezone.utc)
+    account.updated_at = datetime.now(UTC)
     await (conn or db).update("accounts", account)
     return account
 
@@ -62,7 +62,7 @@ async def update_account_credentials(
     conn: Connection | None = None,
 ) -> None:
     """Save the password and session revision in a single atomic update."""
-    account.updated_at = datetime.now(timezone.utc)
+    account.updated_at = datetime.now(UTC)
     await (conn or db).execute(
         f"""
         UPDATE accounts SET username = :username, password_hash = :password_hash,
@@ -296,7 +296,7 @@ async def get_user_from_account(
 async def update_user_access_control_list(
     user_acls: UserAcls, conn: Connection | None = None
 ):
-    user_acls.updated_at = datetime.now(timezone.utc)
+    user_acls.updated_at = datetime.now(UTC)
     await (conn or db).update("accounts", user_acls)
 
 

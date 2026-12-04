@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Literal
 
@@ -134,9 +134,9 @@ class Payment(BaseModel):
     extension: str | None = None
     # Trusted host context, kept separate from externally supplied metadata.
     extension_context: PaymentExtensionContext | None = None
-    time: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    time: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     labels: list[str] = []
     extra: dict = {}
     external_id: str | None = None
@@ -187,7 +187,7 @@ class Payment(BaseModel):
 
     @property
     def is_expired(self) -> bool:
-        return self.expiry < datetime.now(timezone.utc) if self.expiry else False
+        return self.expiry < datetime.now(UTC) if self.expiry else False
 
     @property
     def is_internal(self) -> bool:
