@@ -133,7 +133,7 @@ async def wallet_lightning_address_callback(
         unhashed_description=metadata.encode(),
         extra=extra,
     )
-    invoice = TypeAdapter(LightningInvoice).validate_python(
+    invoice: LightningInvoice = TypeAdapter(LightningInvoice).validate_python(
         LightningInvoice(payment.bolt11)
     )
     return LnurlPayActionResponse(pr=invoice, disposable=False)

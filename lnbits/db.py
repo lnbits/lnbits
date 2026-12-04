@@ -501,7 +501,7 @@ class Filter(BaseModel, Generic[TFilterModel]):
                 raw_values = [v for rv in raw_values for v in rv.split(",")]
 
             for index, raw_value in enumerate(raw_values):
-                validated = TypeAdapter(
+                validated: object = TypeAdapter(
                     compare_field.rebuild_annotation()
                 ).validate_python(raw_value)
                 values[f"{field}__{i}_{index}"] = validated
