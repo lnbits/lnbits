@@ -1,5 +1,5 @@
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 from croniter import CroniterBadDateError, croniter
@@ -37,7 +37,7 @@ def normalize_cron(expression: str) -> str:
 
 def next_run_at(expression: str, zone: str, after: int) -> int | None:
     """Return the next UTC timestamp strictly after `after`."""
-    start = datetime.fromtimestamp(after, timezone.utc).astimezone(ZoneInfo(zone))
+    start = datetime.fromtimestamp(after, UTC).astimezone(ZoneInfo(zone))
     try:
         result = croniter(
             normalize_cron(expression), start, max_years_between_matches=8

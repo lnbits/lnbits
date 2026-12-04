@@ -175,7 +175,7 @@ async def test_pay_real_offer_retry_is_idempotent(
         if lose_response and len(settled) == 1:
             # The real node paid, but LNbits never received the result. Inject the
             # timeout after settlement so this does not depend on network timing.
-            raise asyncio.TimeoutError("Simulated lost BOLT12 payment response")
+            raise TimeoutError("Simulated lost BOLT12 payment response")
         return result
 
     monkeypatch.setattr(backend, "pay_offer", pay_offer)

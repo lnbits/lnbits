@@ -77,7 +77,7 @@ async def send_nostr_dm_nip17(
         await asyncio.wait_for(
             _send_nip17_message(client, signer, receiver, message, relays), timeout=30
         )
-    except asyncio.TimeoutError as exc:
+    except TimeoutError as exc:
         raise ValueError("NIP-17 notification timed out") from exc
     finally:
         await client.shutdown()

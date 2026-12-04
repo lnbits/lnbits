@@ -446,7 +446,7 @@ class ElectrumClient:
         await self._writer.drain()
         try:
             return await asyncio.wait_for(asyncio.shield(fut), timeout=timeout)
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             self._pending.pop(req_id, None)
             raise ElectrumError(f"Timeout waiting for response to {method!r}") from exc
 
@@ -953,7 +953,7 @@ class TransactionTracker:
                 try:
                     await asyncio.wait_for(client.closed.wait(), timeout=30)
                     break  # connection closed; reconnect
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     pass
             return confirmed_event.is_set()
 
@@ -1057,7 +1057,7 @@ class BlockTracker:
                 try:
                     await asyncio.wait_for(client.closed.wait(), timeout=30)
                     break  # connection closed; reconnect
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     pass
 
     async def _dispatch(

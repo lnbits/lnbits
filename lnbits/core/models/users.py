@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID
 
 from bcrypt import checkpw, gensalt, hashpw
@@ -153,7 +153,7 @@ class AccessControlList(BaseModel):
 class UserAcls(BaseModel):
     id: str
     access_control_list: list[AccessControlList] = []
-    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     def get_acl_by_id(self, acl_id: str) -> AccessControlList | None:
         for acl in self.access_control_list:
@@ -191,8 +191,8 @@ class Account(AccountId):
     extra: UserExtra = UserExtra()
     ui_customization: dict = Field(default_factory=dict)
 
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     is_super_user: bool = Field(default=False, json_schema_extra={"no_database": True})
     is_admin: bool = Field(default=False, json_schema_extra={"no_database": True})

@@ -1,6 +1,6 @@
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from http import HTTPStatus
 from typing import Any
 
@@ -118,7 +118,7 @@ class AuditMiddleware(BaseHTTPMiddleware):
         # time, # include pats, exclude paths (regex)
 
     async def dispatch(self, request: Request, call_next) -> Response:
-        start_time = datetime.now(timezone.utc)
+        start_time = datetime.now(UTC)
         request_details = await self._request_details(request)
         response: Response | None = None
 
@@ -127,7 +127,7 @@ class AuditMiddleware(BaseHTTPMiddleware):
             return response
         finally:
             if request_details:
-                duration = (datetime.now(timezone.utc) - start_time).total_seconds()
+                duration = (datetime.now(UTC) - start_time).total_seconds()
                 await self._log_audit(request, response, duration, request_details)
 
     async def _log_audit(

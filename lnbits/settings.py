@@ -6,7 +6,7 @@ import ipaddress
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from os import path
 from pathlib import Path
@@ -289,7 +289,7 @@ class ExchangeHistorySettings(LNbitsSettings):
 
     def append_exchange_rate_datapoint(self, rates: dict, max_size: int):
         data = {
-            "timestamp": int(datetime.now(timezone.utc).timestamp()),
+            "timestamp": int(datetime.now(UTC).timestamp()),
             "rates": rates,
         }
         self.lnbits_exchange_rate_history.append(data)

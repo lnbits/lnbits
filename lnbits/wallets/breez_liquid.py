@@ -323,7 +323,7 @@ else:
                     checking_id=checking_id,
                     fee_msat=fees,
                 )
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 logger.debug(
                     f"payment '{checking_id}' is still pending after {timeout} seconds"
                 )

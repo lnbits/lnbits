@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -29,7 +29,7 @@ async def test_audit_api_returns_entries_and_stats(
             request_method="GET",
             response_code="200",
             duration=0.12,
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
         )
     )
     await create_audit_entry(
@@ -41,7 +41,7 @@ async def test_audit_api_returns_entries_and_stats(
             request_method="POST",
             response_code="400",
             duration=2.5,
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
         )
     )
     headers = {"Authorization": f"Bearer {superuser_token}"}

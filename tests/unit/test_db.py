@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 import pytest
 from pydantic import BaseModel, Field
@@ -38,7 +38,7 @@ def test_model_database_roundtrip_preserves_nested_and_optional_fields(
         details=Details(description="invoice", attributes={"attempts": 1}),
         history=[Details(description="created")],
         metadata={"attempts": 1},
-        created_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        created_at=datetime(2026, 1, 1, tzinfo=UTC),
         enabled=True,
         derived=10,
     )
@@ -109,11 +109,11 @@ async def test_payment_datetime_fields_have_timezone(app, to_user):
     assert payment is not None
 
     # All datetime fields should have UTC timezone info
-    assert payment.time.tzinfo == timezone.utc
-    assert payment.created_at.tzinfo == timezone.utc
-    assert payment.updated_at.tzinfo == timezone.utc
+    assert payment.time.tzinfo == UTC
+    assert payment.created_at.tzinfo == UTC
+    assert payment.updated_at.tzinfo == UTC
     if payment.expiry:
-        assert payment.expiry.tzinfo == timezone.utc
+        assert payment.expiry.tzinfo == UTC
 
 
 # make test to create wallet and delete wallet

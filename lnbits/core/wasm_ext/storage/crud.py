@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -608,7 +608,7 @@ def _value_to_db(field: dict[str, Any], value: Any) -> Any:  # noqa: C901
         return value
     if field_type == "datetime":
         if isinstance(value, int | float):
-            return datetime.fromtimestamp(value, tz=timezone.utc)
+            return datetime.fromtimestamp(value, tz=UTC)
         if isinstance(value, datetime):
             return value
         raise ValueError(
@@ -631,7 +631,7 @@ def _value_from_db(field: dict[str, Any], value: Any) -> Any:
         return bool(value)
     if field_type == "datetime":
         if isinstance(value, datetime):
-            return int(value.replace(tzinfo=timezone.utc).timestamp())
+            return int(value.replace(tzinfo=UTC).timestamp())
         if isinstance(value, int | float):
             return int(value)
         if isinstance(value, str):

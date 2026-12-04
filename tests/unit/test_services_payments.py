@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -238,7 +238,7 @@ async def test_update_pending_payment_marks_expired_incoming_invoice_failed(
     wallet = await _create_wallet()
     checking_id = await _create_payment(
         wallet,
-        expiry=datetime.now(timezone.utc) - timedelta(seconds=1),
+        expiry=datetime.now(UTC) - timedelta(seconds=1),
         labels=["test"],
     )
     payment = await get_payment(checking_id)
@@ -366,7 +366,7 @@ async def test_poll_does_not_expire_settled_invoice(app, mocker: MockerFixture):
     checking_id = await _create_payment(
         wallet,
         status=PaymentState.SUCCESS,
-        expiry=datetime.now(timezone.utc) - timedelta(seconds=1),
+        expiry=datetime.now(UTC) - timedelta(seconds=1),
     )
     check_status = mocker.patch("lnbits.core.services.payments.check_payment_status")
     queued = mocker.patch.object(task_manager.invoice_queue, "put_nowait")
@@ -388,7 +388,7 @@ async def test_stale_poll_cannot_fail_a_settled_invoice(
     wallet = await _create_wallet()
     checking_id = await _create_payment(
         wallet,
-        expiry=datetime.now(timezone.utc) - timedelta(seconds=1) if expired else None,
+        expiry=datetime.now(UTC) - timedelta(seconds=1) if expired else None,
     )
     stale = await get_payment(checking_id)
     queued = mocker.patch.object(task_manager.invoice_queue, "put_nowait")
@@ -834,7 +834,7 @@ async def test_check_transaction_status_and_payment_status(mocker: MockerFixture
 async def test_get_payments_daily_stats_fills_missing_dates():
     wallet = await _create_wallet()
     user_id = wallet.user
-    now = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
+    now = datetime.now(UTC).replace(hour=12, minute=0, second=0, microsecond=0)
     await _create_payment(
         wallet,
         amount_msat=2_000,

@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from lnbits.core.db import db
 from lnbits.core.models.extensions import (
@@ -374,7 +374,7 @@ async def delete_old_wasm_invocations(
     if retention_days <= 0:
         return 0
 
-    cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
+    cutoff = datetime.now(UTC) - timedelta(days=retention_days)
     database = conn or db
     result = await database.execute(
         f"""
@@ -399,7 +399,7 @@ async def mark_stale_wasm_invocations(
             stop_reason = 'Server restarted before invocation finished.'
         WHERE status = 'running'
         """,  # noqa: S608
-        {"finished_at": datetime.now(timezone.utc)},
+        {"finished_at": datetime.now(UTC)},
     )
 
 

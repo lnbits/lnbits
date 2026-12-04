@@ -12,7 +12,7 @@ import os
 import secrets
 import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic
 
@@ -474,9 +474,7 @@ async def get_onchain_daily_stats(wallet_id: str) -> list[dict]:
         if not tx["status"]["confirmed"]:
             continue
         date = (
-            datetime.fromtimestamp(tx["status"]["block_time"], timezone.utc)
-            .date()
-            .isoformat()
+            datetime.fromtimestamp(tx["status"]["block_time"], UTC).date().isoformat()
         )
         row = days.setdefault(
             date,

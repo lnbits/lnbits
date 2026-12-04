@@ -2,7 +2,7 @@ import asyncio
 import json
 import uuid
 from collections.abc import AsyncGenerator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Literal
 from urllib.parse import urlencode
@@ -492,7 +492,7 @@ class StripeWallet(FiatProvider):
 
         # Consider an expired session a fail (existing 24h rule).
         expires_at = data.get("expires_at")
-        _24h_ago = datetime.now(timezone.utc) - timedelta(hours=24)
+        _24h_ago = datetime.now(UTC) - timedelta(hours=24)
         if expires_at and float(expires_at) < _24h_ago.timestamp():
             return FiatPaymentFailedStatus()
 
@@ -512,7 +512,7 @@ class StripeWallet(FiatProvider):
             if pi.get("last_payment_error"):
                 return FiatPaymentFailedStatus()
 
-            now_ts = datetime.now(timezone.utc).timestamp()
+            now_ts = datetime.now(UTC).timestamp()
             created_ts = float(pi.get("created") or now_ts)
             is_stale = (now_ts - created_ts) > 300
             if is_stale:
