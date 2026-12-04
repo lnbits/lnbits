@@ -435,7 +435,7 @@ class ExtensionRelease(BaseModel):
         if not url:
             raise ValueError("Missing URL for payment info.")
         try:
-            async with httpx.AsyncClient() as client:
+            async with SafeHttpClient(apply_callback_rules=False) as client:
                 resp = await client.get(url)
                 resp.raise_for_status()
                 return ReleasePaymentInfo(**resp.json())
@@ -1292,8 +1292,8 @@ async def extension_metadata_get(url: str, error_msg: str | None) -> Any:
 
 async def unauthenticated_json_get(url: str, error_msg: str | None) -> Any:
     headers = {"User-Agent": settings.user_agent}
-    async with httpx.AsyncClient(headers=headers, follow_redirects=False) as client:
-        resp = await client.get(url)
+    async with SafeHttpClient(apply_callback_rules=False) as client:
+        resp = await client.get(url, headers=headers)
         if resp.status_code != 200:
             logger.warning(f"{error_msg} ({url}): {resp.text}")
         resp.raise_for_status()
@@ -1307,8 +1307,8 @@ async def github_api_get(url: str, error_msg: str | None) -> Any:
     headers = {"User-Agent": settings.user_agent}
     if settings.lnbits_ext_github_token:
         headers["Authorization"] = f"Bearer {settings.lnbits_ext_github_token}"
-    async with httpx.AsyncClient(headers=headers, follow_redirects=False) as client:
-        resp = await client.get(url)
+    async with SafeHttpClient(apply_callback_rules=False) as client:
+        resp = await client.get(url, headers=headers)
         if resp.status_code != 200:
             logger.warning(f"{error_msg} ({url}): {resp.text}")
         resp.raise_for_status()
