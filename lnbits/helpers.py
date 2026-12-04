@@ -18,6 +18,7 @@ from packaging import version
 from pydantic import TypeAdapter
 from random_username.generate import generate_username  # type: ignore[import-untyped]
 from starlette.templating import Jinja2Templates
+from typing_extensions import override
 
 from lnbits.settings import settings
 from lnbits.utils.crypto import AESCipher
@@ -60,7 +61,21 @@ def static_url_for(static: str, path: str) -> str:
     return f"/{static}/{path}?v={settings.server_startup_time}"
 
 
-def template_renderer(additional_folders: list | None = None) -> Jinja2Templates:
+class _ExtensionTemplates(Jinja2Templates):
+    @override
+    def TemplateResponse(self, *args: Any, **kwargs: Any):
+        # Older extensions pass the request in the template context.
+        if (args and isinstance(args[0], str)) or (
+            not args and "request" not in kwargs
+        ):
+            context = args[1] if len(args) > 1 else kwargs.get("context", {})
+            if "request" not in context:
+                raise ValueError('context must include a "request" key')
+            args = (context["request"], *args)
+        return super().TemplateResponse(*args, **kwargs)
+
+
+def template_renderer(additional_folders: list | None = None) -> _ExtensionTemplates:
     folders = ["lnbits/templates"]
 
     if additional_folders:
@@ -69,7 +84,9 @@ def template_renderer(additional_folders: list | None = None) -> Jinja2Templates
             for f in additional_folders
         ]
         folders.extend(additional_folders)
-    t = Jinja2Templates(directory=folders)
+    t = _ExtensionTemplates(directory=folders)
+    # Core and extensions also render HTML from files with a .vue suffix.
+    t.env.autoescape = True
     t.env.globals["static_url_for"] = static_url_for
     t.env.globals["normalize_path"] = normalize_path
 
