@@ -4752,14 +4752,14 @@ shellingham = ">=1.3.0"
 
 [[package]]
 name = "types-mock"
-version = "5.2.0.20250924"
+version = "5.2.0.20261122"
 description = "Typing stubs for mock"
 optional = false
-python-versions = ">=3.9"
+python-versions = ">=3.10"
 groups = ["dev"]
 files = [
-    {file = "types_mock-5.2.0.20250924-py3-none-any.whl", hash = "sha256:23617ffb4cf948c085db69ec90bd474afbce634ef74995045ae0a5748afbe57d"},
-    {file = "types_mock-5.2.0.20250924.tar.gz", hash = "sha256:953197543b4183f00363e8e626f6c7abea1a3f7a4dd69d199addb70b01b6bb35"},
+    {file = "types_mock-5.2.0.20261122-py3-none-any.whl", hash = "sha256:c8d6c94a5ce72704c1d443eadd08a694b671fd74d869a0812d127ff2c3e71f5d"},
+    {file = "types_mock-5.2.0.20261122.tar.gz", hash = "sha256:c20a51c143181444b5f415d0648de8774e0ab0ac217c42dc9cf4c6ca6f11333d"},
 ]
 
 [[package]]
