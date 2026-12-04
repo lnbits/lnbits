@@ -19,7 +19,7 @@ from lnbits.core.models.extensions import (
 )
 from lnbits.settings import Settings
 from lnbits.utils.safe_http import UnsafeHttpDestinationError
-from tests.helpers import make_installable_extension
+from tests.helpers import make_extension_release, make_installable_extension
 
 
 @pytest.mark.anyio
@@ -45,24 +45,6 @@ async def test_download_archive_preserves_cached_zip_when_oversized(
     assert list(tmp_path.iterdir()) == [archive]
 
 
-def _mock_json_response(mocker: MockerFixture, url: str, payload: dict):
-    response = httpx.Response(
-        200,
-        json=payload,
-        request=httpx.Request("GET", url),
-    )
-    client = mocker.AsyncMock()
-    client.get.return_value = response
-    client_context = mocker.MagicMock()
-    client_context.__aenter__ = mocker.AsyncMock(return_value=client)
-    client_context.__aexit__ = mocker.AsyncMock(return_value=None)
-    client_factory = mocker.patch(
-        "lnbits.core.models.extensions.httpx.AsyncClient",
-        return_value=client_context,
-    )
-    return client_factory, client
-
-
 def _extension_config_payload() -> dict:
     return {
         "name": "Test Extension",
@@ -75,7 +57,12 @@ def _extension_config_payload() -> dict:
 @pytest.mark.anyio
 @pytest.mark.parametrize("lookup", ["releases", "update", "default_install"])
 async def test_release_prices_are_only_fetched_for_interactive_requests(
-    settings: Settings, mocker: MockerFixture, tmp_path, monkeypatch, lookup
+    settings: Settings,
+    mocker: MockerFixture,
+    tmp_path,
+    monkeypatch,
+    lookup,
+    safe_http_mock,
 ):
     manifest_url = "https://example.com/extensions.json"
     settings.lnbits_extensions_manifests = [manifest_url]
@@ -99,7 +86,8 @@ async def test_release_prices_are_only_fetched_for_interactive_requests(
         }
     )
     mocker.patch.object(InstallableExtension, "fetch_manifest", return_value=manifest)
-    client_factory, client = _mock_json_response(mocker, pay_link, {"amount": 100})
+    resolver, handler = safe_http_mock
+    handler.side_effect = [httpx.Response(200, json={"amount": 100})]
 
     release: ExtensionRelease | None
     if lookup == "releases":
@@ -125,10 +113,11 @@ async def test_release_prices_are_only_fetched_for_interactive_requests(
     assert release.pay_link == pay_link
     if lookup == "releases":
         assert release.cost_sats == 100
-        client.get.assert_awaited_once_with(pay_link)
+        handler.assert_called_once()
+        assert handler.call_args.args[0].url.path == "/pay"
     else:
         assert release.cost_sats is None
-        client_factory.assert_not_called()
+        resolver.assert_not_awaited()
 
 
 @pytest.mark.anyio
@@ -501,22 +490,19 @@ async def test_release_details_rejects_private_destinations(
     ],
 )
 async def test_release_config_sends_token_only_to_trusted_github_origins(
-    settings: Settings,
-    mocker: MockerFixture,
-    url: str,
+    settings: Settings, safe_http_mock, url: str
 ):
     settings.lnbits_ext_github_token = "github-secret"
-    client_factory, client = _mock_json_response(
-        mocker, url, _extension_config_payload()
-    )
+    _, handler = safe_http_mock
+    handler.side_effect = [httpx.Response(200, json=_extension_config_payload())]
 
     await ExtensionConfig.fetch_release_config(url)
 
-    assert client_factory.call_args.kwargs["headers"]["Authorization"] == (
-        "Bearer github-secret"
-    )
-    assert client_factory.call_args.kwargs["follow_redirects"] is False
-    client.get.assert_awaited_once_with(url)
+    handler.assert_called_once()
+    request = handler.call_args.args[0]
+    assert request.headers["Host"] == httpx.URL(url).host
+    assert request.headers["Authorization"] == "Bearer github-secret"
+    assert request.headers["User-Agent"] == settings.user_agent
 
 
 @pytest.mark.anyio
@@ -532,36 +518,92 @@ async def test_release_config_sends_token_only_to_trusted_github_origins(
     ],
 )
 async def test_release_config_does_not_send_token_to_untrusted_origins(
-    settings: Settings,
-    mocker: MockerFixture,
-    url: str,
+    settings: Settings, safe_http_mock, url: str
 ):
     settings.lnbits_ext_github_token = "github-secret"
-    client_factory, client = _mock_json_response(
-        mocker, url, _extension_config_payload()
-    )
+    _, handler = safe_http_mock
+    handler.side_effect = [httpx.Response(200, json=_extension_config_payload())]
 
     await ExtensionConfig.fetch_release_config(url)
 
-    assert "Authorization" not in client_factory.call_args.kwargs["headers"]
-    assert client_factory.call_args.kwargs["follow_redirects"] is False
-    client.get.assert_awaited_once_with(url)
+    handler.assert_called_once()
+    assert "Authorization" not in handler.call_args.args[0].headers
 
 
 @pytest.mark.anyio
 async def test_manifest_does_not_send_token_to_untrusted_origin(
-    settings: Settings,
-    mocker: MockerFixture,
+    settings: Settings, safe_http_mock
 ):
     url = "https://extensions.example/manifest.json"
     settings.lnbits_ext_github_token = "github-secret"
-    client_factory, client = _mock_json_response(mocker, url, {})
+    _, handler = safe_http_mock
 
     await InstallableExtension.fetch_manifest(url)
 
-    assert "Authorization" not in client_factory.call_args.kwargs["headers"]
-    assert client_factory.call_args.kwargs["follow_redirects"] is False
-    client.get.assert_awaited_once_with(url)
+    handler.assert_called_once()
+    assert "Authorization" not in handler.call_args.args[0].headers
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("host", ["extensions.example", "raw.githubusercontent.com"])
+async def test_manifest_rejects_private_addresses(safe_http_mock, host):
+    resolver, handler = safe_http_mock
+    resolver.return_value = [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.1", 443))
+    ]
+
+    with pytest.raises(ValueError, match="public addresses"):
+        await InstallableExtension.fetch_manifest(f"https://{host}/manifest.json")
+
+    handler.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_payment_info_rejects_private_addresses(safe_http_mock):
+    resolver, handler = safe_http_mock
+    resolver.return_value = [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.1", 443))
+    ]
+    release = make_extension_release("demo")
+
+    assert await release.fetch_release_payment_info(100) is None
+    resolver.assert_awaited_once()
+    handler.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_metadata_and_payment_info_reject_oversized_json(safe_http_mock):
+    _, handler = safe_http_mock
+    # Both bodies are valid JSON so a parsing failure cannot hide a missing size check.
+    padding = b" " * (1024 * 1024)
+    handler.side_effect = [
+        httpx.Response(200, content=b"{}" + padding),
+        httpx.Response(200, content=b'{"amount": 100}' + padding),
+    ]
+
+    with pytest.raises(ValueError, match="HTTP response is too large"):
+        await InstallableExtension.fetch_manifest(
+            "https://extensions.example/manifest.json"
+        )
+    assert await make_extension_release("demo").fetch_release_payment_info() is None
+    assert handler.call_count == 2
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("host", ["extensions.example", "api.github.com"])
+async def test_metadata_does_not_follow_redirects(safe_http_mock, settings, host):
+    settings.lnbits_ext_github_token = "github-secret"
+    _, handler = safe_http_mock
+    handler.side_effect = [
+        httpx.Response(
+            302, headers={"Location": "https://extensions.example/config.json"}
+        )
+    ]
+
+    with pytest.raises(httpx.HTTPStatusError):
+        await ExtensionConfig.fetch_release_config(f"https://{host}/config.json")
+
+    handler.assert_called_once()
 
 
 @pytest.mark.anyio
@@ -570,7 +612,7 @@ async def test_release_config_rejects_url_credentials(
     mocker: MockerFixture,
 ):
     settings.lnbits_ext_github_token = "github-secret"
-    client_factory = mocker.patch("lnbits.core.models.extensions.httpx.AsyncClient")
+    client_factory = mocker.patch("lnbits.core.models.extensions.SafeHttpClient")
 
     with pytest.raises(ValueError, match="must not contain credentials"):
         await ExtensionConfig.fetch_release_config(
@@ -586,7 +628,7 @@ async def test_github_api_get_rejects_untrusted_origin(
     mocker: MockerFixture,
 ):
     settings.lnbits_ext_github_token = "github-secret"
-    client_factory = mocker.patch("lnbits.core.models.extensions.httpx.AsyncClient")
+    client_factory = mocker.patch("lnbits.core.models.extensions.SafeHttpClient")
 
     with pytest.raises(ValueError, match="untrusted origin"):
         await github_api_get("https://api.github.com.evil.example/", "Cannot fetch")
