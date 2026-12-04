@@ -1,7 +1,6 @@
 import hashlib
-from http.client import HTTPResponse
-from io import BytesIO
 
+import httpx
 import jwt
 import pytest
 from fastapi import FastAPI
@@ -11,6 +10,7 @@ from lnbits.helpers import (
     create_access_token,
     decrypt_internal_message,
     download_url,
+    download_url_async,
     encrypt_internal_message,
     file_hash,
     filter_dict_keys,
@@ -217,37 +217,41 @@ def test_version_helpers(settings: Settings):
 
 
 def test_download_url_rejects_non_http_schemes(tmp_path):
-    with pytest.raises(
-        ValueError, match="Invalid URL: ftp://example.com. Must start with 'http'"
-    ):
+    with pytest.raises(ValueError, match="HTTP target is not allowed"):
         download_url("ftp://example.com", tmp_path / "download.bin")
 
 
-def test_download_url_accepts_exact_size_limit(tmp_path, mocker, settings: Settings):
+@pytest.mark.anyio
+async def test_download_url_accepts_exact_size_limit(
+    tmp_path, safe_http_mock, mocker, settings: Settings
+):
     settings.lnbits_max_extension_archive_size_mb = 1
     payload = b"x" * (1024 * 1024)
-    response = BytesIO(payload)
-    read = mocker.spy(response, "read")
-    mocker.patch("lnbits.helpers.request.urlopen", return_value=response)
+    _, handler = safe_http_mock
+    response = httpx.Response(200, stream=httpx.ByteStream(payload))
+    read = mocker.spy(response, "aiter_raw")
+    handler.side_effect = [response]
     archive = tmp_path / "extension.zip"
 
-    download_url("https://example.com/extension.zip", archive)
+    download_url("https://93.184.216.34/extension.zip", archive)
 
     assert archive.read_bytes() == payload
-    assert all(0 < call.args[0] < len(payload) for call in read.call_args_list)
+    read.assert_called_once_with(chunk_size=64 * 1024)
 
 
-def test_download_url_discards_incomplete_archive(tmp_path, mocker):
-    socket = mocker.Mock()
-    socket.makefile.return_value = BytesIO(
-        b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nshort"
-    )
-    response = HTTPResponse(socket)
-    response.begin()
-    mocker.patch("lnbits.helpers.request.urlopen", return_value=response)
+@pytest.mark.anyio
+async def test_download_url_discards_incomplete_archive(tmp_path, safe_http_mock):
+    async def incomplete_body():
+        yield b"x" * (64 * 1024)
+        raise httpx.RemoteProtocolError("Connection closed before the response ended")
+
+    _, handler = safe_http_mock
+    handler.side_effect = [httpx.Response(200, content=incomplete_body())]
 
     with pytest.raises(OSError, match="Incomplete extension archive"):
-        download_url("https://example.com/extension.zip", tmp_path / "extension.zip")
+        await download_url_async(
+            "https://example.com/extension.zip", tmp_path / "extension.zip"
+        )
 
     assert list(tmp_path.iterdir()) == []
 
