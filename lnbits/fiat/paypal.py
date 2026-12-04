@@ -23,6 +23,7 @@ from .base import (
     FiatSubscriptionPaymentOptions,
     FiatSubscriptionResponse,
 )
+from .utils import verify_wallet_subscription
 
 FiatMethod = Literal["checkout", "subscription"]
 
@@ -241,6 +242,7 @@ class PayPalWallet(FiatProvider):
             f"Correlation ID '{correlation_id}'."
         )
         try:
+            await verify_wallet_subscription(correlation_id, "paypal", subscription_id)
             await self._ensure_access_token()
             r = await self.client.post(
                 f"/v1/billing/subscriptions/{subscription_id}/cancel",
