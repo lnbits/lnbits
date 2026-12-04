@@ -60,7 +60,8 @@ def update_context(tmp_path, settings, monkeypatch, mocker):
                 )
 
     download_mock = mocker.patch(
-        "lnbits.core.models.extensions.download_url", side_effect=download
+        "lnbits.core.models.extensions.download_url_async",
+        side_effect=download,
     )
     releases_mock = mocker.patch.object(
         InstallableExtension, "get_extension_releases", return_value=[release]

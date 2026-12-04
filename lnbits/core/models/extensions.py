@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import os
@@ -21,7 +20,7 @@ from packaging.version import InvalidVersion, Version
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
 
 from lnbits.helpers import (
-    download_url,
+    download_url_async,
     file_hash,
     is_lnbits_version_ok,
     version_parse,
@@ -674,8 +673,8 @@ class InstallableExtension(BaseModel):
 
             self._restore_payment_info()
 
-            await asyncio.to_thread(
-                download_url, self.meta.installed_release.archive_url, ext_zip_file
+            await download_url_async(
+                self.meta.installed_release.archive_url, ext_zip_file
             )
 
             self._remember_payment_info()

@@ -1,16 +1,17 @@
+import asyncio
 import hashlib
 import json
 import re
 from datetime import UTC, datetime, timedelta
-from http.client import HTTPResponse
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
-from urllib import request
 from urllib.parse import urlparse
 
+import httpx
 import jwt
 import shortuuid
+from anyio.from_thread import start_blocking_portal
 from fastapi.routing import APIRoute
 from loguru import logger
 from packaging import version
@@ -292,32 +293,50 @@ def check_callback_url(url: str):
     )
 
 
-def download_url(url: str, save_path: Path):
-    if not url.startswith(("http:", "https:")):
-        raise ValueError(f"Invalid URL: {url}. Must start with 'http' or 'https'.")
+def download_url(url: str, save_path: Path) -> None:
+    """Keep synchronous extension callers on the same checked download path."""
+    with start_blocking_portal() as portal:
+        portal.call(download_url_async, url, save_path)
+
+
+async def download_url_async(url: str, save_path: Path) -> None:
+    # SafeHttpClient also uses this module's check_callback_url.
+    from lnbits.utils.safe_http import SafeHttpClient
 
     limit_mb = settings.lnbits_max_extension_archive_size_mb
     limit_bytes = limit_mb * 1024 * 1024
     with TemporaryDirectory(dir=save_path.parent) as tmp_dir:
         partial = Path(tmp_dir, save_path.name)
-        with (
-            request.urlopen(url, timeout=60) as response,  # noqa: S310
-            partial.open("wb") as out_file,
+        async with (
+            SafeHttpClient(
+                timeout=60, apply_callback_rules=False, follow_redirects=True
+            ) as client,
+            client.stream(
+                "GET", url, headers={"Accept-Encoding": "identity"}
+            ) as response,
         ):
-            size = 0
-            while settings.lnbits_running:
-                chunk = response.read(64 * 1024)
-                if not chunk:
-                    break
-                size += len(chunk)
-                if size > limit_bytes:
-                    raise ValueError(f"Extension archive exceeds {limit_mb} MB")
-                out_file.write(chunk)
-            else:
-                raise RuntimeError("Extension archive download stopped at shutdown.")
-            # HTTPResponse.read(size) can return EOF before Content-Length is met.
-            if isinstance(response, HTTPResponse) and response.length:
-                raise OSError("Incomplete extension archive download.")
+            if not response.is_success:
+                raise ValueError(
+                    f"Archive download returned HTTP {response.status_code}"
+                )
+            with partial.open("wb") as out_file:
+                size = 0
+                chunks = response.aiter_raw(chunk_size=64 * 1024)
+                while settings.lnbits_running:
+                    try:
+                        chunk = await anext(chunks, None)
+                    except httpx.RemoteProtocolError as exc:
+                        raise OSError("Incomplete extension archive download.") from exc
+                    if chunk is None:
+                        break
+                    size += len(chunk)
+                    if size > limit_bytes:
+                        raise ValueError(f"Extension archive exceeds {limit_mb} MB")
+                    await asyncio.to_thread(out_file.write, chunk)
+                else:
+                    raise RuntimeError(
+                        "Extension archive download stopped at shutdown."
+                    )
         partial.replace(save_path)
 
 
