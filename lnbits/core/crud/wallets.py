@@ -77,6 +77,20 @@ async def update_wallet(
     return wallet
 
 
+async def add_fiat_subscriptions(
+    wallet_id: str, provider: str, subscription_ids: set[str]
+) -> None:
+    async with db.connect() as conn:
+        wallet = await get_standalone_wallet(wallet_id, conn=conn)
+        if not wallet:
+            return
+        saved = wallet.extra.fiat_subscriptions.setdefault(provider, [])
+        missing = subscription_ids.difference(saved)
+        if missing:
+            saved.extend(sorted(missing))
+            await update_wallet(wallet, conn)
+
+
 async def reset_all_wallet_keys(conn: Connection | None = None) -> int:
     last_id = ""
     count = 0

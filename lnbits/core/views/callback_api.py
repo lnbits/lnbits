@@ -8,6 +8,7 @@ from lnbits.core.crud.payments import (
     get_standalone_payment,
     update_payment,
 )
+from lnbits.core.crud.wallets import add_fiat_subscriptions
 from lnbits.core.models import Payment, PaymentFilters
 from lnbits.core.models.misc import SimpleStatus
 from lnbits.core.models.payments import CreateInvoice
@@ -205,7 +206,7 @@ async def _handle_stripe_subscription_invoice_paid(event: dict):
         ),
     )
 
-    await check_fiat_status(payment)
+    await _check_subscription_payment(payment)
 
 
 async def _get_stripe_subscription_payment_options(
@@ -292,7 +293,7 @@ async def _handle_paypal_subscription_payment(resource: dict):
         ),
     )
 
-    await check_fiat_status(payment)
+    await _check_subscription_payment(payment)
 
 
 def _paypal_extract_payment_hash(resource: dict) -> str | None:
@@ -359,7 +360,7 @@ async def handle_revolut_event(event: dict):
 
         payment = await get_standalone_payment(f"fiat_revolut_order_{order_id}")
         if payment:
-            await check_fiat_status(payment)
+            await _check_subscription_payment(payment)
             return
 
         if event_type == "ORDER_COMPLETED":
@@ -428,7 +429,7 @@ async def _handle_revolut_subscription(
         if existing_payment.external_id != subscription_id:
             existing_payment.external_id = subscription_id
             await update_payment(existing_payment)
-        await check_fiat_status(existing_payment)
+        await _check_subscription_payment(existing_payment)
         return
 
     if not order:
@@ -459,7 +460,7 @@ async def _handle_revolut_subscription(
         subscription_id=subscription_id,
     )
 
-    await check_fiat_status(lnbits_payment)
+    await _check_subscription_payment(lnbits_payment)
 
 
 async def _handle_revolut_subscription_order_paid(order_id: str):
@@ -577,7 +578,12 @@ async def _handle_square_invoice_payment_made(event: dict):
                     filters=[
                         Filter.parse_query(
                             "external_id", [subscription_id], PaymentFilters
-                        )
+                        ),
+                        Filter.parse_query(
+                            "checking_id[like]",
+                            ["fiat_square_payment_%"],
+                            PaymentFilters,
+                        ),
                     ],
                     model=PaymentFilters,
                     sortby="created_at",
@@ -586,7 +592,9 @@ async def _handle_square_invoice_payment_made(event: dict):
                 )
             )
             stored_payment = stored_payments[0] if stored_payments else None
-        if stored_payment:
+        if stored_payment and stored_payment.checking_id.startswith(
+            "fiat_square_payment_"
+        ):
             payment_options = _square_payment_options_from_payment(stored_payment)
         else:
             logger.warning("Square subscription payment missing LNbits metadata.")
@@ -625,7 +633,7 @@ async def _handle_square_subscription_payment(
         ):
             existing_payment.external_id = square_subscription_id
             await update_payment(existing_payment)
-        await check_fiat_status(existing_payment)
+        await _check_subscription_payment(existing_payment)
         return
 
     square_subscription_id = square_subscription_id or (
@@ -654,7 +662,7 @@ async def _handle_square_subscription_payment(
         ),
     )
 
-    await check_fiat_status(lnbits_payment)
+    await _check_subscription_payment(lnbits_payment)
 
 
 def _square_payment_options_from_payment(
@@ -708,3 +716,12 @@ def _deserialize_square_metadata(custom_id: str) -> FiatSubscriptionPaymentOptio
         )
     except (json.JSONDecodeError, IndexError, TypeError):
         return FiatSubscriptionPaymentOptions()
+
+
+async def _check_subscription_payment(payment: Payment) -> None:
+    await check_fiat_status(payment)
+    subscription_id = payment.fiat_subscription_id
+    if payment.success and payment.fiat_provider and subscription_id:
+        await add_fiat_subscriptions(
+            payment.wallet_id, payment.fiat_provider, {subscription_id}
+        )

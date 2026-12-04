@@ -22,6 +22,7 @@ from .base import (
     FiatSubscriptionPaymentOptions,
     FiatSubscriptionResponse,
 )
+from .utils import verify_wallet_subscription
 
 FiatMethod = Literal["checkout", "subscription"]
 
@@ -203,6 +204,9 @@ class SquareWallet(FiatProvider):
         try:
             square_subscription_id = await self._get_square_subscription_id(
                 subscription_id, correlation_id
+            )
+            await verify_wallet_subscription(
+                correlation_id, "square", square_subscription_id
             )
             r = await self.client.post(
                 f"/v2/subscriptions/{square_subscription_id}/cancel"
@@ -586,6 +590,7 @@ class SquareWallet(FiatProvider):
                     model=PaymentFilters,
                     sortby="created_at",
                     direction="desc",
+                    limit=None,
                 ),
             )
             payment = next(

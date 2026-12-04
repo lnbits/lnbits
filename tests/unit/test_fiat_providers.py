@@ -11,7 +11,12 @@ from pytest_mock.plugin import MockerFixture
 
 from lnbits.core.crud.payments import get_payment, get_payments
 from lnbits.core.crud.users import get_user
-from lnbits.core.crud.wallets import create_wallet
+from lnbits.core.crud.wallets import (
+    add_fiat_subscriptions,
+    create_wallet,
+    get_standalone_wallet,
+)
+from lnbits.core.db import db
 from lnbits.core.models.payments import CreateInvoice, Payment, PaymentState
 from lnbits.core.models.users import User
 from lnbits.core.models.wallets import Wallet
@@ -28,6 +33,7 @@ from lnbits.core.services.fiat_providers import (
     test_connection as fiat_provider_connection,
 )
 from lnbits.core.services.users import create_user_account
+from lnbits.core.views.callback_api import handle_paypal_event
 from lnbits.fiat.base import (
     FiatInvoiceResponse,
     FiatPaymentStatus,
@@ -38,6 +44,7 @@ from lnbits.fiat.paypal import PayPalWallet
 from lnbits.fiat.revolut import REVOLUT_WEBHOOK_EVENTS, RevolutWallet
 from lnbits.fiat.square import SquareWallet
 from lnbits.fiat.stripe import StripeWallet
+from lnbits.fiat.utils import verify_wallet_subscription
 from lnbits.settings import Settings
 from tests.helpers import get_random_string
 
@@ -843,8 +850,94 @@ async def test_square_wallet_create_subscription_invoice(settings: Settings):
     assert response.payment_request == "https://square.example/invoice"
 
 
+@pytest.fixture
+async def subscription_wallet(app, from_user: User) -> Wallet:
+    return await create_wallet(user_id=from_user.id)
+
+
 @pytest.mark.anyio
-async def test_square_wallet_cancel_subscription(settings: Settings):
+async def test_paypal_paid_subscription_belongs_to_receiving_wallet(
+    subscription_wallet: Wallet,
+    from_wallet: Wallet,
+    settings: Settings,
+    mocker: MockerFixture,
+):
+    settings.paypal_enabled = True
+    provider, client = await _mock_paypal_wallet(
+        settings,
+        mocker,
+        [MockHTTPResponse({"status": "COMPLETED"}), MockHTTPResponse()],
+    )
+    mocker.patch.dict("lnbits.fiat.fiat_providers", {"paypal": provider})
+    mocker.patch(
+        "lnbits.utils.exchange_rates.get_fiat_rate_satoshis", return_value=1000
+    )
+    await handle_paypal_event(
+        {
+            "event_type": "PAYMENT.SALE.COMPLETED",
+            "resource": {
+                "id": f"sale_{subscription_wallet.id}",
+                "billing_agreement_id": "agreement_1",
+                "amount": {"currency": "USD", "total": "7.50"},
+                "custom_id": json.dumps([subscription_wallet.id]),
+            },
+        }
+    )
+    stored = await get_standalone_wallet(subscription_wallet.id)
+    assert stored and stored.extra.fiat_subscriptions == {"paypal": ["agreement_1"]}
+    with pytest.raises(ValueError, match="Subscription not found"):
+        await verify_wallet_subscription(
+            subscription_wallet.id, "stripe", "agreement_1"
+        )
+
+    calls_after_payment = client.calls.copy()
+    assert not (await provider.cancel_subscription("agreement_1", from_wallet.id)).ok
+    assert client.calls == calls_after_payment
+    assert (
+        await provider.cancel_subscription("agreement_1", subscription_wallet.id)
+    ).ok
+    assert client.calls[-1][0] == "/v1/billing/subscriptions/agreement_1/cancel"
+
+
+@pytest.mark.anyio
+async def test_subscription_backfill_only_saves_paid_incoming_subscriptions(
+    subscription_wallet: Wallet,
+):
+    for sub_id, prefix, status, amount, method in [
+        ("paid", "in_", "success", 1000, "subscription"),
+        ("paid_again", "in_", "success", 1000, "subscription"),
+        ("pending", "in_", "pending", 1000, "subscription"),
+        ("failed", "in_", "failed", 1000, "subscription"),
+        ("outgoing", "in_", "success", -1000, "subscription"),
+        ("checkout", "cs_", "success", 1000, "checkout"),
+        ("checkout_metadata", "cs_", "success", 1000, "subscription"),
+    ]:
+        payment = Payment(
+            checking_id=f"fiat_stripe_{prefix}{subscription_wallet.id}_{sub_id}",
+            payment_hash=get_random_string(64),
+            wallet_id=subscription_wallet.id,
+            amount=amount,
+            fee=0,
+            bolt11="",
+            fiat_provider="stripe",
+            status=status,
+            extra={"fiat_method": method, "subscription_request_id": sub_id},
+        )
+        await db.insert("apipayments", payment)
+
+    await verify_wallet_subscription(subscription_wallet.id, "stripe", "paid")
+    stored = await get_standalone_wallet(subscription_wallet.id)
+    assert stored and stored.extra.fiat_subscriptions == {
+        "stripe": ["paid", "paid_again"]
+    }
+    with pytest.raises(ValueError, match="Subscription not found"):
+        await verify_wallet_subscription(subscription_wallet.id, "stripe", "pending")
+
+
+@pytest.mark.anyio
+async def test_square_wallet_cancel_subscription(
+    settings: Settings, subscription_wallet: Wallet
+):
     settings.square_api_endpoint = "https://connect.squareupsandbox.com"
     settings.square_access_token = "square-token"
     settings.square_location_id = "LOC123"
@@ -854,7 +947,16 @@ async def test_square_wallet_cancel_subscription(settings: Settings):
     client = MockHTTPClient([MockHTTPResponse(json_data={"subscription": {}})])
     wallet.client = client  # type: ignore[assignment]
 
-    response = await wallet.cancel_subscription("SUBSCRIPTION123", "wallet_1")
+    response = await wallet.cancel_subscription(
+        "SUBSCRIPTION123", subscription_wallet.id
+    )
+    assert response.ok is False
+    assert client.calls == []
+
+    await add_fiat_subscriptions(subscription_wallet.id, "square", {"SUBSCRIPTION123"})
+    response = await wallet.cancel_subscription(
+        "SUBSCRIPTION123", subscription_wallet.id
+    )
 
     assert response.ok is True
     assert client.calls[0][0] == "/v2/subscriptions/SUBSCRIPTION123/cancel"
@@ -862,7 +964,7 @@ async def test_square_wallet_cancel_subscription(settings: Settings):
 
 @pytest.mark.anyio
 async def test_square_wallet_cancel_subscription_by_request_id(
-    settings: Settings, mocker: MockerFixture
+    settings: Settings, subscription_wallet: Wallet
 ):
     settings.square_api_endpoint = "https://connect.squareupsandbox.com"
     settings.square_access_token = "square-token"
@@ -873,26 +975,25 @@ async def test_square_wallet_cancel_subscription_by_request_id(
     client = MockHTTPClient([MockHTTPResponse(json_data={"subscription": {}})])
     wallet.client = client  # type: ignore[assignment]
     payment = Payment(
-        checking_id="fiat_square_payment_PAYMENT123",
-        payment_hash="hash123",
-        wallet_id="wallet_1",
+        checking_id=f"fiat_square_payment_{subscription_wallet.id}",
+        payment_hash=subscription_wallet.id,
+        wallet_id=subscription_wallet.id,
         amount=1000,
         fee=0,
         bolt11="lnbc1square",
         fiat_provider="square",
-        extra={"subscription_request_id": "REQUEST123"},
+        status=PaymentState.SUCCESS,
+        extra={"fiat_method": "subscription", "subscription_request_id": "REQUEST123"},
         external_id="SUBSCRIPTION123",
     )
-    get_payments_mock = mocker.patch(
-        "lnbits.core.crud.payments.get_payments",
-        AsyncMock(side_effect=[[], [payment]]),
-    )
+    await db.insert("apipayments", payment)
 
-    response = await wallet.cancel_subscription("REQUEST123", "wallet_1")
+    response = await wallet.cancel_subscription("REQUEST123", subscription_wallet.id)
 
     assert response.ok is True
     assert client.calls[0][0] == "/v2/subscriptions/SUBSCRIPTION123/cancel"
-    assert get_payments_mock.await_count == 2
+    stored = await get_standalone_wallet(subscription_wallet.id)
+    assert stored and stored.extra.fiat_subscriptions == {"square": ["SUBSCRIPTION123"]}
 
 
 @pytest.mark.anyio
@@ -1420,7 +1521,9 @@ async def test_revolut_wallet_create_subscription_requires_customer_email(
 
 
 @pytest.mark.anyio
-async def test_revolut_wallet_cancel_subscription(settings: Settings):
+async def test_revolut_wallet_cancel_subscription(
+    settings: Settings, subscription_wallet: Wallet
+):
     settings.revolut_api_endpoint = "https://sandbox-merchant.revolut.com"
     settings.revolut_api_secret_key = "revolut-secret"
     settings.revolut_api_version = "2026-04-20"
@@ -1430,7 +1533,9 @@ async def test_revolut_wallet_cancel_subscription(settings: Settings):
         [
             MockHTTPResponse(
                 json_data={
-                    "external_reference": json.dumps({"wallet_id": "wallet_1"}),
+                    "external_reference": json.dumps(
+                        {"wallet_id": subscription_wallet.id}
+                    ),
                 }
             ),
             MockHTTPResponse(json_data={}),
@@ -1438,7 +1543,10 @@ async def test_revolut_wallet_cancel_subscription(settings: Settings):
     )
     wallet.client = client  # type: ignore[assignment]
 
-    response = await wallet.cancel_subscription("SUBSCRIPTION123", "wallet_1")
+    await add_fiat_subscriptions(subscription_wallet.id, "revolut", {"SUBSCRIPTION123"})
+    response = await wallet.cancel_subscription(
+        "SUBSCRIPTION123", subscription_wallet.id
+    )
 
     assert response.ok is True
     assert client.calls[0][0] == "/api/subscriptions/SUBSCRIPTION123"
@@ -1448,6 +1556,7 @@ async def test_revolut_wallet_cancel_subscription(settings: Settings):
 @pytest.mark.anyio
 async def test_revolut_wallet_cancel_subscription_checks_wallet_id(
     settings: Settings,
+    subscription_wallet: Wallet,
 ):
     settings.revolut_api_endpoint = "https://sandbox-merchant.revolut.com"
     settings.revolut_api_secret_key = "revolut-secret"
@@ -1465,7 +1574,10 @@ async def test_revolut_wallet_cancel_subscription_checks_wallet_id(
     )
     wallet.client = client  # type: ignore[assignment]
 
-    response = await wallet.cancel_subscription("SUBSCRIPTION123", "wallet_1")
+    await add_fiat_subscriptions(subscription_wallet.id, "revolut", {"SUBSCRIPTION123"})
+    response = await wallet.cancel_subscription(
+        "SUBSCRIPTION123", subscription_wallet.id
+    )
 
     assert response.ok is False
     assert response.error_message == "Subscription not found."

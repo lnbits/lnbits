@@ -26,6 +26,7 @@ from .base import (
     FiatSubscriptionPaymentOptions,
     FiatSubscriptionResponse,
 )
+from .utils import verify_wallet_subscription
 
 FiatMethod = Literal["checkout", "terminal", "subscription"]
 
@@ -239,6 +240,7 @@ class StripeWallet(FiatProvider):
         **kwargs,
     ) -> FiatSubscriptionResponse:
         try:
+            await verify_wallet_subscription(correlation_id, "stripe", subscription_id)
             params = {
                 "query": f"metadata['wallet_id']:'{correlation_id}'"
                 " AND "
@@ -251,7 +253,11 @@ class StripeWallet(FiatProvider):
             r.raise_for_status()
             search_result = r.json()
             data = search_result.get("data") or []
-            if not data or len(data) == 0:
+            metadata = (data[0].get("metadata") or {}) if data else {}
+            if (
+                metadata.get("wallet_id") != correlation_id
+                or metadata.get("subscription_request_id") != subscription_id
+            ):
                 return FiatSubscriptionResponse(
                     ok=False, error_message="Subscription not found."
                 )
