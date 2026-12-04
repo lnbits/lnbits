@@ -18,14 +18,14 @@
     "clean-css-cli": "^5.6.3",
     "concat": "^1.0.3",
     "prettier": "^3.8.3",
-    "pyright": "1.1.409",
+    "pyright": "1.1.414",
     "sass": "^1.99.0",
     "terser": "^5.51.3"
   },
   "dependencies": {
-    "axios": "^1.18.0",
+    "axios": "^1.21.1",
     "chart.js": "^4.5.1",
-    "dompurify": "^3.4.16",
+    "dompurify": "^3.4.18",
     "moment": "^2.31.0",
     "nostr-tools": "^2.23.3",
     "qrcode.vue": "^3.9.0",

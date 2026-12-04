@@ -23,6 +23,7 @@ if command -v apt-get >/dev/null 2>&1; then
   sudo apt-get update -y
   sudo apt-get install -y \
     pkg-config \
+    swig \
     build-essential \
     libsecp256k1-dev \
     automake \
@@ -58,8 +59,11 @@ mkdir -p data
 # Prefer system libsecp256k1 (avoid autotools path)
 export SECP_BUNDLED=0
 
-# Sync dependencies with Python 3.12
-uv sync --python 3.12 --all-extras --no-dev
+# Keep existing environments on their compatible interpreter (including Breez).
+if [[ -z "${UV_PYTHON:-}" && ! -x .venv/bin/python ]]; then
+  export UV_PYTHON=3.15
+fi
+uv sync --all-extras --no-dev
 
 # Environment
 export LNBITS_ADMIN_UI="$ADMIN_UI"
@@ -71,5 +75,5 @@ if command -v ufw >/dev/null 2>&1; then
   sudo ufw allow "$PORT"/tcp || true
 fi
 
-# Run LNbits with Python 3.12 via uv
-exec uv run --python 3.12 lnbits
+# Run LNbits with the environment installed above
+exec uv run --no-sync lnbits
