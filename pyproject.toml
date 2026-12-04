@@ -28,10 +28,8 @@ dependencies = [
     "uvloop~=0.23.0; sys_platform != 'win32'",
     "websockets~=15.0.1",
     "loguru~=0.7.3",
-    "grpcio~=1.76.0; python_version < '3.15'",
-    "grpcio~=1.84.0; python_version >= '3.15'",
-    "protobuf~=6.33.5; python_version < '3.15'",
-    "protobuf~=7.35.1; python_version >= '3.15'",
+    "grpcio~=1.85.4",
+    "protobuf~=7.36.2",
     "pyln-client==25.12.0",
     "pywebpush~=2.2.0",
     "slowapi~=0.1.9",
@@ -81,7 +79,7 @@ migration = ["psycopg2-binary~=2.9.11"]
 dev = [
   "black~=26.10.1",
   "mypy~=1.17.1",
-  "types-protobuf~=6.32.1.20251210",
+  "types-protobuf~=7.35.1.20261122",
   "pre-commit~=4.5.1",
   "openapi-spec-validator~=0.7.2",
   "ruff~=0.14.10",
@@ -98,8 +96,7 @@ dev = [
   "pytest-mock~=3.15.1",
   "types-mock~=5.2.0.20250924",
   "mock~=5.2.0",
-  "grpcio-tools~=1.76.0; python_version < '3.15'",
-  "grpcio-tools~=1.84.0; python_version >= '3.15'",
+  "grpcio-tools~=1.85.4",
 ]
 
 [tool.uv]
