@@ -3,7 +3,7 @@ import hashlib
 import httpx
 import jwt
 import pytest
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 
 from lnbits.helpers import (
     check_callback_url,
@@ -265,12 +265,13 @@ def test_file_hash(tmp_path):
 
 def test_get_api_routes_extracts_v1_paths():
     app = FastAPI()
+    router = APIRouter(prefix="/myext")
 
     @app.get("/api/v1/payments")
     async def payments():
         return {}
 
-    @app.get("/myext/api/v1/settings")
+    @router.get("/api/v1/settings")
     async def extension_settings():
         return {}
 
@@ -278,6 +279,7 @@ def test_get_api_routes_extracts_v1_paths():
     async def health():
         return {}
 
+    app.include_router(router)
     routes = get_api_routes([*app.routes, object()])
 
     assert routes == {
