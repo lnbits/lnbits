@@ -137,7 +137,7 @@ async def invoke_wasm_extension_export(
                 asyncio.shield(thread_task),
                 timeout=max_execution_ms / 1000 if max_execution_ms > 0 else None,
             )
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             timed_out = True
             stop_reason = "WASM execution time limit exceeded."
             await stop_wasm_invocation(invocation.id, reason=stop_reason)
@@ -151,7 +151,7 @@ async def invoke_wasm_extension_export(
                         asyncio.shield(thread_task),
                         timeout=2,
                     )
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 await finish_wasm_invocation(
                     invocation.id,
                     status="timeout",

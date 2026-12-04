@@ -245,9 +245,7 @@ select = ["F", "E", "W", "I", "A", "C", "N", "UP", "RUF", "B", "S"]
 # UP007: pyupgrade: use X | Y instead of Optional. (python3.10)
 # RUF012: mutable-class-default
 # RUF043: pytest-raises-ambiguous-pattern (RUF043)
-# UP017: datetime.UTC alias, UP041: builtin TimeoutError (enabled by python 3.11 target)
-#   TODO: remove from ignore and run `ruff check --fix` in a follow-up cleanup PR
-ignore = ["RUF012", "RUF043", "UP017", "UP041"]
+ignore = ["RUF012", "RUF043"]
 
 # Allow autofix for all enabled rules (when `--fix`) is provided.
 fixable = ["ALL"]

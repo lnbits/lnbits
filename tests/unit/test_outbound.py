@@ -4,7 +4,7 @@ import ipaddress
 import os
 import socket
 import subprocess
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from shutil import which
 from unittest.mock import AsyncMock, Mock
@@ -394,7 +394,7 @@ async def test_security_status_only_rendered_for_superuser(monkeypatch, super_us
 
     renderer = Mock()
     monkeypatch.setattr(generic, "template_renderer", lambda: renderer)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     user = User(id="a" * 32, created_at=now, updated_at=now, super_user=super_user)
     await generic.index(Request({"type": "http"}), user=user)
     context = renderer.TemplateResponse.call_args.args[2]

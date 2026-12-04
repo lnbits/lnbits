@@ -1,6 +1,6 @@
 import asyncio
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from bolt11 import Bolt11, MilliSatoshi, Tags
 from bolt11 import decode as bolt11_decode
@@ -780,7 +780,7 @@ async def get_payments_daily_stats(
     data_in, data_out = await get_daily_stats(filters, user_id=user_id)
     balance_total: float = 0
 
-    _none = PaymentDailyStats(date=datetime.now(timezone.utc))
+    _none = PaymentDailyStats(date=datetime.now(UTC))
     if len(data_in) == 0 and len(data_out) == 0:
         return []
     if len(data_in) == 0:
@@ -791,7 +791,7 @@ async def get_payments_daily_stats(
     data: list[PaymentDailyStats] = []
 
     def _tz(dt: datetime) -> datetime:
-        return dt.replace(tzinfo=timezone.utc)
+        return dt.replace(tzinfo=UTC)
 
     start_date = min(_tz(data_in[0].date), _tz(data_out[0].date))
     end_date = max(_tz(data_in[-1].date), _tz(data_out[-1].date))
@@ -996,7 +996,7 @@ async def _pay_external_invoice(
     wait_time = max(1, wait_time)
     try:
         payment_response = await asyncio.wait_for(task.task, timeout=wait_time)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         # return pending payment on timeout
         logger.debug(
             f"payment timeout after {wait_time}s, {checking_id} is still pending"

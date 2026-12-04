@@ -2,7 +2,7 @@ import asyncio
 import json
 import shutil
 import zipfile
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from threading import Event
 from types import SimpleNamespace
 from uuid import uuid4
@@ -544,7 +544,7 @@ async def test_wasm_invocation_monitoring_marks_stale_once_and_cleans_periodical
     mocker: MockerFixture,
 ):
     _reset_wasm_invocation_state()
-    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 1, 1, tzinfo=UTC)
     mark_stale_mock = mocker.patch(
         "lnbits.core.services.extensions.mark_stale_wasm_invocations",
         mocker.AsyncMock(),

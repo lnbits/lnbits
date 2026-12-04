@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
@@ -74,7 +74,7 @@ async def test_fiat_invoice_keeps_explicit_expiry_and_fails_after_it(
     )
     assert 500 < _seconds_left(payment) <= 600
 
-    payment.expiry = datetime.now(timezone.utc) - timedelta(minutes=1)
+    payment.expiry = datetime.now(UTC) - timedelta(minutes=1)
     await update_payment(payment)
     await check_pending_payments()
 
@@ -113,7 +113,7 @@ async def _stripe_setup(settings: Settings, mocker: MockerFixture) -> tuple[str,
 def _seconds_left(payment: Payment) -> float:
     assert payment.expiry is not None
     # .timestamp() reads a naive datetime as local time, the way it was created
-    return payment.expiry.timestamp() - datetime.now(timezone.utc).timestamp()
+    return payment.expiry.timestamp() - datetime.now(UTC).timestamp()
 
 
 def _checkout_completed(session_id: str, payment_hash: str) -> dict:

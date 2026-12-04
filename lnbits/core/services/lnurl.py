@@ -598,7 +598,7 @@ async def _send_local_lnurl_request(
 
     try:
         return await asyncio.wait_for(request(), timeout=timeout or 5)
-    except (asyncio.TimeoutError, httpx.RequestError) as exc:
+    except (TimeoutError, httpx.RequestError) as exc:
         raise LnurlResponseException("Local LNURL request failed.") from exc
 
 

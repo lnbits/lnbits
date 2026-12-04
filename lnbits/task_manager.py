@@ -2,7 +2,7 @@ import asyncio
 import traceback
 import uuid
 from collections.abc import Callable, Coroutine
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TypeVar
 
 from fastapi import WebSocket
@@ -52,7 +52,7 @@ class Task:
     ) -> None:
         self.coro = coro
         self.name = name or f"task_{uuid.uuid4()}"
-        self.created_at = datetime.now(timezone.utc)
+        self.created_at = datetime.now(UTC)
         self.task = asyncio.create_task(self.coro, name=self.name)
         self.invoice_queue = invoice_queue
         self.onchain_address_queue = onchain_address_queue

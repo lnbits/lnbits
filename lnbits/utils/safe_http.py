@@ -175,7 +175,7 @@ async def validate_url(
             timeout=5,
         )
         addresses = list(dict.fromkeys(ipaddress.ip_address(i[4][0]) for i in infos))
-    except (OSError, ValueError, asyncio.TimeoutError) as exc:
+    except (OSError, ValueError) as exc:
         raise ValueError("HTTP target could not be resolved.") from exc
     await _check_addresses(
         url,
@@ -215,7 +215,7 @@ async def safe_websocket(
                 connected = True
                 yield websocket
                 return
-        except (OSError, asyncio.TimeoutError):
+        except OSError:
             if connected or index == len(addresses) - 1:
                 raise
 

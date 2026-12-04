@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -115,7 +115,7 @@ async def test_wasm_invocation_crud_stats_and_cleanup_are_isolated(
     db = await _temporary_core_crud_database(tmp_path, settings)
     mocker.patch.object(extension_crud, "db", db)
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     old = now - timedelta(days=10)
     ext_id = f"wasminv_{uuid4().hex[:8]}"
     other_ext_id = f"wasminv_{uuid4().hex[:8]}"
@@ -207,9 +207,7 @@ async def test_wasm_datetime_queries_use_postgres_placeholders(
     assert "created_at = to_timestamp(:filter_created_at)" in where_sql
 
     conn = cast(Connection, db)
-    await extension_crud.get_wasm_invocation_stats(
-        since=datetime.now(timezone.utc), conn=conn
-    )
+    await extension_crud.get_wasm_invocation_stats(since=datetime.now(UTC), conn=conn)
     await extension_crud.delete_old_wasm_invocations(1, conn=conn)
     await extension_crud.mark_stale_wasm_invocations(conn=conn)
 
