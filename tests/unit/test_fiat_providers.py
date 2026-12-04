@@ -935,6 +935,43 @@ async def test_subscription_backfill_only_saves_paid_incoming_subscriptions(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("owns_result", [True, False])
+async def test_stripe_cancel_checks_wallet_on_search_result(
+    subscription_wallet: Wallet,
+    settings: Settings,
+    mocker: MockerFixture,
+    owns_result: bool,
+):
+    settings.stripe_api_secret_key = "stripe-secret"
+    await add_fiat_subscriptions(subscription_wallet.id, "stripe", {"request_1"})
+    provider = StripeWallet()
+    metadata = {
+        "wallet_id": subscription_wallet.id if owns_result else "other_wallet",
+        "subscription_request_id": "request_1",
+    }
+    async with provider.client:
+        mocker.patch.object(
+            provider.client,
+            "get",
+            return_value=MockHTTPResponse(
+                {"data": [{"id": "sub_1", "metadata": metadata}]}
+            ),
+        )
+        cancel = mocker.patch.object(
+            provider.client, "delete", return_value=MockHTTPResponse()
+        )
+        response = await provider.cancel_subscription(
+            "request_1", subscription_wallet.id
+        )
+
+    assert response.ok is owns_result
+    if owns_result:
+        cancel.assert_awaited_once_with("/v1/subscriptions/sub_1")
+    else:
+        cancel.assert_not_awaited()
+
+
+@pytest.mark.anyio
 async def test_square_wallet_cancel_subscription(
     settings: Settings, subscription_wallet: Wallet
 ):

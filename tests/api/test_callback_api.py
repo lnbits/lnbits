@@ -161,7 +161,7 @@ async def test_callback_api_handles_square_paid_events(mocker):
 
 @pytest.mark.anyio
 async def test_callback_api_handles_revolut_paid_events(mocker):
-    payment = mocker.Mock()
+    payment = mocker.Mock(fiat_subscription_id=None)
     get_payment = mocker.patch(
         "lnbits.core.views.callback_api.get_standalone_payment",
         mocker.AsyncMock(return_value=payment),
@@ -264,9 +264,18 @@ async def test_callback_api_handles_revolut_subscription_order_event(
     mocker, settings: Settings
 ):
     wallet_id = "wallet_1"
-    payment = mocker.Mock()
-    payment.extra = {}
-    payment.msat = 925_000
+    payment = Payment(
+        checking_id="internal_order",
+        payment_hash="order_hash",
+        wallet_id=wallet_id,
+        amount=925_000,
+        fee=0,
+        bolt11="",
+        status="success",
+        external_id="SUBSCRIPTION_1",
+        extra={"fiat_method": "subscription"},
+    )
+    save_ids = mocker.patch("lnbits.core.views.callback_api.add_fiat_subscriptions")
 
     settings.revolut_api_endpoint = "https://sandbox-merchant.revolut.com"
     settings.revolut_api_secret_key = "revolut-secret"
@@ -357,6 +366,7 @@ async def test_callback_api_handles_revolut_subscription_order_event(
     assert payment.fee == -2
     assert payment.extra["fiat_checking_id"] == "order_ORDER_SUB_1"
     assert payment.checking_id == "fiat_revolut_order_ORDER_SUB_1"
+    save_ids.assert_awaited_once_with(wallet_id, "revolut", {"SUBSCRIPTION_1"})
     update_payment_mock.assert_awaited_once_with(
         payment, "fiat_revolut_order_ORDER_SUB_1"
     )
@@ -480,6 +490,7 @@ async def test_callback_api_handles_subscription_flows_and_validation(
         "tag": "members",
         "link": "link-1",
     }
+    payment.checking_id = "fiat_square_payment_PAYMENT_SUB_1"
     payment.external_id = "SUBSCRIPTION_1"
     payment.memo = "Square Members"
     settings.square_api_endpoint = "https://connect.squareupsandbox.com"
