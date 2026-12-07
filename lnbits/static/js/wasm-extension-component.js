@@ -1249,7 +1249,9 @@ window.WasmExtensionComponent = {
       this.closePaymentSubscription(subscriptionId)
 
       const socket = new WebSocket(
-        this.websocketUrl(`/api/v1/ws/${encodeURIComponent(paymentHash)}`)
+        this.websocketUrl(
+          `/api/v1/payments/ws/${encodeURIComponent(paymentHash)}`
+        )
       )
       this.paymentSubscriptions.set(subscriptionId, {paymentHash, socket})
 

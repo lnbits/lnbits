@@ -3,7 +3,7 @@ from http import HTTPStatus
 from typing import Annotated, Literal
 
 import jwt
-from fastapi import Cookie, Depends, Query, Request, Security
+from fastapi import Cookie, Depends, Query, Request, Security, WebSocket
 from fastapi.exceptions import HTTPException
 from fastapi.openapi.models import APIKey, APIKeyIn, SecuritySchemeType
 from fastapi.security import APIKeyHeader, APIKeyQuery, HTTPBearer, OAuth2PasswordBearer
@@ -17,6 +17,7 @@ from lnbits.core.crud import (
     get_account_by_username,
     get_user_extension,
     get_user_from_account,
+    get_wallet,
     get_wallet_for_key,
 )
 from lnbits.core.crud.users import get_user_access_control_lists
@@ -219,6 +220,36 @@ async def require_invoice_key(
         expected_key_type=KeyType.invoice,
     )
     return await check(request)
+
+
+async def check_websocket_wallet_access(websocket: WebSocket, wallet_id: str) -> None:
+    # Apply the same GET access rules as the wallet and payment read APIs.
+    request = Request({**websocket.scope, "type": "http", "method": "GET"})
+    key = websocket.headers.get("x-api-key")
+    if key:
+        wallet = (
+            await KeyChecker(api_key=key, expected_key_type=KeyType.invoice)(request)
+        ).wallet
+    else:
+        scheme, _, token = websocket.headers.get("authorization", "").partition(" ")
+        if scheme.lower() != "bearer":
+            origin_scheme = "https" if websocket.url.scheme == "wss" else "http"
+            origin = f"{origin_scheme}://{websocket.url.netloc}"
+            if websocket.headers.get("origin") != origin:
+                raise HTTPException(403, "Same-origin session required.")
+            token = websocket.cookies.get("cookie_access_token", "")
+        account = await check_account_exists(request, token)
+        acl = await optional_acl_token_payload(token)
+        if acl and acl.api_token_id:
+            await _check_account_api_access(
+                account.id, acl.api_token_id, "/api/v1/payments", "GET"
+            )
+        owned_wallet = await get_wallet(wallet_id)
+        if not owned_wallet or owned_wallet.user != account.id:
+            raise HTTPException(403, "Wallet access denied.")
+        wallet = owned_wallet
+    if wallet.id != wallet_id or not wallet.can_view_payments:
+        raise HTTPException(403, "Wallet access denied.")
 
 
 async def require_base_invoice_key(

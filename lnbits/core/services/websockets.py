@@ -1,6 +1,7 @@
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-from fastapi import WebSocket, WebSocketDisconnect
+from fastapi import HTTPException, WebSocket, WebSocketDisconnect
 from loguru import logger
 
 from lnbits.settings import settings
@@ -10,34 +11,38 @@ from lnbits.settings import settings
 class WebsocketConnection:
     item_id: str
     websocket: WebSocket
+    check_access: Callable[[], Awaitable[None]] | None = None
 
 
 class WebsocketConnectionManager:
     def __init__(self) -> None:
         self.active_connections: list[WebsocketConnection] = []
 
-    async def connect(self, item_id: str, websocket: WebSocket) -> WebsocketConnection:
+    async def connect(
+        self,
+        item_id: str,
+        websocket: WebSocket,
+        check_access: Callable[[], Awaitable[None]] | None = None,
+    ) -> WebsocketConnection:
         logger.debug(f"Websocket connected to {item_id}")
         await websocket.accept()
         conn = WebsocketConnection(
             item_id=item_id,
             websocket=websocket,
+            check_access=check_access,
         )
         self.active_connections.append(conn)
         return conn
 
     async def listen(self, conn: WebsocketConnection) -> None:
-        while settings.lnbits_running:
-            try:
-                # This endpoint only sends notifications. Drain incoming messages
-                # so disconnects are detected without retaining client payloads.
+        try:
+            while settings.lnbits_running:
                 await conn.websocket.receive_text()
-            except WebSocketDisconnect:
-                for _conn in self.active_connections:
-                    if _conn.websocket == conn.websocket:
-                        self.active_connections.remove(_conn)
-                        logger.debug(f"WS disconnected from {conn.item_id}")
-                break  # out of the listen and the fastapi route
+        except WebSocketDisconnect:
+            pass
+        finally:
+            self.active_connections.remove(conn)
+            logger.debug(f"WS disconnected from {conn.item_id}")
 
     def get_connections(self, item_id: str) -> list[WebsocketConnection]:
         conns = []
@@ -51,10 +56,22 @@ class WebsocketConnectionManager:
 
     async def send(self, item_id: str, data: str) -> None:
         for conn in self.get_connections(item_id):
-            await conn.websocket.send_text(data)
+            try:
+                if conn.check_access:
+                    try:
+                        await conn.check_access()
+                    except HTTPException:
+                        await conn.websocket.close(code=1008)
+                        continue
+                await conn.websocket.send_text(data)
+            except (WebSocketDisconnect, RuntimeError):
+                # The listener can disconnect while a notification is in flight.
+                continue
 
 
 websocket_manager = WebsocketConnectionManager()
+payment_websocket_manager = WebsocketConnectionManager()
+wallet_websocket_manager = WebsocketConnectionManager()
 
 
 # deprecated import and use `websocket_manager.send()` instead

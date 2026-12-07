@@ -8,6 +8,7 @@ from fastapi import (
     Depends,
     HTTPException,
     Query,
+    WebSocket,
 )
 
 from lnbits.core.crud.wallets import (
@@ -50,12 +51,14 @@ from lnbits.core.services.wallets import (
     reject_wallet_invitation,
     update_wallet_share_permissions,
 )
+from lnbits.core.services.websockets import wallet_websocket_manager
 from lnbits.db import Filters, Page
 from lnbits.decorators import (
     OnchainAuth,
     check_account_exists,
     check_account_id_exists,
     check_api_write_access,
+    check_websocket_wallet_access,
     parse_filters,
     require_admin_key,
     require_invoice_key,
@@ -72,6 +75,20 @@ from ..crud import (
 )
 
 wallet_router = APIRouter(prefix="/api/v1/wallet", tags=["Wallet"])
+
+
+@wallet_router.websocket("/ws/{wallet_id}")
+async def wallet_websocket(websocket: WebSocket, wallet_id: str) -> None:
+    async def check_access() -> None:
+        await check_websocket_wallet_access(websocket, wallet_id)
+
+    try:
+        await check_access()
+    except HTTPException:
+        await websocket.close(code=1008)
+        return
+    conn = await wallet_websocket_manager.connect(wallet_id, websocket, check_access)
+    await wallet_websocket_manager.listen(conn)
 
 
 @wallet_router.get("")
