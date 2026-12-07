@@ -38,20 +38,20 @@
           # the wheel matching the Nix host instead of accepting that wheel.
           wasmtimeWheel = {
             x86_64-linux = pkgs.fetchurl {
-              url = "https://files.pythonhosted.org/packages/a2/92/e144fcf578fc394678c24b042efe45f3b0614acdb87ea95d8b839b208842/wasmtime-48.0.0-py3-none-manylinux1_x86_64.whl";
-              hash = "sha256-WFRNU5BT3/e9TPMMQNelQIYtaDATwN+mukagY/W2gvc=";
+              url = "https://files.pythonhosted.org/packages/37/86/b15ec450e98047a9a468f6c883ebe3fba259ea6ddd2503f20aa450c3e957/wasmtime-51.0.0-py3-none-manylinux1_x86_64.whl";
+              hash = "sha256-y0pIuuPePAypmmfgXeu+S/5IvqfyWsce5C+z/Wge+Tw=";
             };
             aarch64-linux = pkgs.fetchurl {
-              url = "https://files.pythonhosted.org/packages/1c/c3/a957b226979daaeb09ec024562e9aac05e475a954537e6f150eb60bca84d/wasmtime-48.0.0-py3-none-manylinux2014_aarch64.whl";
-              hash = "sha256-JvzjYT/vvimijp1lncozJugAWThY5XWMrQhuuAKzt2Y=";
+              url = "https://files.pythonhosted.org/packages/71/a3/44a3ece3508bd475c20932bb5a7574126c9b68b1a2c41055c53f38b5c1e5/wasmtime-51.0.0-py3-none-manylinux2014_aarch64.whl";
+              hash = "sha256-TB6hFcmLGw/m3KX3/rcmkexXD9FTpvlAKSAjMRjKyts=";
             };
             x86_64-darwin = pkgs.fetchurl {
-              url = "https://files.pythonhosted.org/packages/89/93/911434c6c4406e6979b6cb67ba889c85633ff8d92eb0cb569fec6e2a43f7/wasmtime-48.0.0-py3-none-macosx_10_13_x86_64.whl";
-              hash = "sha256-UOHqgaO+xTfQDgdnIt/cSJeKVuokYZ2BU6ofdbEXlrk=";
+              url = "https://files.pythonhosted.org/packages/ad/45/54af6bf5e3203cd939dde8b82bafcbdefb0c397643ad8809a0a666e82a6d/wasmtime-51.0.0-py3-none-macosx_10_13_x86_64.whl";
+              hash = "sha256-yqCCNFzvGp1w1JOhBfYg48iBuemlFbFTsdSl5bwU5ao=";
             };
             aarch64-darwin = pkgs.fetchurl {
-              url = "https://files.pythonhosted.org/packages/dc/a6/91c9c19ed7f8e164f4db6405d872c9397be9f53e4f325d0adcd5e67598f4/wasmtime-48.0.0-py3-none-macosx_11_0_arm64.whl";
-              hash = "sha256-6mmImjxRcC6dpfX0QQJ8qTT3dY+JJqTtFnsNaHfwkug=";
+              url = "https://files.pythonhosted.org/packages/5f/96/60eac32aa363bdca05eb0ae306e180530fc9778ce14412d0374fe808ade9/wasmtime-51.0.0-py3-none-macosx_11_0_arm64.whl";
+              hash = "sha256-rOSEEvJpyPKeufFgtSWceJVyD5hvmajoSmJbui1FeRM=";
             };
           }.${system};
 
