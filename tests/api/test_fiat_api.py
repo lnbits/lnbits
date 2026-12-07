@@ -33,8 +33,11 @@ async def test_fiat_api_test_provider_and_subscription_lifecycle(
     superuser_token: str,
     adminkey_headers_from: dict[str, str],
     from_wallet,
+    settings: Settings,
     mocker: MockerFixture,
 ):
+    settings.stripe_enabled = True
+    settings.stripe_limits.allowed_users = [from_wallet.user]
     test_connection = mocker.patch(
         "lnbits.core.views.fiat_api.test_connection",
         mocker.AsyncMock(return_value=SimpleStatus(success=True, message="ok")),
@@ -96,6 +99,32 @@ async def test_fiat_api_test_provider_and_subscription_lifecycle(
     assert cancelled.status_code == 200
     provider.cancel_subscription.assert_awaited_once_with("sub-1", from_wallet.id)
     assert get_provider.await_count == 3
+
+
+@pytest.mark.anyio
+async def test_subscription_provider_restricted_to_other_users(
+    client: AsyncClient,
+    adminkey_headers_from: dict[str, str],
+    settings: Settings,
+    mocker: MockerFixture,
+):
+    settings.stripe_enabled = True
+    settings.stripe_limits.allowed_users = ["other-user"]
+    get_provider = mocker.patch(
+        "lnbits.core.views.fiat_api.get_fiat_provider", return_value=None
+    )
+
+    url = "/api/v1/fiat/stripe/subscription"
+    created = await client.post(
+        url,
+        headers=adminkey_headers_from,
+        json={"subscription_id": "sub-1", "quantity": 1, "payment_options": {}},
+    )
+    cancelled = await client.delete(f"{url}/sub-1", headers=adminkey_headers_from)
+
+    assert created.status_code == 403
+    assert cancelled.status_code == 403
+    get_provider.assert_not_awaited()
 
 
 @pytest.mark.anyio
