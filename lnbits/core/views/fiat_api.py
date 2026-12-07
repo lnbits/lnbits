@@ -14,7 +14,12 @@ from lnbits.core.services.fiat_providers import test_connection
 from lnbits.core.services.payments import create_wallet_invoice
 from lnbits.decorators import check_admin, require_admin_key
 from lnbits.fiat import RevolutWallet, StripeWallet, get_fiat_provider
-from lnbits.fiat.base import CreateFiatSubscription, FiatSubscriptionResponse
+from lnbits.fiat.base import (
+    CreateFiatSubscription,
+    FiatProvider,
+    FiatSubscriptionResponse,
+)
+from lnbits.settings import settings
 from lnbits.task_manager import task_manager
 
 fiat_router = APIRouter(tags=["Fiat API"], prefix="/api/v1/fiat")
@@ -140,9 +145,7 @@ async def create_subscription(
         f"Subscription ID '{data.subscription_id}'."
     )
 
-    fiat_provider = await get_fiat_provider(provider)
-    if not fiat_provider:
-        raise HTTPException(404, "Fiat provider not found")
+    fiat_provider = await _get_subscription_provider(provider, key_type.wallet.user)
 
     wallet_id = data.payment_options.wallet_id
 
@@ -175,9 +178,7 @@ async def cancel_subscription(
     subscription_id: str,
     key_type: WalletTypeInfo = Depends(require_admin_key),
 ) -> FiatSubscriptionResponse:
-    fiat_provider = await get_fiat_provider(provider)
-    if not fiat_provider:
-        raise HTTPException(404, "Fiat provider not found")
+    fiat_provider = await _get_subscription_provider(provider, key_type.wallet.user)
 
     resp = await fiat_provider.cancel_subscription(subscription_id, key_type.wallet.id)
 
@@ -216,3 +217,14 @@ async def connection_token(provider: str):
         raise HTTPException(
             status_code=500, detail="Failed to create connection token"
         ) from e
+
+
+async def _get_subscription_provider(provider: str, user_id: str) -> FiatProvider:
+    enabled = settings.is_fiat_provider_enabled(provider)
+    if enabled and provider not in settings.get_fiat_providers_for_user(user_id):
+        raise HTTPException(403, "Fiat provider is not available for this user.")
+
+    fiat_provider = await get_fiat_provider(provider)
+    if not enabled or not fiat_provider:
+        raise HTTPException(404, "Fiat provider not found")
+    return fiat_provider
