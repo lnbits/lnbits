@@ -5,7 +5,7 @@ from http import HTTPStatus
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from loguru import logger
 from shortuuid import uuid
 from slowapi import _rate_limit_exceeded_handler
@@ -192,16 +192,6 @@ async def not_found_response(request: Request, exc: HTTPException) -> Response:
     if settings.is_ready_to_install_extension_id(path):
         status_code = HTTPStatus.FORBIDDEN
         message = f"Extension '{path}' not installed. Ask the admin to install it."
-    elif _is_unmatched_route(request):
-        # Unknown URLs must not render the entire Vue application or public settings.
-        return HTMLResponse(
-            '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-            '<meta name="viewport" content="width=device-width, initial-scale=1">'
-            "<title>404 - Page not found</title></head>"
-            "<body><h1>404 - Page not found</h1>"
-            '<p><a href="/">Return to home page</a></p></body></html>',
-            status_code=HTTPStatus.NOT_FOUND,
-        )
 
     return template_renderer().TemplateResponse(
         request,

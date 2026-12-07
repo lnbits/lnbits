@@ -3,7 +3,6 @@ import hashlib
 import json
 import re
 from datetime import UTC, datetime, timedelta
-from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -80,12 +79,14 @@ def template_renderer(additional_folders: list | None = None) -> _ExtensionTempl
     folders = ["lnbits/templates"]
 
     if additional_folders:
-        folders.extend(str(folder) for folder in additional_folders)
-        folders.extend(
-            str(Path(settings.lnbits_extensions_path, "extensions", f))
+        additional_folders += [
+            Path(settings.lnbits_extensions_path, "extensions", f)
             for f in additional_folders
-        )
-    t = _cached_template_renderer(tuple(folders))
+        ]
+        folders.extend(additional_folders)
+    t = _ExtensionTemplates(directory=folders)
+    # Core and extensions also render HTML from files with a .vue suffix.
+    t.env.autoescape = True
     t.env.globals["static_url_for"] = static_url_for
     t.env.globals["normalize_path"] = normalize_path
 
@@ -419,13 +420,3 @@ def daystart_timestamp(dt: datetime | None = None) -> int:
     dt = dt or datetime.now(UTC)
     day_start = dt.replace(hour=0, minute=0, second=0, microsecond=0)
     return int(day_start.timestamp())
-
-
-@lru_cache(maxsize=32)
-def _cached_template_renderer(folders: tuple[str, ...]) -> _ExtensionTemplates:
-    # Keep compiled templates, while Jinja's default auto_reload picks up file edits.
-    # Dynamic globals are refreshed by template_renderer on every call.
-    templates = _ExtensionTemplates(directory=list(folders))
-    # Core and extensions also render HTML from files with a .vue suffix.
-    templates.env.autoescape = True
-    return templates

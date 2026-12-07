@@ -1,11 +1,8 @@
-from unittest.mock import Mock
-
 import pytest
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 from httpx import ASGITransport, AsyncClient
 from slowapi.middleware import SlowAPIMiddleware
-from starlette.middleware.gzip import GZipMiddleware
 
 from lnbits.app import register_new_ratelimiter
 from lnbits.exceptions import register_exception_handlers
@@ -19,7 +16,6 @@ def error_app(settings, monkeypatch, tmp_path):
     app = FastAPI()
     register_new_ratelimiter(app)()
     register_exception_handlers(app)
-    app.add_middleware(GZipMiddleware, minimum_size=1000)
     app.add_middleware(SlowAPIMiddleware)
     (tmp_path / "existing.txt").write_text("existing")
     app.mount("/static", StaticFiles(directory=tmp_path))
@@ -41,11 +37,7 @@ def error_app(settings, monkeypatch, tmp_path):
     "headers",
     [{"User-Agent": "Mozilla/5.0"}, {"Accept": "text/html"}],
 )
-async def test_unknown_browser_url_is_small_without_rendering(
-    error_app, monkeypatch, headers, path
-):
-    renderer = Mock(side_effect=AssertionError("Must not render the full UI"))
-    monkeypatch.setattr("lnbits.exceptions.template_renderer", renderer)
+async def test_unknown_browser_url_shows_error_page(error_app, headers, path):
     async with AsyncClient(
         transport=ASGITransport(app=error_app), base_url="http://test"
     ) as client:
@@ -53,10 +45,7 @@ async def test_unknown_browser_url_is_small_without_rendering(
 
     assert response.status_code == 404
     assert response.headers["content-type"].startswith("text/html")
-    assert len(response.content) < 1000
-    assert "content-encoding" not in response.headers
-    assert 'href="/"' in response.text
-    renderer.assert_not_called()
+    assert '<lnbits-error code="404" message="Page not found.">' in response.text
 
 
 @pytest.mark.anyio
@@ -74,15 +63,17 @@ async def test_unknown_api_url_keeps_json(error_app, path, headers):
 
 
 @pytest.mark.anyio
-async def test_unknown_urls_share_limit_across_paths_and_methods(error_app):
+async def test_unknown_urls_share_limit_across_paths_and_methods(error_app, mocker):
     async with AsyncClient(
         transport=ASGITransport(app=error_app), base_url="http://test"
     ) as client:
         assert (await client.get("/missing-one")).status_code == 404
         assert (await client.get("/static/missing-two")).status_code == 404
-        blocked = await client.get("/missing-three")
+        renderer = mocker.patch("lnbits.exceptions.template_renderer")
+        blocked = await client.get("/missing-three", headers={"Accept": "text/html"})
         assert blocked.status_code == 429
         assert "Rate limit exceeded" in blocked.json()["error"]
+        renderer.assert_not_called()
         assert (await client.post("/missing-four")).status_code == 429
         assert (await client.get("/static/another-missing")).status_code == 429
         assert (await client.get("/static/existing.txt")).status_code == 200
