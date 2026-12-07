@@ -562,8 +562,10 @@ async def test_notification_component_model_import(
                     i32.const 7 i32.add i32.const -8 i32.and
                     global.set $heap))
             (core instance $memory (instantiate $memory))
+            (alias core export $memory "memory" (core memory $linear-memory))
+            (alias core export $memory "realloc" (core func $realloc))
             (core func $send (canon lower (func $send)
-                (memory $memory "memory")))
+                (memory $linear-memory)))
             (core module $adapter
                 (import "host" "send" (func $send (param i32 i32 i32 i32) (result i32)))
                 (func (export "send") (param i32 i32 i32 i32) (result i32)
@@ -572,8 +574,8 @@ async def test_notification_component_model_import(
                 (with "host" (instance (export "send" (func $send))))))
             (func (export "send") (param "request" $request) (result $response)
                 (canon lift (core func $adapter "send")
-                    (memory $memory "memory")
-                    (realloc (func $memory "realloc")))))"""),
+                    (memory $linear-memory)
+                    (realloc $realloc))))"""),
         )
         instance = linker.instantiate(store, compiled)
         send = instance.get_func(store, "send")

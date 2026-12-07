@@ -683,8 +683,10 @@ async def test_old_and_extended_wallet_list_wit_imports(wallets, extended):
                     global.get $heap local.get 3 i32.add
                     i32.const 7 i32.add i32.const -8 i32.and global.set $heap))
             (core instance $memory (instantiate $memory))
+            (alias core export $memory "memory" (core memory $linear-memory))
+            (alias core export $memory "realloc" (core func $realloc))
             (core func $list (canon lower (func $list)
-                (memory $memory "memory") (realloc (func $memory "realloc"))))
+                (memory $linear-memory) (realloc $realloc)))
             (core module $adapter
                 (import "host" "list" (func $list (param i32)))
                 (import "host" "realloc" (func $realloc
@@ -695,10 +697,10 @@ async def test_old_and_extended_wallet_list_wit_imports(wallets, extended):
                     local.get $result call $list local.get $result))
             (core instance $adapter (instantiate $adapter
                 (with "host" (instance (export "list" (func $list))
-                    (export "realloc" (func $memory "realloc"))))))
+                    (export "realloc" (func $realloc))))))
             (func (export "list") (result $response)
                 (canon lift (core func $adapter "list")
-                    (memory $memory "memory") (realloc (func $memory "realloc")))))""",
+                    (memory $linear-memory) (realloc $realloc))))""",
         )
         instance = linker.instantiate(store, compiled)
         function = instance.get_func(store, "list")
@@ -774,8 +776,10 @@ async def test_onchain_component_imports(checkout, method):
                     global.get $heap local.get 3 i32.add
                     i32.const 7 i32.add i32.const -8 i32.and global.set $heap))
             (core instance $memory (instantiate $memory))
+            (alias core export $memory "memory" (core memory $linear-memory))
+            (alias core export $memory "realloc" (core func $realloc))
             (core func $call (canon lower (func $call)
-                (memory $memory "memory") (realloc (func $memory "realloc"))))
+                (memory $linear-memory) (realloc $realloc)))
             (core module $adapter
                 (import "host" "call" (func $call (param {"i32 " * (params + 1)})))
                 (import "host" "realloc" (func $realloc
@@ -788,10 +792,10 @@ async def test_onchain_component_imports(checkout, method):
                     local.get $result call $call local.get $result))
             (core instance $adapter (instantiate $adapter
                 (with "host" (instance (export "call" (func $call))
-                    (export "realloc" (func $memory "realloc"))))))
+                    (export "realloc" (func $realloc))))))
             (func (export "call") (param "request" $request) (result $response)
                 (canon lift (core func $adapter "call")
-                    (memory $memory "memory") (realloc (func $memory "realloc")))))""",
+                    (memory $linear-memory) (realloc $realloc))))""",
         )
         instance = linker.instantiate(store, compiled)
         function = instance.get_func(store, "call")
