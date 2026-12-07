@@ -1,5 +1,6 @@
 from http import HTTPStatus
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from fastapi import (
@@ -29,7 +30,7 @@ from lnbits.decorators import (
     require_base_invoice_key,
 )
 from lnbits.helpers import check_callback_url
-from lnbits.settings import RedirectPath, settings
+from lnbits.settings import settings
 
 from ..services import fetch_lnurl_pay_request, pay_invoice
 from ..services.lightning_address import (
@@ -50,6 +51,7 @@ lnurl_router = APIRouter(tags=["LNURL"])
 async def api_wallet_lightning_address_response(
     username: str, request: Request
 ) -> LnurlPayResponse | LnurlErrorResponse:
+    username = username.lower()
     mode = settings.lnbits_ln_address_mode
     core_response = None
     if mode == "core_first":
@@ -57,11 +59,10 @@ async def api_wallet_lightning_address_response(
         if core_response.ok:
             return core_response
 
-    redirect = settings.find_extension_redirect(
-        request.url.path, request.get("headers", [])
-    )
+    path = f"/.well-known/lnurlp/{quote(username, safe='+')}"
+    redirect = settings.find_extension_redirect(path, request.get("headers", []))
     if redirect:
-        resp = await _check_extension_well_known(redirect, request)
+        resp = await _check_extension_well_known(redirect.new_path_from(path), request)
         if resp and resp.ok:
             return resp
 
@@ -192,10 +193,8 @@ async def api_payments_pay_lnurl(
 
 
 async def _check_extension_well_known(
-    redirect: RedirectPath, request: Request
+    target_path: str, request: Request
 ) -> LnurlPayResponse | LnurlErrorResponse | None:
-    target_path = redirect.new_path_from(request.url.path)
-
     transport = httpx.ASGITransport(app=request.app)
     try:
         async with httpx.AsyncClient(
