@@ -90,9 +90,9 @@
       // backwards compatibility for extensions (tpos)
       const LNBITS_DENOMINATION = {{ LNBITS_DENOMINATION | tojson | safe }}
     </script>
-    {% include('components/two_factor.vue') %}
+    {% block core_templates %} {% include('components/two_factor.vue') %}
     <!-- vue templates -->
-    {% include('components.vue') %} {% include('pages.vue') %}
+    {% include('components.vue') %} {% include('pages.vue') %} {% endblock %}
     <!-- vue extension templates -->
     {% block vue_templates %}{% endblock %}
     <!-- scripts libraries -->

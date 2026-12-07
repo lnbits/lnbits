@@ -1,6 +1,7 @@
 import sys
 import traceback
 from http import HTTPStatus
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
@@ -11,10 +12,14 @@ from shortuuid import uuid
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from starlette.routing import Mount
+from starlette.templating import Jinja2Templates
 
 from lnbits.settings import settings
 
-from .helpers import path_segments, template_renderer
+from .helpers import core_template_context, path_segments, template_renderer
+
+_not_found_templates = Jinja2Templates(directory=Path(__file__).with_name("templates"))
+_not_found_templates.env.autoescape = True
 
 
 class PaymentError(Exception):
@@ -192,6 +197,17 @@ async def not_found_response(request: Request, exc: HTTPException) -> Response:
     if settings.is_ready_to_install_extension_id(path):
         status_code = HTTPStatus.FORBIDDEN
         message = f"Extension '{path}' not installed. Ask the admin to install it."
+    elif _is_unmatched_route(request):
+        return _not_found_templates.TemplateResponse(
+            request,
+            "404.html",
+            {
+                **core_template_context(),
+                "status_code": int(status_code),
+                "message": message,
+            },
+            status_code=HTTPStatus.NOT_FOUND,
+        )
 
     return template_renderer().TemplateResponse(
         request,
