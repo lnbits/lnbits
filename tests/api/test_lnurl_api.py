@@ -5,7 +5,8 @@ from typing import cast
 from uuid import uuid4
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from httpx import ASGITransport, AsyncClient
 from lnurl import (
     LnAddress,
     LnurlAuthResponse,
@@ -31,7 +32,9 @@ from lnbits.core.views.lnurl_api import (
     api_lnurlscan_post,
     api_payments_pay_lnurl,
     api_perform_lnurlauth,
+    lnurl_router,
 )
+from lnbits.settings import RedirectPath
 from tests.helpers import make_lnurl_pay_response
 
 TEST_BOLT11 = (
@@ -90,6 +93,45 @@ async def test_wallet_lightning_address_lookup_and_callback(
     assert kwargs["extra"]["comment"] == "hello"
     assert kwargs["extra"]["lnaddress"].startswith(f"{wallet.lightning_address}+")
     assert kwargs["extra"]["lnaddress_tag"] == "market"
+
+
+@pytest.mark.anyio
+async def test_core_first_lightning_address_extension_fallback(settings, mocker):
+    settings.lnbits_ln_address_mode = "core_first"
+    settings.lnbits_extensions_redirects = [
+        RedirectPath(
+            ext_id="lnurlp",
+            from_path="/.well-known/lnurlp",
+            redirect_to_path="/api/v1/well-known",
+        )
+    ]
+    mocker.patch(
+        "lnbits.core.services.lightning_address.get_wallet_id_by_ln_address",
+        side_effect={"shared": "wallet-id"}.get,
+    )
+    app = FastAPI()
+    app.include_router(lnurl_router)
+    pay_link = make_lnurl_pay_response()
+
+    @app.get("/lnurlp/api/v1/well-known/paylink")
+    @app.get("/lnurlp/api/v1/well-known/shared")
+    async def extension_lookup():
+        return pay_link
+
+    async with AsyncClient(
+        transport=ASGITransport(app), base_url="https://example.com"
+    ) as client:
+        extension = await client.get("/.well-known/lnurlp/paylink")
+        assert extension.json()["callback"] == str(pay_link.callback)
+
+        shared = await client.get("/.well-known/lnurlp/shared")
+        assert (
+            shared.json()["callback"]
+            == "https://example.com/api/v1/lnurl/wallet/shared/cb"
+        )
+
+        missing = await client.get("/.well-known/lnurlp/missing")
+        assert missing.json()["reason"] == "Lightning address not found."
 
 
 @pytest.mark.anyio
