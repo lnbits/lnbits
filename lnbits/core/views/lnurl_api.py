@@ -1,5 +1,7 @@
+import asyncio
 from http import HTTPStatus
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from fastapi import (
@@ -19,7 +21,6 @@ from lnurl import (
 )
 from lnurl.models import LnurlResponseModel
 from loguru import logger
-from pydantic import ValidationError
 
 from lnbits.core.models import Payment
 from lnbits.core.models.lnurl import CreateLnurlPayment, LnurlScan
@@ -40,6 +41,7 @@ from ..services.lnurl import execute_login as lnurlauth
 from ..services.lnurl import handle as lnurl_handle
 
 lnurl_router = APIRouter(tags=["LNURL"])
+EXTENSION_LOOKUP_TIMEOUT = 5
 
 
 @lnurl_router.get(
@@ -61,8 +63,10 @@ async def api_wallet_lightning_address_response(
         request.url.path, request.get("headers", [])
     )
     if redirect:
-        resp = await _check_extension_well_known(redirect, request)
-        if resp and resp.ok:
+        resp = await _check_extension_well_known(
+            redirect, request, username, check_base_owner=mode == "extension_first"
+        )
+        if resp is not None:
             return resp
 
     if core_response is not None:
@@ -192,29 +196,57 @@ async def api_payments_pay_lnurl(
 
 
 async def _check_extension_well_known(
-    redirect: RedirectPath, request: Request
+    redirect: RedirectPath, request: Request, username: str, *, check_base_owner: bool
 ) -> LnurlPayResponse | LnurlErrorResponse | None:
-    target_path = redirect.new_path_from(request.url.path)
+    base, separator, tag = username.partition("+")
+    base = base.lower()
+    if base in {"", ".", ".."}:
+        return LnurlErrorResponse(reason="Invalid Lightning address.")
 
-    transport = httpx.ASGITransport(app=request.app)
     try:
-        async with httpx.AsyncClient(
-            transport=transport,
-            base_url=str(request.base_url),
-        ) as client:
-            response = await client.get(
-                target_path,
+        async with (
+            asyncio.timeout(EXTENSION_LOOKUP_TIMEOUT),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=request.app),
+                base_url=str(request.base_url),
                 headers={"accept": "application/json"},
+            ) as client,
+        ):
+            response = await _fetch_extension_address(
+                client, redirect, base + separator + tag
             )
+            if response is not None or not (separator and check_base_owner):
+                return response
 
-        response.raise_for_status()
-        response_data = response.json()
-        try:
-            return LnurlPayResponse.model_validate(response_data)
-        except ValidationError:
-            return LnurlErrorResponse.model_validate(response_data)
+            base_response = await _fetch_extension_address(client, redirect, base)
+            if isinstance(base_response, LnurlPayResponse):
+                return LnurlErrorResponse(
+                    reason="This Lightning address does not support this tag."
+                )
+            return base_response
     except Exception as exc:
         logger.warning(
-            f"Failed to fetch LNURL response Extension redirect {target_path}: {exc}"
+            f"LNURL lookup in {redirect.ext_id} failed: {type(exc).__name__}"
         )
+        return LnurlErrorResponse(
+            reason="Could not verify the extension Lightning address."
+        )
+
+
+async def _fetch_extension_address(
+    client: httpx.AsyncClient, redirect: RedirectPath, username: str
+) -> LnurlPayResponse | LnurlErrorResponse | None:
+    """Return None only when the extension reports an unknown address."""
+    path = redirect.new_path_from(f"/.well-known/lnurlp/{quote(username, safe='+')}")
+    response = await client.get(path)
+    if response.status_code == HTTPStatus.NOT_FOUND:
         return None
+    response.raise_for_status()
+    data = response.json()
+    if isinstance(data, dict) and data.get("status") == "ERROR":
+        error = LnurlErrorResponse.model_validate(data)
+        # Pay Links reports a missing address as an LNURL error with HTTP 200.
+        if error.reason == "Lightning address not found.":
+            return None
+        return error
+    return LnurlPayResponse.model_validate(data)
