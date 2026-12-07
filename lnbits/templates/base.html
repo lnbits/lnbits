@@ -51,7 +51,9 @@
     <div id="vue">
       <q-layout view="hHh lpR lfr" v-cloak>
         <lnbits-disclaimer v-if="g.user && !g.isPublicPage"></lnbits-disclaimer>
+        {% block qrcode_scanner %}
         <lnbits-qrcode-scanner :callback="g.scanner"></lnbits-qrcode-scanner>
+        {% endblock %}
         <lnbits-theme></lnbits-theme>
         <lnbits-header></lnbits-header>
         <lnbits-drawer v-if="g.user && !g.isPublicPage"></lnbits-drawer>
