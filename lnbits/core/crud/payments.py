@@ -90,20 +90,6 @@ async def get_wallet_payment(
     return payment
 
 
-async def get_successful_incoming_fiat_payments(
-    wallet_id: str, provider: str
-) -> list[Payment]:
-    return await db.fetchall(
-        """
-        SELECT * FROM apipayments
-        WHERE wallet_id = :wallet AND fiat_provider = :provider
-          AND amount > 0 AND status = 'success'
-        """,
-        {"wallet": wallet_id, "provider": provider},
-        Payment,
-    )
-
-
 async def get_latest_payments_by_extension(
     ext_name: str, ext_id: str, limit: int = 5
 ) -> list[Payment]:

@@ -9,17 +9,25 @@ from urllib.parse import parse_qs
 import pytest
 from pytest_mock.plugin import MockerFixture
 
+from lnbits.core.crud import payments as payment_crud
 from lnbits.core.crud.payments import get_payment, get_payments
 from lnbits.core.crud.users import get_user
 from lnbits.core.crud.wallets import (
     add_fiat_subscriptions,
     create_wallet,
     get_standalone_wallet,
+    update_wallet,
 )
 from lnbits.core.db import db
 from lnbits.core.models.payments import CreateInvoice, Payment, PaymentState
 from lnbits.core.models.users import User
-from lnbits.core.models.wallets import Wallet
+from lnbits.core.models.wallets import (
+    Wallet,
+    WalletPermission,
+    WalletSharePermission,
+    WalletShareStatus,
+    WalletType,
+)
 from lnbits.core.services import check_payment_status, payments
 from lnbits.core.services.fiat_providers import (
     check_fiat_status,
@@ -932,6 +940,81 @@ async def test_subscription_backfill_only_saves_paid_incoming_subscriptions(
     }
     with pytest.raises(ValueError, match="Subscription not found"):
         await verify_wallet_subscription(subscription_wallet.id, "stripe", "pending")
+
+
+@pytest.mark.anyio
+async def test_subscription_backfill_reads_all_pages(
+    subscription_wallet: Wallet, mocker: MockerFixture
+):
+    subscription_ids = [f"sub_{i:03d}" for i in range(201)]
+    for sub_id in subscription_ids:
+        await db.insert(
+            "apipayments",
+            Payment(
+                checking_id=f"fiat_stripe_in_{subscription_wallet.id}_{sub_id}",
+                payment_hash=get_random_string(64),
+                wallet_id=subscription_wallet.id,
+                amount=1000,
+                fee=0,
+                bolt11="",
+                fiat_provider="stripe",
+                status="success",
+                extra={
+                    "fiat_method": "subscription",
+                    "subscription_request_id": sub_id,
+                },
+            ),
+        )
+
+    fetch = mocker.spy(payment_crud, "get_payments")
+    await verify_wallet_subscription(
+        subscription_wallet.id, "stripe", subscription_ids[100]
+    )
+    assert [len(page) for page in fetch.spy_return_list] == [100, 100, 1]
+    stored = await get_standalone_wallet(subscription_wallet.id)
+    assert stored and stored.extra.fiat_subscriptions == {"stripe": subscription_ids}
+
+
+@pytest.mark.anyio
+async def test_shared_wallet_cannot_backfill_source_subscription(
+    subscription_wallet: Wallet, to_user: User
+):
+    shared = await create_wallet(
+        user_id=to_user.id,
+        wallet_type=WalletType.LIGHTNING_SHARED,
+        shared_wallet_id=subscription_wallet.id,
+    )
+    subscription_wallet.extra.shared_with.append(
+        WalletSharePermission(
+            username="viewer",
+            shared_with_wallet_id=shared.id,
+            permissions=[WalletPermission.VIEW_PAYMENTS],
+            status=WalletShareStatus.APPROVED,
+        )
+    )
+    await update_wallet(subscription_wallet)
+    await db.insert(
+        "apipayments",
+        Payment(
+            checking_id=f"fiat_square_payment_{subscription_wallet.id}",
+            payment_hash=get_random_string(64),
+            wallet_id=subscription_wallet.id,
+            amount=1000,
+            fee=0,
+            bolt11="",
+            fiat_provider="square",
+            status="success",
+            extra={"fiat_method": "subscription"},
+            external_id="source-sub",
+        ),
+    )
+
+    visible = await get_payments(wallet_id=shared.id, complete=True, incoming=True)
+    assert [p.fiat_subscription_id for p in visible] == ["source-sub"]
+    with pytest.raises(ValueError, match="Subscription not found"):
+        await verify_wallet_subscription(shared.id, "square", "source-sub")
+    stored = await get_standalone_wallet(shared.id)
+    assert stored and not stored.extra.fiat_subscriptions
 
 
 @pytest.mark.anyio

@@ -249,6 +249,7 @@ class PaymentFilters(FilterModel):
     ]
 
     __sort_fields__ = [
+        "checking_id",
         "created_at",
         "updated_at",
         "amount",
@@ -260,6 +261,7 @@ class PaymentFilters(FilterModel):
     ]
 
     status: str | None = None
+    fiat_provider: str | None = None
     tag: str | None = None
     checking_id: str | None = None
     external_id: str | None = None
