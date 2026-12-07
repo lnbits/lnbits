@@ -23,6 +23,7 @@ var NostrTools = (() => {
   __export(nostr_tools_exports, {
     Relay: () => Relay,
     SimplePool: () => SimplePool,
+    compareEvents: () => compareEvents,
     finalizeEvent: () => finalizeEvent,
     fj: () => fakejson_exports,
     generateSecretKey: () => generateSecretKey,
@@ -2238,6 +2239,7 @@ var NostrTools = (() => {
     insertEventIntoDescendingList: () => insertEventIntoDescendingList,
     isHex32: () => isHex32,
     mergeReverseSortedLists: () => mergeReverseSortedLists,
+    mergeSortedLists: () => mergeSortedLists,
     normalizeURL: () => normalizeURL,
     utf8Decoder: () => utf8Decoder,
     utf8Encoder: () => utf8Encoder
@@ -2308,6 +2310,56 @@ var NostrTools = (() => {
     }
     return [start, false];
   }
+  function mergeSortedLists(list1, list2) {
+    const result = new Array(list1.length + list2.length);
+    result.length = 0;
+    let i1 = 0;
+    let i2 = 0;
+    let sameTimestampIds = [];
+    while (i1 < list1.length && i2 < list2.length) {
+      let next;
+      if (list1[i1].created_at < list2[i2].created_at) {
+        next = list1[i1];
+        i1++;
+      } else {
+        next = list2[i2];
+        i2++;
+      }
+      if (result.length > 0 && result[result.length - 1].created_at === next.created_at) {
+        if (sameTimestampIds.includes(next.id))
+          continue;
+      } else {
+        sameTimestampIds.length = 0;
+      }
+      result.push(next);
+      sameTimestampIds.push(next.id);
+    }
+    while (i1 < list1.length) {
+      const next = list1[i1];
+      i1++;
+      if (result.length > 0 && result[result.length - 1].created_at === next.created_at) {
+        if (sameTimestampIds.includes(next.id))
+          continue;
+      } else {
+        sameTimestampIds.length = 0;
+      }
+      result.push(next);
+      sameTimestampIds.push(next.id);
+    }
+    while (i2 < list2.length) {
+      const next = list2[i2];
+      i2++;
+      if (result.length > 0 && result[result.length - 1].created_at === next.created_at) {
+        if (sameTimestampIds.includes(next.id))
+          continue;
+      } else {
+        sameTimestampIds.length = 0;
+      }
+      result.push(next);
+      sameTimestampIds.push(next.id);
+    }
+    return result;
+  }
   function mergeReverseSortedLists(list1, list2) {
     const result = new Array(list1.length + list2.length);
     result.length = 0;
@@ -2316,7 +2368,7 @@ var NostrTools = (() => {
     let sameTimestampIds = [];
     while (i1 < list1.length && i2 < list2.length) {
       let next;
-      if (list1[i1]?.created_at > list2[i2]?.created_at) {
+      if (list1[i1].created_at > list2[i2].created_at) {
         next = list1[i1];
         i1++;
       } else {
@@ -2359,6 +2411,8 @@ var NostrTools = (() => {
     return result;
   }
   function isHex32(input) {
+    if (input.length !== 64)
+      return false;
     for (let i2 = 0; i2 < 64; i2++) {
       let cc = input.charCodeAt(i2);
       if (isNaN(cc) || cc < 48 || cc > 102 || cc > 57 && cc < 97) {
@@ -2397,13 +2451,14 @@ var NostrTools = (() => {
     }
     return true;
   }
+  function compareEvents(a, b) {
+    if (a.created_at !== b.created_at) {
+      return b.created_at - a.created_at;
+    }
+    return a.id.localeCompare(b.id);
+  }
   function sortEvents(events) {
-    return events.sort((a, b) => {
-      if (a.created_at !== b.created_at) {
-        return b.created_at - a.created_at;
-      }
-      return a.id.localeCompare(b.id);
-    });
+    return events.sort(compareEvents);
   }
 
   // pure.ts
@@ -3141,6 +3196,7 @@ var NostrTools = (() => {
             if (this.reconnectAttempts === 0) {
               this.skipReconnection = true;
             }
+            this.ws?.close?.();
             this.handleHardClose("relay connection timed out");
           }, opts.timeout);
         }
@@ -3165,14 +3221,27 @@ var NostrTools = (() => {
           this.reconnectAttempts = 0;
           for (const sub of this.openSubs.values()) {
             sub.eosed = false;
-            if (isReconnection) {
-              for (let f = 0; f < sub.filters.length; f++) {
-                if (sub.lastEmitted) {
-                  sub.filters[f].since = sub.lastEmitted + 1;
-                }
+            const since = isReconnection ? sub.lastEmitted : void 0;
+            let originalSince;
+            if (since !== void 0) {
+              originalSince = sub.filters.map((filter) => filter.since);
+              sub.filters = sub.filters.map((filter) => ({ ...filter }));
+              const cursor = Math.min(Math.floor(Date.now() / 1e3), since);
+              for (const filter of sub.filters) {
+                filter.since = cursor;
               }
             }
             sub.fire();
+            if (originalSince) {
+              for (let i2 = 0; i2 < sub.filters.length; i2++) {
+                const value = originalSince[i2];
+                if (value === void 0) {
+                  delete sub.filters[i2].since;
+                } else {
+                  sub.filters[i2].since = value;
+                }
+              }
+            }
           }
           if (this.enablePing) {
             this.pingIntervalHandle = setInterval(() => this.pingpong(), this.pingFrequency);
@@ -3186,6 +3255,7 @@ var NostrTools = (() => {
           if (this.reconnectAttempts === 0) {
             this.skipReconnection = true;
           }
+          this.ws?.close?.();
           this.handleHardClose("relay connection failed");
         };
         this.ws.onclose = (ev) => {
@@ -3210,7 +3280,7 @@ var NostrTools = (() => {
           return reject(new Error(`no connection to ${this.url}, can't ping`));
         try {
           const sub = this.subscribe(
-            [{ ids: ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], limit: 0 }],
+            [{ ids: ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], limit: 1 }],
             {
               label: "<forced-ping>",
               oneose: () => {
@@ -3254,7 +3324,7 @@ var NostrTools = (() => {
         throw new Error("can't perform auth, no challenge was received");
       if (this.authPromise)
         return this.authPromise;
-      this.authPromise = new Promise(async (resolve, reject) => {
+      const attempt = new Promise(async (resolve, reject) => {
         try {
           let evt = await signAuthEvent(makeAuthEvent(this.url, challenge2));
           let timeout = setTimeout(() => {
@@ -3265,12 +3335,23 @@ var NostrTools = (() => {
             }
           }, this.publishTimeout);
           this.openEventPublishes.set(evt.id, { resolve, reject, timeout });
-          this.send('["AUTH",' + JSON.stringify(evt) + "]");
+          try {
+            await this.send('["AUTH",' + JSON.stringify(evt) + "]");
+          } catch (err) {
+            clearTimeout(timeout);
+            this.openEventPublishes.delete(evt.id);
+            throw err;
+          }
         } catch (err) {
-          console.warn("subscribe auth function failed:", err);
+          reject(err);
         }
       });
-      return this.authPromise;
+      attempt.catch(() => {
+        if (this.authPromise === attempt)
+          this.authPromise = void 0;
+      });
+      this.authPromise = attempt;
+      return attempt;
     }
     async publish(event) {
       this.idleSince = void 0;
@@ -3392,12 +3473,12 @@ var NostrTools = (() => {
             const so = this.openSubs.get(data[1]);
             const event = data[2];
             if (matchFilters(so.filters, event) && this.verifyEvent(event, this.url)) {
+              if (!so.lastEmitted || so.lastEmitted < event.created_at)
+                so.lastEmitted = event.created_at;
               so.onevent(event);
             } else {
               so.oninvalidevent?.(event);
             }
-            if (!so.lastEmitted || so.lastEmitted < event.created_at)
-              so.lastEmitted = event.created_at;
             return;
           }
           case "COUNT": {
@@ -3455,9 +3536,8 @@ var NostrTools = (() => {
             this.challenge = data[1];
             if (this.onauth) {
               this.auth(this.onauth).catch((err) => {
-                if (!(err instanceof SendingOnClosedConnection)) {
-                  throw err;
-                }
+                if (!(err instanceof SendingOnClosedConnection))
+                  console.warn("automatic auth failed:", err);
               });
             }
             return;
@@ -3515,7 +3595,10 @@ var NostrTools = (() => {
       });
     }
     fire() {
-      this.relay.send('["REQ","' + this.id + '",' + JSON.stringify(this.filters).substring(1));
+      this.relay.send('["REQ","' + this.id + '",' + JSON.stringify(this.filters).substring(1)).catch(() => {
+        clearTimeout(this.eoseTimeoutHandle);
+        this.close("relay connection closed");
+      });
       this.eoseTimeoutHandle = setTimeout(this.receivedEose.bind(this), this.eoseTimeout);
     }
     receivedEose() {
@@ -3527,21 +3610,19 @@ var NostrTools = (() => {
     }
     close(reason = "closed by caller") {
       if (!this.closed && this.relay.connected) {
-        try {
-          this.relay.send('["CLOSE",' + JSON.stringify(this.id) + "]");
-        } catch (err) {
-          if (err instanceof SendingOnClosedConnection) {
-          } else {
-            throw err;
-          }
-        }
+        this.relay.send('["CLOSE",' + JSON.stringify(this.id) + "]").catch((err) => {
+          if (!(err instanceof SendingOnClosedConnection))
+            console.warn("sending CLOSE failed:", err);
+        });
         this.closed = true;
       }
       this.relay.openSubs.delete(this.id);
-      this.relay.ongoingOperations--;
-      if (this.relay.ongoingOperations === 0) {
-        this.relay.idleSince = Date.now();
-        this.relay.scheduleIdleClose();
+      if (!this.id.startsWith("<forced-ping>")) {
+        this.relay.ongoingOperations--;
+        if (this.relay.ongoingOperations === 0) {
+          this.relay.idleSince = Date.now();
+          this.relay.scheduleIdleClose();
+        }
       }
       this.onclose?.(reason);
     }
@@ -3559,7 +3640,7 @@ var NostrTools = (() => {
     }
     static async connect(url, options) {
       const relay = new Relay(url, options);
-      await relay.connect();
+      await relay.connect(options);
       return relay;
     }
   };
@@ -3751,9 +3832,11 @@ var NostrTools = (() => {
         if (params.alreadyHaveEvent?.(id)) {
           return true;
         }
-        const have = _knownIds.has(id);
-        _knownIds.add(id);
-        return have;
+        return _knownIds.has(id);
+      };
+      const localOneventHandler = function(event) {
+        _knownIds.add(event.id);
+        params.onevent?.call(this, event);
       };
       const allOpened = Promise.all(
         groupedRequests.map(async ({ url, filters }, i2) => {
@@ -3785,6 +3868,7 @@ var NostrTools = (() => {
                     onclose: (reason2) => {
                       handleClose(i2, url, reason2);
                     },
+                    onevent: params.onevent && localOneventHandler,
                     alreadyHaveEvent: localAlreadyHaveEventHandler,
                     eoseTimeout: params.maxWait,
                     abort: params.abort
@@ -3796,6 +3880,7 @@ var NostrTools = (() => {
                 handleClose(i2, url, reason);
               }
             },
+            onevent: params.onevent && localOneventHandler,
             alreadyHaveEvent: localAlreadyHaveEventHandler,
             eoseTimeout: params.maxWait,
             abort: params.abort
@@ -3907,7 +3992,7 @@ var NostrTools = (() => {
           });
         } catch (err) {
           this.onRelayConnectionFailure?.(url);
-          return String("connection failure: " + String(err));
+          return Promise.reject("connection failure: " + String(err));
         }
         return r.publish(event).catch(async (err) => {
           if (err instanceof Error && err.message.startsWith("auth-required: ") && params?.onauth) {
@@ -4550,6 +4635,8 @@ var NostrTools = (() => {
     let entries = [];
     Object.entries(tlv).reverse().forEach(([t, vs]) => {
       vs.forEach((v) => {
+        if (v.length > 255)
+          throw new Error(`TLV ${t} value is too long (${v.length} bytes, max 255)`);
         let entry = new Uint8Array(v.length + 2);
         entry.set([parseInt(t)], 0);
         entry.set([v.length], 1);
@@ -5389,16 +5476,18 @@ var NostrTools = (() => {
     }
     return count;
   }
-  function minePow(unsigned, difficulty) {
+  function minePow(unsigned, difficulty, options = {}) {
     let count = 0;
     const event = unsigned;
     const tag = ["nonce", count.toString(), difficulty.toString()];
     event.tags.push(tag);
     while (true) {
-      const now2 = Math.floor(new Date().getTime() / 1e3);
-      if (now2 !== event.created_at) {
-        count = 0;
-        event.created_at = now2;
+      if (!options.keepCreatedAt) {
+        const now2 = Math.floor(new Date().getTime() / 1e3);
+        if (now2 !== event.created_at) {
+          count = 0;
+          event.created_at = now2;
+        }
       }
       tag[1] = (++count).toString();
       const hash = sha256(
@@ -6250,29 +6339,46 @@ var NostrTools = (() => {
       throw new Error("At least one recipient is required.");
     }
     const senderPublicKey = getPublicKey(senderPrivateKey);
-    const wrappeds = [wrapEvent(event, senderPrivateKey, senderPublicKey)];
+    const rumor = createRumor(event, senderPrivateKey);
+    const wrappeds = [createWrap(createSeal(rumor, senderPrivateKey, senderPublicKey), senderPublicKey)];
     recipientsPublicKeys.forEach((recipientPublicKey) => {
-      wrappeds.push(wrapEvent(event, senderPrivateKey, recipientPublicKey));
+      wrappeds.push(createWrap(createSeal(rumor, senderPrivateKey, recipientPublicKey), recipientPublicKey));
     });
     return wrappeds;
   }
   function unwrapEvent(wrap, recipientPrivateKey) {
-    const unwrappedSeal = nip44Decrypt(wrap, recipientPrivateKey);
-    return nip44Decrypt(unwrappedSeal, recipientPrivateKey);
+    if (wrap.kind !== GiftWrap) {
+      throw new Error(`unexpected wrap kind ${wrap.kind}, expected ${GiftWrap}`);
+    }
+    const seal = nip44Decrypt(wrap, recipientPrivateKey);
+    if (seal.kind !== Seal) {
+      throw new Error(`unexpected seal kind ${seal.kind}, expected ${Seal}`);
+    }
+    if (!verifyEvent(seal)) {
+      throw new Error("seal signature is invalid");
+    }
+    const rumor = nip44Decrypt(seal, recipientPrivateKey);
+    if (rumor.pubkey !== seal.pubkey) {
+      throw new Error(`rumor pubkey ${rumor.pubkey} does not match seal pubkey ${seal.pubkey}`);
+    }
+    return rumor;
   }
   function unwrapManyEvents(wrappedEvents, recipientPrivateKey) {
     let unwrappedEvents = [];
     wrappedEvents.forEach((e) => {
-      unwrappedEvents.push(unwrapEvent(e, recipientPrivateKey));
+      try {
+        unwrappedEvents.push(unwrapEvent(e, recipientPrivateKey));
+      } catch (_err) {
+      }
     });
     unwrappedEvents.sort((a, b) => a.created_at - b.created_at);
     return unwrappedEvents;
   }
 
   // nip17.ts
-  function createEvent(recipients, message, conversationTitle, replyTo) {
+  function createEvent(recipients, message, conversationTitle, replyTo, createdAt) {
     const baseEvent = {
-      created_at: Math.ceil(Date.now() / 1e3),
+      created_at: createdAt ?? Math.ceil(Date.now() / 1e3),
       kind: PrivateDirectMessage,
       tags: [],
       content: message
@@ -6289,17 +6395,18 @@ var NostrTools = (() => {
     }
     return baseEvent;
   }
-  function wrapEvent2(senderPrivateKey, recipient, message, conversationTitle, replyTo) {
-    const event = createEvent(recipient, message, conversationTitle, replyTo);
+  function wrapEvent2(senderPrivateKey, recipient, message, conversationTitle, replyTo, createdAt) {
+    const event = createEvent(recipient, message, conversationTitle, replyTo, createdAt);
     return wrapEvent(event, senderPrivateKey, recipient.publicKey);
   }
-  function wrapManyEvents2(senderPrivateKey, recipients, message, conversationTitle, replyTo) {
+  function wrapManyEvents2(senderPrivateKey, recipients, message, conversationTitle, replyTo, createdAt) {
     if (!recipients || recipients.length === 0) {
       throw new Error("At least one recipient is required.");
     }
     const senderPublicKey = getPublicKey(senderPrivateKey);
+    const rumorCreatedAt = createdAt ?? Math.ceil(Date.now() / 1e3);
     return [{ publicKey: senderPublicKey }, ...recipients].map(
-      (recipient) => wrapEvent2(senderPrivateKey, recipient, message, conversationTitle, replyTo)
+      (recipient) => wrapEvent2(senderPrivateKey, recipient, message, conversationTitle, replyTo, rumorCreatedAt)
     );
   }
   var unwrapEvent2 = unwrapEvent;
@@ -6588,8 +6695,13 @@ var NostrTools = (() => {
     parse: () => parse4
   });
   var noCharacter = /\W/m;
-  var noURLCharacter = /[^\w\/] |[^\w\/]$|$|,| /m;
   var MAX_HASHTAG_LENGTH = 42;
+  function urlEnd(content, from) {
+    const ws = content.slice(from).search(/\s/);
+    const end = ws === -1 ? content.length : from + ws;
+    const trailing = content.slice(from, end).match(/[.,]*[^\w\/]?[.,]*$/);
+    return end - trailing[0].length;
+  }
   function* parse4(content) {
     let emojis = [];
     if (typeof content !== "string") {
@@ -6615,8 +6727,8 @@ var NostrTools = (() => {
           if (h === 0 || content[h - 1].match(noCharacter)) {
             const m = content.slice(h + 1, h + MAX_HASHTAG_LENGTH).match(noCharacter);
             const end = m ? h + 1 + m.index : max;
-            yield { type: "text", text: content.slice(prevIndex, h) };
-            yield { type: "hashtag", value: content.slice(h + 1, end) };
+            yield { type: "text", text: content.slice(prevIndex, h), start: prevIndex, end: h };
+            yield { type: "hashtag", value: content.slice(h + 1, end), start: h, end };
             index = end;
             prevIndex = index;
             continue mainloop;
@@ -6644,9 +6756,9 @@ var NostrTools = (() => {
                 pointer = data;
             }
             if (prevIndex !== u - 5) {
-              yield { type: "text", text: content.slice(prevIndex, u - 5) };
+              yield { type: "text", text: content.slice(prevIndex, u - 5), start: prevIndex, end: u - 5 };
             }
-            yield { type: "reference", pointer };
+            yield { type: "reference", pointer, start: u - 5, end };
             index = end;
             prevIndex = index;
             continue mainloop;
@@ -6655,8 +6767,7 @@ var NostrTools = (() => {
             continue mainloop;
           }
         } else if (content.slice(u - 5, u) === "https" || content.slice(u - 4, u) === "http") {
-          const m = content.slice(u + 4).match(noURLCharacter);
-          const end = m ? u + 4 + m.index : max;
+          const end = urlEnd(content, u + 4);
           const prefixLen = content[u - 1] === "s" ? 5 : 4;
           try {
             let url = new URL(content.slice(u - prefixLen, end));
@@ -6664,27 +6775,32 @@ var NostrTools = (() => {
               throw new Error("invalid url");
             }
             if (prevIndex !== u - prefixLen) {
-              yield { type: "text", text: content.slice(prevIndex, u - prefixLen) };
+              yield {
+                type: "text",
+                text: content.slice(prevIndex, u - prefixLen),
+                start: prevIndex,
+                end: u - prefixLen
+              };
             }
             if (/\.(png|jpe?g|gif|webp|heic|svg)$/i.test(url.pathname)) {
-              yield { type: "image", url: url.toString() };
+              yield { type: "image", url: url.toString(), start: u - prefixLen, end };
               index = end;
               prevIndex = index;
               continue mainloop;
             }
             if (/\.(mp4|avi|webm|mkv|mov)$/i.test(url.pathname)) {
-              yield { type: "video", url: url.toString() };
+              yield { type: "video", url: url.toString(), start: u - prefixLen, end };
               index = end;
               prevIndex = index;
               continue mainloop;
             }
             if (/\.(mp3|aac|ogg|opus|wav|flac)$/i.test(url.pathname)) {
-              yield { type: "audio", url: url.toString() };
+              yield { type: "audio", url: url.toString(), start: u - prefixLen, end };
               index = end;
               prevIndex = index;
               continue mainloop;
             }
-            yield { type: "url", url: url.toString() };
+            yield { type: "url", url: url.toString(), start: u - prefixLen, end };
             index = end;
             prevIndex = index;
             continue mainloop;
@@ -6693,8 +6809,7 @@ var NostrTools = (() => {
             continue mainloop;
           }
         } else if (content.slice(u - 3, u) === "wss" || content.slice(u - 2, u) === "ws") {
-          const m = content.slice(u + 4).match(noURLCharacter);
-          const end = m ? u + 4 + m.index : max;
+          const end = urlEnd(content, u + 4);
           const prefixLen = content[u - 1] === "s" ? 3 : 2;
           try {
             let url = new URL(content.slice(u - prefixLen, end));
@@ -6702,9 +6817,14 @@ var NostrTools = (() => {
               throw new Error("invalid ws url");
             }
             if (prevIndex !== u - prefixLen) {
-              yield { type: "text", text: content.slice(prevIndex, u - prefixLen) };
+              yield {
+                type: "text",
+                text: content.slice(prevIndex, u - prefixLen),
+                start: prevIndex,
+                end: u - prefixLen
+              };
             }
-            yield { type: "relay", url: url.toString() };
+            yield { type: "relay", url: url.toString(), start: u - prefixLen, end };
             index = end;
             prevIndex = index;
             continue mainloop;
@@ -6717,9 +6837,9 @@ var NostrTools = (() => {
             const emoji = emojis[e];
             if (content[u + emoji.shortcode.length + 1] === ":" && content.slice(u + 1, u + emoji.shortcode.length + 1) === emoji.shortcode) {
               if (prevIndex !== u) {
-                yield { type: "text", text: content.slice(prevIndex, u) };
+                yield { type: "text", text: content.slice(prevIndex, u), start: prevIndex, end: u };
               }
-              yield emoji;
+              yield { ...emoji, start: u, end: u + emoji.shortcode.length + 2 };
               index = u + emoji.shortcode.length + 2;
               prevIndex = index;
               continue mainloop;
@@ -6730,7 +6850,7 @@ var NostrTools = (() => {
         }
       }
     if (prevIndex !== max) {
-      yield { type: "text", text: content.slice(prevIndex) };
+      yield { type: "text", text: content.slice(prevIndex), start: prevIndex, end: max };
     }
   }
 
@@ -7025,9 +7145,13 @@ var NostrTools = (() => {
       return "Zap request doesn't have a 'p' tag.";
     if (!isHex32(p[1]))
       return "Zap request 'p' tag is not valid hex.";
+    if (zapRequest.tags.filter(([t]) => t === "p").length > 1)
+      return "Zap request has more than one 'p' tag.";
     let e = zapRequest.tags.find(([t, v]) => t === "e" && v);
     if (e && !isHex32(e[1]))
       return "Zap request 'e' tag is not valid hex.";
+    if (zapRequest.tags.filter(([t]) => t === "e").length > 1)
+      return "Zap request has more than one 'e' tag.";
     let relays = zapRequest.tags.find(([t, v]) => t === "relays" && v);
     if (!relays)
       return "Zap request doesn't have a 'relays' tag.";
@@ -7577,7 +7701,7 @@ var NostrTools = (() => {
             break;
           }
           case "NEG-ERR": {
-            params.onclose?.();
+            params.onclose?.(data[2]);
           }
         }
       };
@@ -7649,7 +7773,7 @@ var NostrTools = (() => {
     if (!event.created_at) {
       return false;
     }
-    return Math.round(new Date().getTime() / 1e3) - event.created_at < 60;
+    return Math.abs(Math.round(new Date().getTime() / 1e3) - event.created_at) < 60;
   }
   function validateEventKind(event) {
     return event.kind === HTTPAuth;

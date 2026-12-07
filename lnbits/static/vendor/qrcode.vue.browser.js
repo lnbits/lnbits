@@ -1,8 +1,8 @@
 /*!
- * qrcode.vue v3.10.0
+ * qrcode.vue v3.11.1
  * A Vue.js component to generate QRCode. Both support Vue 2 and Vue 3
  * © 2017-PRESENT @scopewu(https://github.com/scopewu)
- * MIT License.
+ * @license MIT.
  */
 (function (global, factory) {
 typeof exports === 'object' && typeof module !== 'undefined' ? factory(exports, require('vue')) :
@@ -931,7 +931,7 @@ var SUPPORTS_PATH2D = (function () {
     try {
         new Path2D().addPath(new Path2D());
     }
-    catch (e) {
+    catch (_a) {
         return false;
     }
     return true;
@@ -1035,9 +1035,13 @@ function getImageSettings(cells, size, margin, imageSettings) {
     return { x: x, y: y, h: h, w: w, borderRadius: borderRadius };
 }
 function useQRCode(props) {
-    var margin = vue.computed(function () { var _a; return ((_a = props.margin) !== null && _a !== void 0 ? _a : DEFAULT_MARGIN) >>> 0; });
+    // Clamp instead of `>>> 0`: validators are stripped in production builds,
+    // and a negative margin would coerce to ~4294967291, blowing up numCells.
+    var margin = vue.computed(function () { var _a; return Math.max(0, (_a = props.margin) !== null && _a !== void 0 ? _a : DEFAULT_MARGIN); });
     var cells = vue.computed(function () {
-        var level = validErrorCorrectLevel(props.level) ? props.level : defaultErrorCorrectLevel;
+        var level = validErrorCorrectLevel(props.level)
+            ? props.level
+            : defaultErrorCorrectLevel;
         return QR.QrCode.encodeText(props.value, ErrorCorrectLevelMap[level]).getModules();
     });
     var numCells = vue.computed(function () { return cells.value.length + margin.value * 2; });
@@ -1200,8 +1204,11 @@ var QrcodeSvg = vue.defineComponent({
                 }),
             ]);
         });
-        var getSvgDataURL = function (svg) { return 'data:image/svg+xml;charset=utf-8,' +
-            encodeURIComponent('<?xml version="1.0" standalone="no"?>' + new XMLSerializer().serializeToString(svg)); };
+        var getSvgDataURL = function (svg) {
+            return 'data:image/svg+xml;charset=utf-8,' +
+                encodeURIComponent('<?xml version="1.0" standalone="no"?>' +
+                    new XMLSerializer().serializeToString(svg));
+        };
         ctx.expose({
             toDataURL: function () {
                 var svg = svgEl.value;
@@ -1217,35 +1224,50 @@ var QrcodeSvg = vue.defineComponent({
                 downloadDataURLAsFile(getSvgDataURL(svg), filename);
             },
         });
-        return function () { return vue.h('svg', {
-            ref: svgEl,
-            width: props.size,
-            height: props.size,
-            xmlns: 'http://www.w3.org/2000/svg',
-            viewBox: "0 0 ".concat(numCells.value, " ").concat(numCells.value),
-            role: 'img',
-        }, [
-            vue.h('defs', {}, [gradientVNode.value, clipPathVNode.value].filter(Boolean)),
-            vue.h('rect', {
-                width: '100%',
-                height: '100%',
-                fill: props.background,
-            }),
-            vue.h('path', {
-                fill: props.gradient ? "url(#".concat(qrGradientId, ")") : props.foreground,
-                d: fgPath.value,
-            }),
-            imageBorderProps.value && vue.h('rect', {
-                x: imageBorderProps.value.x,
-                y: imageBorderProps.value.y,
-                width: imageBorderProps.value.width,
-                height: imageBorderProps.value.height,
-                fill: props.background,
-                rx: imageBorderProps.value.borderRadius,
-                ry: imageBorderProps.value.borderRadius,
-            }),
-            props.imageSettings.src && imageProps.value && vue.h('image', __assign({ href: props.imageSettings.src, crossorigin: props.imageSettings.crossOrigin, 'clip-path': imageProps.value.borderRadius > 0 ? "url(#".concat(qrLogoClipPathId, ")") : void 0 }, imageProps.value)),
-        ]); };
+        return function () {
+            return vue.h('svg', {
+                ref: svgEl,
+                width: props.size,
+                height: props.size,
+                xmlns: 'http://www.w3.org/2000/svg',
+                viewBox: "0 0 ".concat(numCells.value, " ").concat(numCells.value),
+                role: 'img',
+            }, [
+                vue.h('defs', {}, [gradientVNode.value, clipPathVNode.value].filter(Boolean)),
+                vue.h('rect', {
+                    width: '100%',
+                    height: '100%',
+                    fill: props.background,
+                }),
+                vue.h('path', {
+                    fill: props.gradient ? "url(#".concat(qrGradientId, ")") : props.foreground,
+                    d: fgPath.value,
+                }),
+                imageBorderProps.value &&
+                    vue.h('rect', {
+                        x: imageBorderProps.value.x,
+                        y: imageBorderProps.value.y,
+                        width: imageBorderProps.value.width,
+                        height: imageBorderProps.value.height,
+                        fill: props.background,
+                        rx: imageBorderProps.value.borderRadius,
+                        ry: imageBorderProps.value.borderRadius,
+                    }),
+                props.imageSettings.src &&
+                    imageProps.value &&
+                    vue.h('image', {
+                        href: props.imageSettings.src,
+                        crossorigin: props.imageSettings.crossOrigin,
+                        x: imageProps.value.x,
+                        y: imageProps.value.y,
+                        width: imageProps.value.width,
+                        height: imageProps.value.height,
+                        'clip-path': imageProps.value.borderRadius > 0
+                            ? "url(#".concat(qrLogoClipPathId, ")")
+                            : void 0,
+                    }),
+            ]);
+        };
     },
 });
 var QrcodeCanvas = vue.defineComponent({
@@ -1308,7 +1330,10 @@ var QrcodeCanvas = vue.defineComponent({
                     });
                 });
             }
-            var showImage = props.imageSettings.src && image && image.naturalWidth !== 0 && image.naturalHeight !== 0;
+            var showImage = props.imageSettings.src &&
+                image &&
+                image.naturalWidth !== 0 &&
+                image.naturalHeight !== 0;
             if (showImage && imageProps.value) {
                 if (imageBorderProps.value) {
                     var imageBorder = imageBorderProps.value;
@@ -1329,7 +1354,8 @@ var QrcodeCanvas = vue.defineComponent({
                 }
             }
         };
-        vue.onMounted(generate);
+        // `flush: 'post'` watchEffect also runs its first pass after mount, so it
+        // covers the initial draw — an extra onMounted here would draw twice.
         vue.watchEffect(generate, { flush: 'post' });
         ctx.expose({
             toDataURL: function (type, quality) { var _a; return (_a = canvasEl.value) === null || _a === void 0 ? void 0 : _a.toDataURL(type, quality); },
@@ -1341,16 +1367,19 @@ var QrcodeCanvas = vue.defineComponent({
                 downloadDataURLAsFile(canvas.toDataURL('image/png'), filename);
             },
         });
-        return function () { return vue.h(vue.Fragment, [
-            vue.h('canvas', __assign(__assign({}, ctx.attrs), { ref: canvasEl, role: 'img', style: __assign(__assign({}, ctx.attrs.style), { width: "".concat(props.size, "px"), height: "".concat(props.size, "px") }) })),
-            props.imageSettings.src && vue.h('img', {
-                ref: imageEl,
-                src: props.imageSettings.src,
-                crossorigin: props.imageSettings.crossOrigin,
-                style: { display: 'none' },
-                onLoad: generate,
-            })
-        ]); };
+        return function () {
+            return vue.h(vue.Fragment, [
+                vue.h('canvas', __assign(__assign({}, ctx.attrs), { ref: canvasEl, role: 'img', style: __assign(__assign({}, ctx.attrs.style), { width: "".concat(props.size, "px"), height: "".concat(props.size, "px") }) })),
+                props.imageSettings.src &&
+                    vue.h('img', {
+                        ref: imageEl,
+                        src: props.imageSettings.src,
+                        crossorigin: props.imageSettings.crossOrigin,
+                        style: { display: 'none' },
+                        onLoad: generate,
+                    }),
+            ]);
+        };
     },
 });
 var QrcodeVue = vue.defineComponent({
@@ -1362,22 +1391,24 @@ var QrcodeVue = vue.defineComponent({
             toDataURL: function (type, quality) { var _a, _b; return (_b = (_a = childRef.value) === null || _a === void 0 ? void 0 : _a.toDataURL) === null || _b === void 0 ? void 0 : _b.call(_a, type, quality); },
             download: function (filename) { var _a, _b; return (_b = (_a = childRef.value) === null || _a === void 0 ? void 0 : _a.download) === null || _b === void 0 ? void 0 : _b.call(_a, filename); },
         });
-        return function () { return vue.h(props.renderAs === 'svg' ? QrcodeSvg : QrcodeCanvas, {
-            ref: childRef,
-            value: props.value,
-            size: props.size,
-            margin: props.margin,
-            level: props.level,
-            background: props.background,
-            foreground: props.foreground,
-            imageSettings: props.imageSettings,
-            gradient: props.gradient,
-            gradientType: props.gradientType,
-            gradientStartColor: props.gradientStartColor,
-            gradientEndColor: props.gradientEndColor,
-            radius: props.radius,
-            id: props.id,
-        }); };
+        return function () {
+            return vue.h(props.renderAs === 'svg' ? QrcodeSvg : QrcodeCanvas, {
+                ref: childRef,
+                value: props.value,
+                size: props.size,
+                margin: props.margin,
+                level: props.level,
+                background: props.background,
+                foreground: props.foreground,
+                imageSettings: props.imageSettings,
+                gradient: props.gradient,
+                gradientType: props.gradientType,
+                gradientStartColor: props.gradientStartColor,
+                gradientEndColor: props.gradientEndColor,
+                radius: props.radius,
+                id: props.id,
+            });
+        };
     },
 });
 
