@@ -50,15 +50,24 @@ lnurl_router = APIRouter(tags=["LNURL"])
 async def api_wallet_lightning_address_response(
     username: str, request: Request
 ) -> LnurlPayResponse | LnurlErrorResponse:
-    if settings.lnbits_ln_address_mode in ["extension_first", "extension_only"]:
-        req_headers = request["headers"] if "headers" in request else []
-        redirect = settings.find_extension_redirect(request.url.path, req_headers)
-        if redirect:
-            resp = await _check_extension_well_known(redirect, request)
-            if resp and resp.ok:
-                return resp
+    mode = settings.lnbits_ln_address_mode
+    core_response = None
+    if mode == "core_first":
+        core_response = await wallet_lightning_address_response(username, request)
+        if core_response.ok:
+            return core_response
 
-    if settings.lnbits_ln_address_mode == "extension_only":
+    redirect = settings.find_extension_redirect(
+        request.url.path, request.get("headers", [])
+    )
+    if redirect:
+        resp = await _check_extension_well_known(redirect, request)
+        if resp and resp.ok:
+            return resp
+
+    if core_response is not None:
+        return core_response
+    if mode == "extension_only":
         return LnurlErrorResponse(
             reason="Lightning addresses are not supported on this instance."
         )
