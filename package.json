@@ -29,13 +29,13 @@
     "moment": "^2.31.0",
     "nostr-tools": "^2.23.3",
     "qrcode.vue": "^3.9.0",
-    "quasar": "2.32.2",
+    "quasar": "2.36.0",
     "showdown": "^2.1.0",
     "underscore": "^1.13.8",
-    "vue": "3.5.44",
+    "vue": "3.5.46",
     "vue-i18n": "^11.4.24",
     "vue-qrcode-reader": "^5.7.3",
-    "vue-router": "5.0.6",
+    "vue-router": "5.5.3",
     "vuex": "4.1.0"
   },
   "vendor": [
