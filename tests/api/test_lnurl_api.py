@@ -65,7 +65,7 @@ async def test_wallet_lightning_address_lookup_and_callback(
     assert "text/identifier" in metadata
 
     tagged_response = await client.get(
-        f"/.well-known/lnurlp/{wallet.lightning_address}+market"
+        f"/.well-known/lnurlp/{wallet.lightning_address.upper()}+Market"
     )
     assert tagged_response.status_code == 200
     tagged_data = tagged_response.json()
@@ -114,6 +114,7 @@ async def test_core_first_lightning_address_extension_fallback(settings, mocker)
     pay_link = make_lnurl_pay_response()
 
     @app.get("/lnurlp/api/v1/well-known/paylink")
+    @app.get("/lnurlp/api/v1/well-known/alice+shop")
     @app.get("/lnurlp/api/v1/well-known/shared")
     async def extension_lookup():
         return pay_link
@@ -123,6 +124,9 @@ async def test_core_first_lightning_address_extension_fallback(settings, mocker)
     ) as client:
         extension = await client.get("/.well-known/lnurlp/paylink")
         assert extension.json()["callback"] == str(pay_link.callback)
+
+        tagged = await client.get("/.well-known/lnurlp/Alice+Shop")
+        assert tagged.json()["callback"] == str(pay_link.callback)
 
         shared = await client.get("/.well-known/lnurlp/shared")
         assert (

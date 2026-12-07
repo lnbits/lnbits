@@ -1,4 +1,3 @@
-import asyncio
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
@@ -21,6 +20,7 @@ from lnurl import (
 )
 from lnurl.models import LnurlResponseModel
 from loguru import logger
+from pydantic import ValidationError
 
 from lnbits.core.models import Payment
 from lnbits.core.models.lnurl import CreateLnurlPayment, LnurlScan
@@ -30,7 +30,7 @@ from lnbits.decorators import (
     require_base_invoice_key,
 )
 from lnbits.helpers import check_callback_url
-from lnbits.settings import RedirectPath, settings
+from lnbits.settings import settings
 
 from ..services import fetch_lnurl_pay_request, pay_invoice
 from ..services.lightning_address import (
@@ -41,7 +41,6 @@ from ..services.lnurl import execute_login as lnurlauth
 from ..services.lnurl import handle as lnurl_handle
 
 lnurl_router = APIRouter(tags=["LNURL"])
-EXTENSION_LOOKUP_TIMEOUT = 5
 
 
 @lnurl_router.get(
@@ -52,6 +51,7 @@ EXTENSION_LOOKUP_TIMEOUT = 5
 async def api_wallet_lightning_address_response(
     username: str, request: Request
 ) -> LnurlPayResponse | LnurlErrorResponse:
+    username = username.lower()
     mode = settings.lnbits_ln_address_mode
     core_response = None
     if mode == "core_first":
@@ -59,14 +59,11 @@ async def api_wallet_lightning_address_response(
         if core_response.ok:
             return core_response
 
-    redirect = settings.find_extension_redirect(
-        request.url.path, request.get("headers", [])
-    )
+    path = f"/.well-known/lnurlp/{quote(username, safe='+')}"
+    redirect = settings.find_extension_redirect(path, request.get("headers", []))
     if redirect:
-        resp = await _check_extension_well_known(
-            redirect, request, username, check_base_owner=mode == "extension_first"
-        )
-        if resp is not None:
+        resp = await _check_extension_well_known(redirect.new_path_from(path), request)
+        if resp and resp.ok:
             return resp
 
     if core_response is not None:
@@ -196,57 +193,27 @@ async def api_payments_pay_lnurl(
 
 
 async def _check_extension_well_known(
-    redirect: RedirectPath, request: Request, username: str, *, check_base_owner: bool
+    target_path: str, request: Request
 ) -> LnurlPayResponse | LnurlErrorResponse | None:
-    base, separator, tag = username.partition("+")
-    base = base.lower()
-    if base in {"", ".", ".."}:
-        return LnurlErrorResponse(reason="Invalid Lightning address.")
-
+    transport = httpx.ASGITransport(app=request.app)
     try:
-        async with (
-            asyncio.timeout(EXTENSION_LOOKUP_TIMEOUT),
-            httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=request.app),
-                base_url=str(request.base_url),
+        async with httpx.AsyncClient(
+            transport=transport,
+            base_url=str(request.base_url),
+        ) as client:
+            response = await client.get(
+                target_path,
                 headers={"accept": "application/json"},
-            ) as client,
-        ):
-            response = await _fetch_extension_address(
-                client, redirect, base + separator + tag
             )
-            if response is not None or not (separator and check_base_owner):
-                return response
 
-            base_response = await _fetch_extension_address(client, redirect, base)
-            if isinstance(base_response, LnurlPayResponse):
-                return LnurlErrorResponse(
-                    reason="This Lightning address does not support this tag."
-                )
-            return base_response
+        response.raise_for_status()
+        response_data = response.json()
+        try:
+            return LnurlPayResponse.model_validate(response_data)
+        except ValidationError:
+            return LnurlErrorResponse.model_validate(response_data)
     except Exception as exc:
         logger.warning(
-            f"LNURL lookup in {redirect.ext_id} failed: {type(exc).__name__}"
+            f"Failed to fetch LNURL response Extension redirect {target_path}: {exc}"
         )
-        return LnurlErrorResponse(
-            reason="Could not verify the extension Lightning address."
-        )
-
-
-async def _fetch_extension_address(
-    client: httpx.AsyncClient, redirect: RedirectPath, username: str
-) -> LnurlPayResponse | LnurlErrorResponse | None:
-    """Return None only when the extension reports an unknown address."""
-    path = redirect.new_path_from(f"/.well-known/lnurlp/{quote(username, safe='+')}")
-    response = await client.get(path)
-    if response.status_code == HTTPStatus.NOT_FOUND:
         return None
-    response.raise_for_status()
-    data = response.json()
-    if isinstance(data, dict) and data.get("status") == "ERROR":
-        error = LnurlErrorResponse.model_validate(data)
-        # Pay Links reports a missing address as an LNURL error with HTTP 200.
-        if error.reason == "Lightning address not found.":
-            return None
-        return error
-    return LnurlPayResponse.model_validate(data)
