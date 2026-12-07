@@ -25,6 +25,7 @@ from .base import (
     FiatSubscriptionPaymentOptions,
     FiatSubscriptionResponse,
 )
+from .utils import verify_wallet_subscription
 
 
 class RevolutCheckoutOptions(BaseModel):
@@ -300,6 +301,7 @@ class RevolutWallet(FiatProvider):
         **kwargs,
     ) -> FiatSubscriptionResponse:
         try:
+            await verify_wallet_subscription(correlation_id, "revolut", subscription_id)
             subscription = await self.get_subscription(subscription_id)
             reference = self.deserialize_subscription_reference(
                 subscription.get("external_reference")

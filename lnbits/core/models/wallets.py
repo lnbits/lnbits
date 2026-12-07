@@ -79,6 +79,7 @@ class WalletExtra(BaseModel):
     pinned: bool = False
     # What permissions this wallet grants when it's shared with other users
     shared_with: list[WalletSharePermission] = []
+    fiat_subscriptions: dict[str, list[str]] = {}
 
     def invite_user_to_shared_wallet(
         self,

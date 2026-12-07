@@ -195,6 +195,20 @@ class Payment(BaseModel):
             "fiat_"
         )
 
+    @property
+    def fiat_subscription_id(self) -> str | None:
+        if self.extra.get("fiat_method") != "subscription":
+            return None
+        # A regular checkout can also carry caller-supplied extra and external_id.
+        if self.checking_id.startswith(
+            ("fiat_paypal_subscription_", "fiat_stripe_in_")
+        ):
+            request_id = self.extra.get("subscription_request_id")
+            return request_id if isinstance(request_id, str) else None
+        if self.checking_id.startswith(("fiat_square_payment_", "fiat_revolut_order_")):
+            return self.external_id
+        return None
+
     def can_change_status(self) -> bool:
         return not (
             not self.amount
@@ -235,6 +249,7 @@ class PaymentFilters(FilterModel):
     ]
 
     __sort_fields__ = [
+        "checking_id",
         "created_at",
         "updated_at",
         "amount",
@@ -246,6 +261,7 @@ class PaymentFilters(FilterModel):
     ]
 
     status: str | None = None
+    fiat_provider: str | None = None
     tag: str | None = None
     checking_id: str | None = None
     external_id: str | None = None
