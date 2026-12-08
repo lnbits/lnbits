@@ -37,7 +37,13 @@ def error_app(settings, monkeypatch, tmp_path):
     "headers",
     [{"User-Agent": "Mozilla/5.0"}, {"Accept": "text/html"}],
 )
-async def test_unknown_browser_url_shows_error_page(error_app, headers, path):
+async def test_unknown_browser_url_shows_themed_error_page(
+    error_app, headers, path, settings, mocker
+):
+    settings.lnbits_site_title = "Alice & Bob"
+    settings.lnbits_default_theme = "mint"
+    settings.lnbits_default_dark = False
+    full_renderer = mocker.patch("lnbits.exceptions.template_renderer")
     async with AsyncClient(
         transport=ASGITransport(app=error_app), base_url="http://test"
     ) as client:
@@ -45,7 +51,15 @@ async def test_unknown_browser_url_shows_error_page(error_app, headers, path):
 
     assert response.status_code == 404
     assert response.headers["content-type"].startswith("text/html")
+    assert "<title>Alice &amp; Bob</title>" in response.text
+    assert '"defaultTheme": "mint"' in response.text
+    assert '"defaultDark": false' in response.text
+    assert "<lnbits-theme>" in response.text
     assert '<lnbits-error code="404" message="Page not found.">' in response.text
+    assert '<template id="lnbits-error">' in response.text
+    assert '<template id="page-wallet">' not in response.text
+    assert '<template id="page-admin">' not in response.text
+    full_renderer.assert_not_called()
 
 
 @pytest.mark.anyio
@@ -69,7 +83,9 @@ async def test_unknown_urls_share_limit_across_paths_and_methods(error_app, mock
     ) as client:
         assert (await client.get("/missing-one")).status_code == 404
         assert (await client.get("/static/missing-two")).status_code == 404
-        renderer = mocker.patch("lnbits.exceptions.template_renderer")
+        renderer = mocker.patch(
+            "lnbits.exceptions._not_found_templates.TemplateResponse"
+        )
         blocked = await client.get("/missing-three", headers={"Accept": "text/html"})
         assert blocked.status_code == 429
         assert "Rate limit exceeded" in blocked.json()["error"]

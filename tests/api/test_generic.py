@@ -19,6 +19,29 @@ async def test_core_views_generic(client):
 
 
 @pytest.mark.anyio
+async def test_missing_page_and_missing_wallet_use_their_own_layouts(
+    http_client, superuser_token: str
+):
+    http_client.cookies.set("cookie_access_token", superuser_token)
+    headers = {"Accept": "text/html"}
+
+    missing_page = await http_client.get("/nopage", headers=headers)
+    assert missing_page.status_code == 404
+    assert '<lnbits-error code="404" message="Page not found.">' in missing_page.text
+    assert '<template id="page-wallet">' not in missing_page.text
+    assert "<lnbits-qrcode-scanner" not in missing_page.text
+    assert '<template id="lnbits-qrcode-scanner">' not in missing_page.text
+
+    missing_wallet = await http_client.get("/wallet/no-wallet", headers=headers)
+    assert missing_wallet.status_code == 200
+    assert "window.g.isPublicPage = false" in missing_wallet.text
+    assert "<lnbits-drawer" in missing_wallet.text
+    assert '<template id="page-wallet">' in missing_wallet.text
+    assert "<lnbits-qrcode-scanner" in missing_wallet.text
+    assert '<template id="lnbits-qrcode-scanner">' in missing_wallet.text
+
+
+@pytest.mark.anyio
 async def test_blockexplorer_refresh_preserves_authenticated_shell(
     http_client, settings: Settings, superuser_token: str
 ):

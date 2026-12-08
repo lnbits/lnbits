@@ -87,31 +87,35 @@ def template_renderer(additional_folders: list | None = None) -> _ExtensionTempl
     t = _ExtensionTemplates(directory=folders)
     # Core and extensions also render HTML from files with a .vue suffix.
     t.env.autoescape = True
-    t.env.globals["static_url_for"] = static_url_for
-    t.env.globals["normalize_path"] = normalize_path
+    t.env.globals.update(core_template_context())
+    return t
 
-    # used in base.html
-    t.env.globals["SITE_TITLE"] = settings.lnbits_site_title
-    t.env.globals["LNBITS_APPLE_TOUCH_ICON"] = settings.lnbits_apple_touch_icon
-    t.env.globals["SETTINGS"] = settings.to_public().model_dump(by_alias=True)
-    t.env.globals["CURRENCIES"] = list(currencies.keys())
 
+def core_template_context() -> dict[str, Any]:
     if settings.bundle_assets:
-        t.env.globals["INCLUDED_JS"] = ["bundle.min.js"]
-        t.env.globals["INCLUDED_CSS"] = ["bundle.min.css"]
-        t.env.globals["INCLUDED_COMPONENTS"] = ["bundle-components.min.js"]
+        assets = {
+            "js": ["bundle.min.js"],
+            "css": ["bundle.min.css"],
+            "components": ["bundle-components.min.js"],
+        }
     else:
         vendor_filepath = Path(settings.lnbits_path, "static", "vendor.json")
         with open(vendor_filepath) as vendor_file:
-            vendor_files = json.loads(vendor_file.read())
-            t.env.globals["INCLUDED_JS"] = vendor_files["js"]
-            t.env.globals["INCLUDED_CSS"] = vendor_files["css"]
-            t.env.globals["INCLUDED_COMPONENTS"] = vendor_files["components"]
+            assets = json.load(vendor_file)
 
-    # backwards compatibility for extensions (tpos)
-    t.env.globals["LNBITS_DENOMINATION"] = settings.lnbits_denomination
-
-    return t
+    return {
+        "static_url_for": static_url_for,
+        "normalize_path": normalize_path,
+        "SITE_TITLE": settings.lnbits_site_title,
+        "LNBITS_APPLE_TOUCH_ICON": settings.lnbits_apple_touch_icon,
+        "SETTINGS": settings.to_public().model_dump(by_alias=True),
+        "CURRENCIES": list(currencies.keys()),
+        "INCLUDED_JS": assets["js"],
+        "INCLUDED_CSS": assets["css"],
+        "INCLUDED_COMPONENTS": assets["components"],
+        # Backwards compatibility for extensions (tpos).
+        "LNBITS_DENOMINATION": settings.lnbits_denomination,
+    }
 
 
 def get_current_extension_name() -> str:
