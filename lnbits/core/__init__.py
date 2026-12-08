@@ -23,7 +23,8 @@ from .views.two_factor_api import two_factor_router
 from .views.user_api import users_router
 from .views.wallet_api import wallet_router
 from .views.webpush_api import webpush_router
-from .views.websocket_api import extension_websocket_router, websocket_router
+from .views.websocket_api import websocket_router
+from .wasm_ext.routes.websockets import extension_websocket_router
 
 # backwards compatibility for extensions
 core_app = APIRouter(tags=["Core"])

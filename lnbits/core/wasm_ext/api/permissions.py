@@ -4,7 +4,7 @@ from typing import Any
 from lnbits.core.models.extensions import ExtensionPermission, InstallableExtension
 from lnbits.core.models.scheduler import SchedulePolicy, UserSchedulePolicy
 from lnbits.core.wasm_ext.api.registry import extension_api_permission_ids
-from lnbits.core.wasm_ext.api.websockets import (
+from lnbits.core.wasm_ext.api.websocket_channels import (
     WEBSOCKET_PUBLISH_MAX_MESSAGES_PER_SECOND_LIMIT,
 )
 from lnbits.core.wasm_ext.client.http import _request_origin

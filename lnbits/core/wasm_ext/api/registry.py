@@ -173,10 +173,12 @@ def _extension_api_method_sources(
         from .onchain import ExtensionOnchainAPI
         from .scheduler import ExtensionSchedulerAPI
         from .utils import extension_api_utils_method_classes
+        from .websockets import ExtensionWebsocketAPI
 
         sources.append(("nostr", ExtensionNostrAPI))
         sources.append(("scheduler", ExtensionSchedulerAPI))
         sources.append(("onchain", ExtensionOnchainAPI))
+        sources.append(("websocket", ExtensionWebsocketAPI))
         sources.extend(extension_api_utils_method_classes().items())
     return sources
 

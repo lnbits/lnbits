@@ -7,11 +7,11 @@ from fastapi import FastAPI
 
 from lnbits.core.models.extensions import ExtensionPermission
 from lnbits.core.services.extensions import WasmInvocationCapacityError
-from lnbits.core.views.websocket_api import websocket_router
 from lnbits.core.wasm_ext.api import inbound_websockets as ws
 from lnbits.core.wasm_ext.api.host import ExtensionHostAPI
 from lnbits.core.wasm_ext.api.permissions import validate_wasm_extension_permissions
 from lnbits.core.wasm_ext.api.runtime import ExtensionAPIHost
+from lnbits.core.wasm_ext.routes.websockets import extension_websocket_router
 from lnbits.core.wasm_ext.wasm import invoke
 from lnbits.core.wasm_ext.wasm.config import parse_wasm_extension_config
 from lnbits.utils.logger import InterceptHandler
@@ -39,7 +39,7 @@ def manifest():
 class Client:
     def __init__(self, path):
         app = FastAPI()
-        app.include_router(websocket_router)
+        app.include_router(extension_websocket_router)
         self.incoming = asyncio.Queue()
         self.outgoing = asyncio.Queue()
         self.incoming.put_nowait({"type": "websocket.connect"})
