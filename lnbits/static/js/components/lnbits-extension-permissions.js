@@ -77,6 +77,12 @@
   }
 
   function permissionRiskForPermission(permission, extensions, translateFn) {
+    if (permission.id === 'wallet.create_and_spend') {
+      return highRisk(
+        translateFn,
+        'extension_permission_warning_wallet_create_and_spend'
+      )
+    }
     if (
       ['wallet.pay_invoice', 'wallet.pay_invoice_background'].includes(
         permission.id
@@ -140,6 +146,7 @@
     const order = [
       'wallet.pay_invoice',
       'wallet.pay_invoice_background',
+      'wallet.create_and_spend',
       'wallet.payments.watch',
       'wallet.list',
       'wallet.balance.read',

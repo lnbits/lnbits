@@ -727,6 +727,8 @@ window.localisation.en = {
     'Can spend funds from wallets available to your account.',
   extension_permission_warning_wallet_pay_invoice_background:
     'Can spend funds later from approved wallets without an active click.',
+  extension_permission_warning_wallet_create_and_spend:
+    'Automatically grants background spending access to wallets the extension creates, including external payments up to the server’s per-payment limit.',
   extension_permission_warning_wallet_payments_watch:
     'Can read payment metadata for approved wallets.',
   extension_permission_warning_extension_api_request_write:
@@ -761,6 +763,8 @@ window.localisation.en = {
   extension_permission_websocket_publish: 'Publish websocket messages',
   extension_permission_websocket_subscribe: 'Subscribe to websocket messages',
   extension_permission_wallet_payments_watch: 'Watch wallet payments',
+  extension_permission_wallet_create_and_spend:
+    'Create wallets with spending grants',
   extension_permission_wallet_create_invoice: 'Create invoices',
   extension_permission_wallet_create_invoice_public:
     'Create Lightning invoices from public pages',
