@@ -74,6 +74,7 @@ from lnbits.core.services.extensions import (
     update_wasm_extension_runtime_limits,
     validate_wasm_runtime_limit_overrides,
 )
+from lnbits.core.wasm_ext.api.inbound_websockets import inbound_websockets
 from lnbits.core.wasm_ext.api.outbound_websockets import outbound_websockets
 from lnbits.core.wasm_ext.api.permissions import (
     validate_extension_permissions,
@@ -614,6 +615,8 @@ async def api_update_extension_permissions(
             allow_admin_policy_overrides=True,
         )
         await update_installed_extension(installed_ext)
+        if not any(p.id == "websocket.listen" for p in installed_ext.permissions):
+            await inbound_websockets.stop(ext_id)
         if not any(p.id == "websocket.connect" for p in installed_ext.permissions):
             await outbound_websockets.stop(ext_id)
     except ValueError as exc:

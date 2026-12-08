@@ -107,7 +107,11 @@
           )
         : mediumRisk(translateFn)
     }
-    if (['http.request', 'websocket.connect'].includes(permission.id)) {
+    if (
+      ['http.request', 'websocket.connect', 'websocket.listen'].includes(
+        permission.id
+      )
+    ) {
       return mediumRisk(translateFn)
     }
     if (permission.id === 'wallet.payments.watch') {

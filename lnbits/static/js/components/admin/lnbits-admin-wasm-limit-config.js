@@ -111,11 +111,11 @@ window.app.component('lnbits-admin-wasm-limit-config', {
           fields: [
             {
               name: 'wasm_runtime_max_websockets_per_user',
-              label: 'Outbound WebSockets per user',
+              label: 'WebSocket connection limit',
               description:
-                'Maximum open or connecting sockets per user in one extension.',
+                'Maximum open or connecting sockets in each connection pool.',
               details:
-                'User actions and user schedules share this allowance. Extension-wide schedules share a separate allowance of the same size.'
+                'Each extension has separate allowances of this size for inbound clients, shared outbound connections, and each user’s outbound connections.'
             },
             {
               name: 'wasm_runtime_max_concurrent_invocations',

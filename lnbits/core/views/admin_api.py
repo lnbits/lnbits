@@ -39,6 +39,7 @@ from lnbits.core.services.two_factor import (
     sync_two_factor_policy,
     validate_two_factor_policy,
 )
+from lnbits.core.wasm_ext.api.inbound_websockets import inbound_websockets
 from lnbits.core.wasm_ext.api.outbound_websockets import outbound_websockets
 from lnbits.decorators import access_token_payload, check_admin, check_super_user
 from lnbits.server import server_restart
@@ -166,6 +167,7 @@ async def api_update_settings(
     update_cached_settings(
         stored_settings.model_dump(exclude={"super_user", "auth_all_methods"})
     )
+    await inbound_websockets.apply_admin_settings()
     await outbound_websockets.apply_admin_settings()
     notify_wasm_capacity_changed()
     core_app_extra.register_new_ratelimiter()

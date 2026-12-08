@@ -1,6 +1,7 @@
 from fastapi import APIRouter, WebSocket, status
 
 from lnbits.core.crud import get_installed_extension
+from lnbits.core.wasm_ext.api.inbound_websockets import inbound_websockets
 from lnbits.core.wasm_ext.api.websockets import wasm_extension_websocket_hub
 
 from ..services import websocket_manager
@@ -16,6 +17,12 @@ extension_websocket_router = APIRouter(
 async def websocket_connect(websocket: WebSocket, item_id: str) -> None:
     conn = await websocket_manager.connect(item_id, websocket)
     await websocket_manager.listen(conn)
+
+
+@websocket_router.websocket("/ext/{ext_id}")
+@websocket_router.websocket("/ext/{ext_id}/{token}")
+async def wasm_websocket_client(websocket: WebSocket, ext_id: str) -> None:
+    await inbound_websockets.serve(ext_id, websocket)
 
 
 @extension_websocket_router.websocket("/{ext_id}/{item_id}")

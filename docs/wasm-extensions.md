@@ -772,6 +772,42 @@ Sources: [HTTP client](../lnbits/core/wasm_ext/client/http.py),
 [outbound connections](../lnbits/core/wasm_ext/api/outbound_websockets.py),
 [parent bridge](../lnbits/static/js/wasm-extension-component.js).
 
+### Serving WebSocket clients
+
+An admin-only extension can request the Medium-risk `websocket.listen` permission
+and declare an event export in `events.onWebSocketClient`. An instance Admin
+grants the permission at installation or in extension settings. Clients connect
+to `/api/v1/ws/ext/{extension_id}` or `/api/v1/ws/ext/{extension_id}/{token}`.
+The guest decides which endpoints to enable and how to issue and revoke tokens.
+Keep bearer URLs out of reverse-proxy access logs.
+
+The handler receives these events in order for each connection:
+
+| Type        | Payload in addition to `type` and `connectionId` | Handler behavior                                                                                                                            |
+| ----------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connect`   | `token` (path segment or null)                   | Read admission settings and return exactly `{"accept":true}` to allow the upgrade. Exceptions, missing decisions, and other values deny it. |
+| `connected` | `token` (path segment or null)                   | Associate the accepted connection with the client or its subscriptions.                                                                     |
+| `message`   | `text`                                           | Process one UTF-8 text frame.                                                                                                               |
+| `closed`    | `code`                                           | Release the client's subscription state. Disconnect callbacks require the extension and its grant to remain active.                         |
+
+Callbacks use the extension-wide storage owner. During admission, the only
+grant available is `ext.storage.read`, if approved. After acceptance, callbacks
+can also use shared upstream sockets with a separate `websocket.connect` grant.
+Extension-owned handlers can import `websocket-send-client` with
+`{connection-id, text}` or `websocket-close-client` with `{connection-id}`.
+Client IDs are process-local. Revoking the listen grant closes connected clients.
+Guest code can use the close import to disconnect a client when revoking its token.
+
+The configured WebSocket limit (default four) caps pending and accepted inbound
+connections per extension independently of outbound sockets. Each client can send
+up to 60 messages per second, subject to the WASM invocation size limit.
+
+For management pages and API routes, declare `"auth":"admin"` in `ui_routes`
+or `api_routes`. Core checks the caller's instance Admin credentials. Admin API
+handlers use extension-owned storage, so multiple admins and socket callbacks see
+the same settings. The guest receives no administrator account token or wallet
+access from the route.
+
 ## Resource limits
 
 These are current **default settings**, not values an extension can promise or

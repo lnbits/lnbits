@@ -35,6 +35,7 @@ from .background_payments import (
     background_payment_extra,
     invoice_amount_msat,
 )
+from .inbound_websockets import inbound_websockets
 from .models import (
     CreateFiatInvoicePublicRequest,
     CreateFiatInvoiceResponse,
@@ -108,6 +109,9 @@ class ExtensionHostAPI:
     ) -> None:
         self.extension_id = extension_id
         self.permissions, self.permission_policies = self._permission_data(permissions)
+        if context == "websocket-handshake":
+            # An unauthenticated peer may only trigger a read of admission state.
+            self.permissions.intersection_update({"ext.storage.read"})
         self.user_id = user_id
         self.access_token = access_token
         self.context = context
@@ -409,6 +413,40 @@ class ExtensionHostAPI:
         await outbound_websockets.close(
             self.extension_id, self._websocket_user(), request.connection_id
         )
+        return WebsocketCloseResponse()
+
+    @extension_api_method(
+        method_id="websocket.send_client",
+        namespace="websocket",
+        name="Send text to a WebSocket client",
+        host_name="websocket_send_client",
+        sdk_name="sendClient",
+        description="Send text to one accepted client of this extension.",
+        required_permission="websocket.listen",
+    )
+    async def websocket_send_client(
+        self, request: WebsocketSendRequest
+    ) -> WebsocketPublishResponse:
+        self._require_extension_socket_owner()
+        await inbound_websockets.send(
+            self.extension_id, request.connection_id, request.text
+        )
+        return WebsocketPublishResponse()
+
+    @extension_api_method(
+        method_id="websocket.close_client",
+        namespace="websocket",
+        name="Close a WebSocket client",
+        host_name="websocket_close_client",
+        sdk_name="closeClient",
+        description="Close one accepted client of this extension.",
+        required_permission="websocket.listen",
+    )
+    async def websocket_close_client(
+        self, request: WebsocketConnectionId
+    ) -> WebsocketCloseResponse:
+        self._require_extension_socket_owner()
+        await inbound_websockets.close(self.extension_id, request.connection_id)
         return WebsocketCloseResponse()
 
     @extension_api_method(
@@ -1360,11 +1398,15 @@ class ExtensionHostAPI:
     def _websocket_user(self) -> str | None:
         if self.context in {"user", "schedule", "websocket"} and self.user_id:
             return self.user_id
-        if self.context in {"schedule", "websocket"} and self.owner_id == (
-            f"extension:{self.extension_id}"
+        self._require_extension_socket_owner()
+        return None
+
+    def _require_extension_socket_owner(self) -> None:
+        if (
+            self.context not in {"admin", "schedule", "websocket"}
+            or self.owner_id != f"extension:{self.extension_id}"
         ):
-            return None
-        raise PermissionError("Outbound WebSockets require a user or schedule owner.")
+            raise PermissionError("WebSockets require an authorized extension owner.")
 
     def _websocket_publish_max_messages_per_second(self) -> int:
         policies = self.permission_policies.get("websocket.publish")
@@ -1395,7 +1437,13 @@ class ExtensionHostAPI:
             )
 
     def has_authenticated_context(self) -> bool:
-        return bool(self.user_id) or self.context in {"event", "schedule", "websocket"}
+        return bool(self.user_id) or self.context in {
+            "admin",
+            "event",
+            "schedule",
+            "websocket",
+            "websocket-handshake",
+        }
 
     def _require_owner_id(self) -> str:
         if not self.owner_id:
