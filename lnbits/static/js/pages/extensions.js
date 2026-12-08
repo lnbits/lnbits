@@ -892,11 +892,10 @@ window.PageExtensions = {
 
         const url = new URL(window.location)
         url.protocol = url.protocol === 'https:' ? 'wss' : 'ws'
-        url.pathname = `/api/v1/ws/${data.payment_hash}`
+        url.pathname = `/api/v1/payments/ws/${data.payment_hash}`
         const ws = new WebSocket(url)
         ws.addEventListener('message', async ({data}) => {
-          const payment = JSON.parse(data)
-          if (payment.pending === false) {
+          if (LNbits.utils.parseJSONSafe(data)?.status === 'success') {
             Quasar.Notify.create({
               type: 'positive',
               message: 'Invoice Paid!'
@@ -1435,9 +1434,10 @@ window.PageExtensions = {
       try {
         const base = new URL(this.reviewsUrl)
         base.protocol = base.protocol === 'https:' ? 'wss:' : 'ws:'
-        base.pathname = `/api/v1/ws/${hash}`
+        base.pathname = `/api/v1/payments/ws/${hash}`
         const ws = new WebSocket(base)
-        ws.addEventListener('message', async () => {
+        ws.addEventListener('message', async ({data}) => {
+          if (LNbits.utils.parseJSONSafe(data)?.status !== 'success') return
           Quasar.Notify.create({
             type: 'positive',
             message: this.$t('reviews_invoice_paid')

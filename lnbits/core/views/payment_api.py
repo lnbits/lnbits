@@ -9,6 +9,7 @@ from fastapi import (
     Header,
     HTTPException,
     Query,
+    WebSocket,
 )
 from fastapi.responses import JSONResponse
 from lnurl import url_decode
@@ -50,6 +51,7 @@ from lnbits.core.models.users import AccountId, UserLabel
 from lnbits.core.models.wallets import BaseWalletTypeInfo
 from lnbits.core.services.payments import change_payment_status
 from lnbits.core.services.users import update_user_account
+from lnbits.core.services.websockets import payment_websocket_manager
 from lnbits.db import Filter, Filters, Page
 from lnbits.decorators import (
     WalletTypeInfo,
@@ -91,6 +93,12 @@ from ..services import (
 )
 
 payment_router = APIRouter(prefix="/api/v1/payments", tags=["Payments"])
+
+
+@payment_router.websocket("/ws/{payment_hash}")
+async def payment_status_websocket(websocket: WebSocket, payment_hash: str) -> None:
+    conn = await payment_websocket_manager.connect(payment_hash, websocket)
+    await payment_websocket_manager.listen(conn)
 
 
 @payment_router.get(

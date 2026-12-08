@@ -70,7 +70,9 @@ window.app.component('lnbits-manage-wallet-list', {
       wallets.forEach(wallet => {
         if (!this.g.walletEventListeners.includes(wallet.id)) {
           this.g.walletEventListeners.push(wallet.id)
-          const ws = new WebSocket(`${websocketUrl}/${wallet.inkey}`)
+          const ws = new WebSocket(
+            `${websocketPrefix}${window.location.host}/api/v1/wallet/ws/${wallet.id}`
+          )
           let receivedPayment = false
           ws.onmessage = ev => {
             receivedPayment = true

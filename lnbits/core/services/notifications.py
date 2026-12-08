@@ -32,7 +32,11 @@ from lnbits.core.services.nostr import (
     send_nostr_dm,
     send_nostr_dm_nip17,
 )
-from lnbits.core.services.websockets import websocket_manager
+from lnbits.core.services.websockets import (
+    payment_websocket_manager,
+    wallet_websocket_manager,
+    websocket_manager,
+)
 from lnbits.helpers import check_callback_url, is_valid_email_address
 from lnbits.settings import settings
 from lnbits.utils.nostr import normalize_private_key
@@ -365,6 +369,11 @@ async def send_ws_payment_notification(wallet: Wallet, payment: Payment):
         payment.payment_hash,
         json.dumps({"pending": payment.pending, "status": payment.status}),
     )
+    await wallet_websocket_manager.send(wallet.id, payment_notification)
+    if wallet.id == payment.wallet_id:
+        await payment_websocket_manager.send(
+            payment.payment_hash, json.dumps({"status": payment.status})
+        )
 
 
 async def send_chat_payment_notification(wallet: Wallet, payment: Payment):

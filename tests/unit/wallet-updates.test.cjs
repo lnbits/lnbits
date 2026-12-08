@@ -12,9 +12,12 @@ function harness(getWallet) {
   const warnings = []
   const wallet = {id: 'wallet', inkey: 'invoice-key', sat: 1}
   const context = {
-    window: {app: {component: (_, value) => (component = value)}},
+    window: {
+      app: {component: (_, value) => (component = value)},
+      location: {host: 'example.com'}
+    },
     LNbits: {api: {getWallet}},
-    websocketUrl: 'wss://example.com/api/v1/ws',
+    websocketPrefix: 'wss://',
     WebSocket: class {
       static OPEN = 1
       readyState = 1
@@ -64,6 +67,7 @@ test('socket open and reconnect refresh balances and payments without a payment 
       return {data: {balance}}
     }
   )
+  assert.equal(sockets[0].url, 'wss://example.com/api/v1/wallet/ws/wallet')
   await sockets[0].onopen()
   assert.equal(wallet.sat, 21)
   assert.equal(instance.g.wallet.sat, 21)

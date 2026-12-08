@@ -1249,7 +1249,9 @@ window.WasmExtensionComponent = {
       this.closePaymentSubscription(subscriptionId)
 
       const socket = new WebSocket(
-        this.websocketUrl(`/api/v1/ws/${encodeURIComponent(paymentHash)}`)
+        this.websocketUrl(
+          `/api/v1/payments/ws/${encodeURIComponent(paymentHash)}`
+        )
       )
       this.paymentSubscriptions.set(subscriptionId, {paymentHash, socket})
 
@@ -1266,12 +1268,7 @@ window.WasmExtensionComponent = {
           data
         })
 
-        if (
-          data &&
-          typeof data === 'object' &&
-          (data.pending === false ||
-            ['success', 'settled', 'paid'].includes(String(data.status || '')))
-        ) {
+        if (data?.status === 'success') {
           this.sendBridgeEvent({
             event: 'payment.settled',
             subscriptionId,

@@ -62,7 +62,7 @@ def test_wasm_frontend_bridge_restricts_api_routes_and_realtime_actions():
     assert "lnbits.ext.session.${this.bridge.extensionId}.${key}" in bridge
     assert "hasBridgePermission('websocket.subscribe')" in bridge
     assert "/api/v1/ext/ws/${encodeURIComponent(" in bridge
-    assert "/api/v1/ws/${encodeURIComponent(paymentHash)}" in bridge
+    assert "/api/v1/payments/ws/${encodeURIComponent(paymentHash)}" in bridge
     assert "message.action === 'ui.scan_qr'" in bridge
 
 
@@ -154,6 +154,7 @@ def test_wasm_frontend_bridge_validation_and_lifecycle():
         [
             node,
             "--test",
+            "tests/unit/payment-status-listeners.test.cjs",
             "tests/unit/wasm-document-bridge.test.cjs",
             "tests/unit/wasm-theme-bridge.test.cjs",
             "tests/unit/wasm-local-storage.test.cjs",
