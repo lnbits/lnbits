@@ -1268,12 +1268,7 @@ window.WasmExtensionComponent = {
           data
         })
 
-        if (
-          data &&
-          typeof data === 'object' &&
-          (data.pending === false ||
-            ['success', 'settled', 'paid'].includes(String(data.status || '')))
-        ) {
+        if (data?.status === 'success') {
           this.sendBridgeEvent({
             event: 'payment.settled',
             subscriptionId,

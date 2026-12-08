@@ -59,11 +59,17 @@ async def test_payment_and_wallet_notification_channels(
             ws.portal.call(
                 websocket_manager.send, invoice.payment_hash, "public message"
             )
-            ws.portal.call(send_ws_payment_notification, to_wallet, invoice)
-            assert ws.receive_json() == {
-                "pending": invoice.pending,
-                "status": invoice.status,
-            }
+            with test_client.websocket_connect(
+                f"/api/v1/ws/{invoice.payment_hash}"
+            ) as legacy_ws:
+                for status in ("pending", "success", "failed"):
+                    payment = invoice.model_copy(update={"status": status})
+                    ws.portal.call(send_ws_payment_notification, to_wallet, payment)
+                    assert ws.receive_json() == {"status": status}
+                    assert legacy_ws.receive_json() == {
+                        "pending": status == "pending",
+                        "status": status,
+                    }
 
         with test_client.websocket_connect(
             f"/api/v1/wallet/ws/{to_wallet.id}", headers={"X-Api-Key": to_wallet.inkey}

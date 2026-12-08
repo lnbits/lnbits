@@ -17,8 +17,8 @@ In the examples, set `LNBITS_HOST` to your instance's hostname, including the po
 ### Single payment status
 
 Anyone with the payment hash can subscribe to `/api/v1/payments/ws/{payment_hash}`.
-Each update contains `pending` and `status`. A successful payment sends
-`{"pending":false,"status":"success"}`.
+Each update contains a single `status` field with the value `pending`, `success`,
+or `failed`. Only `{"status":"success"}` confirms payment.
 
 ```sh
 wscat -c "wss://$LNBITS_HOST/api/v1/payments/ws/$PAYMENT_HASH"

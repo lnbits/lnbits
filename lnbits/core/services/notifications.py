@@ -365,11 +365,15 @@ async def send_ws_payment_notification(wallet: Wallet, payment: Payment):
     )
     await websocket_manager.send(wallet.inkey, payment_notification)
     await websocket_manager.send(wallet.adminkey, payment_notification)
-    payment_status = json.dumps({"pending": payment.pending, "status": payment.status})
-    await websocket_manager.send(payment.payment_hash, payment_status)
+    await websocket_manager.send(
+        payment.payment_hash,
+        json.dumps({"pending": payment.pending, "status": payment.status}),
+    )
     await wallet_websocket_manager.send(wallet.id, payment_notification)
     if wallet.id == payment.wallet_id:
-        await payment_websocket_manager.send(payment.payment_hash, payment_status)
+        await payment_websocket_manager.send(
+            payment.payment_hash, json.dumps({"status": payment.status})
+        )
 
 
 async def send_chat_payment_notification(wallet: Wallet, payment: Payment):

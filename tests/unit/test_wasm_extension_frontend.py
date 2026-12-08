@@ -154,6 +154,7 @@ def test_wasm_frontend_bridge_validation_and_lifecycle():
         [
             node,
             "--test",
+            "tests/unit/payment-status-listeners.test.cjs",
             "tests/unit/wasm-document-bridge.test.cjs",
             "tests/unit/wasm-theme-bridge.test.cjs",
             "tests/unit/wasm-local-storage.test.cjs",
