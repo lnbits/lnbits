@@ -468,11 +468,6 @@ class ExtensionHostAPI:
             wallet = await create_wallet(
                 user_id=self.user_id, wallet_name=request.name, conn=conn
             )
-            entry = await get_user_extension(
-                self.user_id, self.extension_id, conn, for_update=True
-            )
-            if not entry or not entry.active or not entry.has_access:
-                raise PermissionError("Extension is not enabled for this user.")
             grant = ExtensionBackgroundPaymentGrant(
                 id=str(uuid4()),
                 wallet_id=wallet.id,
