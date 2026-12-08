@@ -299,7 +299,6 @@
       dense
       expand-separator
       label="Check an invoice (incoming or outgoing)"
-      class="q-pb-md"
     >
       <q-card>
         <q-card-section>
@@ -326,27 +325,43 @@
             <i v-text="inkeyHidden ? '****************' : g.wallet.inkey"></i>"
             -H "Content-type: application/json"</code
           >
+          <h5 class="text-caption q-mt-sm q-mb-none">Payment status updates</h5>
+          <code
+            ><span class="text-pink">WS</span>
+            /api/v1/payments/ws/&lt;payment_hash&gt;</code
+          >
         </q-card-section>
       </q-card>
+    </q-expansion-item>
+    <q-expansion-item
+      v-if="!g.settings.hideApi && g.wallet.walletType !== 'onchain'"
+      group="api"
+      dense
+      expand-separator
+      label="Listen for wallet payments"
+      class="q-pb-md"
+    >
       <q-card>
         <q-card-section>
           <code
             ><span class="text-pink">WS</span>
-            /api/v1/ws/&lt;invoice_key&gt;</code
+            /api/v1/wallet/ws/&lt;wallet_id&gt;</code
           >
           <h5
             class="text-caption q-mt-sm q-mb-none"
             v-text="$t('websocket_example')"
           ></h5>
           <code
-            >wscat -c <span v-text="websocketUrl"></span>/<span
-              v-text="inkeyHidden ? '****************' : g.wallet.inkey"
-            ></span
-          ></code>
-          <h5 class="text-caption q-mt-sm q-mb-none">
-            Returns 200 OK (application/json)/payments
-          </h5>
-          <code>{"balance": &lt;int&gt;, "payment": &lt;object&gt;}</code>
+            >wscat -c
+            <span v-text="origin.replace(/^http/, 'ws')"></span
+            >/api/v1/wallet/ws/<span v-text="g.wallet.id"></span> -H "X-Api-Key:
+            <i v-text="inkeyHidden ? '****************' : g.wallet.inkey"></i
+            >"</code
+          >
+          <h5 class="text-caption q-mt-sm q-mb-none">Notification (JSON)</h5>
+          <code
+            >{"wallet_balance": &lt;int&gt;, "payment": &lt;object&gt;}</code
+          >
         </q-card-section>
       </q-card>
     </q-expansion-item>
