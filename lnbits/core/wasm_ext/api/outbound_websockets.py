@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import socket
+import ssl
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any
@@ -9,7 +11,7 @@ from uuid import uuid4
 import httpx
 from loguru import logger
 from websockets.asyncio.client import ClientConnection
-from websockets.exceptions import ConnectionClosed
+from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
 
 from lnbits.core.crud.extensions import get_installed_extension, get_user_extension
 from lnbits.core.crud.users import get_account
@@ -32,6 +34,7 @@ class OutboundConnection:
     )
     socket: ClientConnection | None = None
     task: asyncio.Task[None] = field(init=False, repr=False)
+    failure: str | None = None
     waiters: int = 0
     claimed: bool = False
     slot_released: bool = False
@@ -63,6 +66,7 @@ class OutboundWebsockets:
                 "WebSockets require a wss:// URL without credentials or a fragment."
             )
         url = str(target)
+        endpoint = str(target.copy_with(path="", query=None))
         installed, _, _ = await _check_access(extension_id, user_id)
         # All reservations run on the host event loop. Keep lookup, quota check and
         # insertion together before the first await so concurrent opens share a slot.
@@ -87,14 +91,17 @@ class OutboundWebsockets:
         if conn:
             if conn.url != url:
                 raise ValueError(
-                    "WebSocket name already belongs to a different destination."
+                    f"Cannot open WebSocket {endpoint}: name already belongs "
+                    "to a different destination."
                 )
         else:
             limit = resolve_wasm_runtime_limits(installed)[
                 "wasm_runtime_max_websockets_per_user"
             ]
             if limit and len(owned) >= limit:
-                raise ValueError("Outbound WebSocket connection limit reached.")
+                raise ValueError(
+                    f"Cannot open WebSocket {endpoint}: connection limit reached."
+                )
             conn = OutboundConnection(extension_id, user_id, url, name)
             conn.task = asyncio.create_task(self._listen(conn))
             self.connections[conn.id] = conn
@@ -103,7 +110,8 @@ class OutboundWebsockets:
         conn.waiters += 1
         try:
             if not await asyncio.shield(conn.ready):
-                raise ValueError("Outbound WebSocket could not be opened.")
+                reason = conn.failure or "connection closed"
+                raise ValueError(f"Cannot open WebSocket {endpoint}: {reason}")
             conn.claimed = True
             return conn.id
         finally:
@@ -176,6 +184,7 @@ class OutboundWebsockets:
         return conn.socket
 
     async def _listen(self, conn: OutboundConnection) -> None:
+        endpoint = str(httpx.URL(conn.url).copy_with(path="", query=None))
         code, reason = 1006, "Connection lost"
         try:
             # Recheck after reservation so disablement also covers in-flight opens.
@@ -200,12 +209,24 @@ class OutboundWebsockets:
                     code, reason = 1011, "WebSocket callback failed"
                     await socket.close(code, reason)
         except Exception as exc:
-            # Transport errors can contain credentials from URL queries.
-            logger.debug("WASM WebSocket {} failed ({})", conn.id, type(exc).__name__)
+            conn.failure = _websocket_failure(exc)
+            logger.warning(
+                "WASM WebSocket extension={} endpoint={} failed: {}",
+                conn.extension_id,
+                endpoint,
+                conn.failure,
+            )
         finally:
             conn.socket = None
 
         if conn.ready.done() and settings.lnbits_running:
+            if code not in (1000, 1001):
+                logger.warning(
+                    "WASM WebSocket extension={} endpoint={} closed with code {}",
+                    conn.extension_id,
+                    endpoint,
+                    code,
+                )
             try:
                 await _dispatch(
                     conn, {"type": "closed", "code": code, "reason": reason}
@@ -285,3 +306,28 @@ async def _dispatch(conn: OutboundConnection, event: dict[str, Any]) -> None:
             # The listener holds this event and reads the next only after delivery.
             await exc.capacity_changed.wait()
     raise PermissionError("LNbits is shutting down.")
+
+
+def _websocket_failure(exc: Exception) -> str:
+    # Exceptions and response bodies can contain credentials. Report transport
+    # diagnostics from structured fields, without logging arbitrary peer text.
+    if isinstance(exc, InvalidStatus):
+        return f"handshake returned HTTP {exc.response.status_code}"
+    if isinstance(exc.__cause__, socket.gaierror) or isinstance(exc, socket.gaierror):
+        return "DNS lookup failed"
+    if isinstance(exc, ValueError) and isinstance(exc.__cause__, TimeoutError):
+        return "DNS lookup timed out"
+    for error_type, description in (
+        (TimeoutError, "connection timed out"),
+        (ssl.SSLCertVerificationError, "TLS certificate verification failed"),
+        (ssl.SSLError, "TLS negotiation failed"),
+        (ConnectionRefusedError, "connection refused"),
+        (InvalidHandshake, "invalid WebSocket handshake"),
+        (PermissionError, "WebSocket access denied"),
+        (ValueError, "WebSocket destination rejected"),
+    ):
+        if isinstance(exc, error_type):
+            return description
+    if isinstance(exc, OSError) and exc.errno is not None:
+        return f"network error (errno {exc.errno})"
+    return type(exc).__name__

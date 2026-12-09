@@ -1,10 +1,15 @@
 import asyncio
+import re
+import socket
+import ssl
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from websockets.exceptions import ConnectionClosedOK
+from websockets.datastructures import Headers
+from websockets.exceptions import ConnectionClosedOK, InvalidStatus
+from websockets.http11 import Response
 
 from lnbits.core.models.extensions import ExtensionPermission
 from lnbits.core.models.users import Account
@@ -222,7 +227,7 @@ async def test_revocation_and_teardown(peer):
     pending = asyncio.create_task(api.invoke("websocket.open", {"url": URL}))
     await asyncio.wait_for(peer.connecting.wait(), 2)
     await ws.outbound_websockets.stop("demo")
-    with pytest.raises(ValueError, match="could not be opened"):
+    with pytest.raises(ValueError, match=r"wss://feed\.example: connection closed"):
         await pending
     assert not ws.outbound_websockets.connections
 
@@ -411,16 +416,36 @@ async def test_cancelled_open_releases_only_unclaimed_connection(peer):
 
 
 @pytest.mark.anyio
-async def test_failed_handshake_releases_reservation(peer, mocker):
-    request = {"url": URL, "name": "feed"}
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (
+            InvalidStatus(Response(503, "sensitive status text", Headers())),
+            "handshake returned HTTP 503",
+        ),
+        (TimeoutError("secret detail"), "connection timed out"),
+        (socket.gaierror("secret detail"), "DNS lookup failed"),
+        (
+            ssl.SSLCertVerificationError("secret detail"),
+            "TLS certificate verification failed",
+        ),
+        (OSError("private detail"), "OSError"),
+    ],
+)
+async def test_failed_handshake_releases_reservation(peer, mocker, failure, reason):
+    request = {"url": URL + "?token=private", "name": "feed"}
     api = host()
     original = ws.safe_websocket
-    mocker.patch.object(ws, "safe_websocket", side_effect=OSError("private detail"))
-    with pytest.raises(ValueError, match="^Outbound WebSocket could not be opened.$"):
+    mocker.patch.object(ws, "safe_websocket", side_effect=failure)
+    endpoint = str(ws.httpx.URL(URL).copy_with(path="", query=None))
+    expected = f"Cannot open WebSocket {endpoint}: {reason}"
+    with pytest.raises(ValueError, match=f"^{re.escape(expected)}$"):
         await api.invoke("websocket.open", request)
     assert not ws.outbound_websockets.connections
     mocker.patch.object(ws, "safe_websocket", original)
-    assert (await api.invoke("websocket.open", request))["connectionId"]
+    assert (await api.invoke("websocket.open", {"url": URL, "name": "feed"}))[
+        "connectionId"
+    ]
 
 
 @pytest.mark.anyio
