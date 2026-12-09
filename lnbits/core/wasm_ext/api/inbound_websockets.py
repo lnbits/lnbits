@@ -18,6 +18,8 @@ from lnbits.settings import settings
 
 from .websockets import WEBSOCKET_CLIENT_MAX_MESSAGES_PER_SECOND
 
+WEBSOCKET_SEND_TIMEOUT_SECONDS = 5.0
+
 
 @dataclass
 class InboundConnection:
@@ -38,8 +40,6 @@ class InboundConnection:
 
     async def close(self, code: int) -> None:
         async with self.write_lock:
-            if self.closed:
-                return
             self.closed = True
             if WebSocketState.DISCONNECTED not in (
                 self.websocket.client_state,
@@ -123,7 +123,15 @@ class InboundWebsockets:
         async with conn.write_lock:
             if conn.closed or conn.revoked:
                 raise ValueError("Inbound WebSocket is closed.")
-            await conn.websocket.send_text(text)
+            try:
+                async with asyncio.timeout(WEBSOCKET_SEND_TIMEOUT_SECONDS):
+                    await conn.websocket.send_text(text)
+                return
+            except TimeoutError:
+                # Reject queued sends before releasing the lock to close the socket.
+                conn.closed = True
+        await conn.close(1008 if conn.revoked else 1011)
+        raise ValueError("Inbound WebSocket send timed out.")
 
     async def close(self, extension_id: str, connection_id: str) -> None:
         conn = await self._client(extension_id, connection_id)

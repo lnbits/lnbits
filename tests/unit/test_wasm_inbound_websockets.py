@@ -194,6 +194,33 @@ async def test_pending_handshake_counts_towards_quota_and_revocation(relay):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("revoke", [False, True])
+async def test_send_timeout_allows_client_cleanup(relay, mocker, revoke):
+    client = Client("/api/v1/ws/ext/demo")
+    assert (await client.frame())["type"] == "websocket.accept"
+    conn = next(iter(ws.inbound_websockets.connections.values()))
+    started = asyncio.Event()
+
+    async def pending_send(_text):
+        started.set()
+        await asyncio.Event().wait()
+
+    mocker.patch.object(conn.websocket, "send_text", side_effect=pending_send)
+    mocker.patch.object(ws, "WEBSOCKET_SEND_TIMEOUT_SECONDS", 0)
+    async with asyncio.timeout(2):
+        send = asyncio.create_task(ws.inbound_websockets.send("demo", conn.id, "reply"))
+        await started.wait()
+        if revoke:
+            await ws.inbound_websockets.stop("demo")
+        with pytest.raises(ValueError, match="send timed out"):
+            await send
+    assert (await client.frame())["code"] == (1008 if revoke else 1011)
+    await client.disconnect()
+    assert client.outgoing.empty()
+    assert not ws.inbound_websockets.connections
+
+
+@pytest.mark.anyio
 async def test_revocation_releases_client_waiting_for_callback_capacity(relay):
     busy = asyncio.Event()
 
