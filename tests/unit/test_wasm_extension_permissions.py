@@ -24,7 +24,7 @@ from lnbits.core.wasm_ext.api.permissions import (
     PUBLIC_APPEND_MAX_ROWS_PER_SOURCE_LIMIT,
     validate_wasm_extension_permissions,
 )
-from lnbits.core.wasm_ext.api.websocket_channels import (
+from lnbits.core.wasm_ext.api.websockets import (
     WEBSOCKET_PUBLISH_MAX_MESSAGES_PER_SECOND_LIMIT,
 )
 from lnbits.core.wasm_ext.wasm.events import _wasm_invoice_paid_owner_id

@@ -16,7 +16,7 @@ from lnbits.core.db import core_app_extra
 from lnbits.core.models.extensions import InstallableExtension
 from lnbits.settings import settings
 
-from .websocket_channels import WEBSOCKET_CLIENT_MAX_MESSAGES_PER_SECOND
+from .websockets import WEBSOCKET_CLIENT_MAX_MESSAGES_PER_SECOND
 
 
 @dataclass

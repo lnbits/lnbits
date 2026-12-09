@@ -715,12 +715,8 @@ core API proxy or the WASM route dispatcher. This capability is unavailable to
 scheduled callbacks and payment events because they lack the interactive token.
 InventoryStats demonstrates the interactive use case.
 
-WASM guests import WebSocket functions from `lnbits:extension/websocket`.
-Guests that used `lnbits:extension/host` for these functions must update their WIT
-imports and rebuild.
-Use `websocket-publish` to publish to a channel with the approved rate policy.
-The UI can subscribe and send through the parent bridge, which connects to
-`/api/v1/ext/ws/{extension_id}/{item_id}`.
+Websockets **are supported through core**. Guests can publish with the relevant
+permission/rate policy, and the UI can subscribe/send through the parent bridge.
 Channels are extension-scoped; item IDs use a restricted character set and
 length. Browser relay messages have an 8 KiB limit and a 60 messages/second
 per-connection limit. Server publication has a separate approved rate policy.
@@ -738,7 +734,7 @@ name of a WASM export with `event` visibility. Once an administrator grants the
 permission, an authenticated action or a scheduled task can open a connection
 to a public `wss://` URL. LNbits validates the destination and verifies TLS.
 
-| Import on `lnbits:extension/websocket` | Request fields                          | Response field          |
+| Host import on `lnbits:extension/host` | Request fields                          | Response field          |
 | -------------------------------------- | --------------------------------------- | ----------------------- |
 | `websocket-open`                       | `url: string`, `name: option<string>`   | `connection-id: string` |
 | `websocket-send`                       | `connection-id: string`, `text: string` | `sent: bool`            |
@@ -772,9 +768,7 @@ the LNbits process and close on disablement or shutdown.
 
 Sources: [HTTP client](../lnbits/core/wasm_ext/client/http.py),
 [extension API client](../lnbits/core/wasm_ext/client/extensions.py),
-[WebSocket host methods](../lnbits/core/wasm_ext/api/websockets.py),
-[websocket channels and limits](../lnbits/core/wasm_ext/api/websocket_channels.py),
-[WebSocket routes](../lnbits/core/wasm_ext/routes/websockets.py),
+[websocket channels and limits](../lnbits/core/wasm_ext/api/websockets.py),
 [outbound connections](../lnbits/core/wasm_ext/api/outbound_websockets.py),
 [parent bridge](../lnbits/static/js/wasm-extension-component.js).
 

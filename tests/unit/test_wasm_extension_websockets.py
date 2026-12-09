@@ -3,7 +3,7 @@ from typing import cast
 import pytest
 from fastapi import WebSocket, WebSocketDisconnect
 
-from lnbits.core.wasm_ext.api.websocket_channels import (
+from lnbits.core.wasm_ext.api.websockets import (
     WasmExtensionWebsocketHub,
     WasmExtensionWebsocketRateLimitError,
 )

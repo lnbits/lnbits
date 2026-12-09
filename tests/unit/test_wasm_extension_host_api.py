@@ -18,7 +18,6 @@ from lnbits.core.wasm_ext.api.models import (
     WalletBalanceRequest,
     WebsocketPublishRequest,
 )
-from lnbits.core.wasm_ext.api.runtime import ExtensionAPIHost
 from lnbits.exceptions import PaymentError
 from lnbits.helpers import sha256s
 
@@ -225,7 +224,7 @@ async def test_host_api_public_paginated_storage_rejects_conflicting_source_filt
 @pytest.mark.anyio
 async def test_host_api_websocket_publish_scopes_item_id(mocker: MockerFixture):
     publish_mock = mocker.patch(
-        "lnbits.core.wasm_ext.api.websockets.wasm_extension_websocket_hub.publish",
+        "lnbits.core.wasm_ext.api.host.wasm_extension_websocket_hub.publish",
         mocker.AsyncMock(),
     )
     api = ExtensionHostAPI(
@@ -238,22 +237,14 @@ async def test_host_api_websocket_publish_scopes_item_id(mocker: MockerFixture):
         ],
     )
 
-    imports = ExtensionAPIHost(api).import_object()
-    websocket = imports["lnbits:extension/websocket"]
-    assert set(websocket) == {
-        "websocketOpen",
-        "websocketSend",
-        "websocketClose",
-        "websocketSendClient",
-        "websocketCloseClient",
-        "websocketPublish",
-    }
-    assert websocket.keys().isdisjoint(imports["lnbits:extension/host"])
-    response = await websocket["websocketPublish"](
-        {"itemId": "conversation:abc_123", "dataJson": '{"message":"Hello"}'}
+    response = await api.websocket_publish(
+        WebsocketPublishRequest(
+            item_id="conversation:abc_123",
+            data={"message": "Hello"},
+        )
     )
 
-    assert response == {"sent": True}
+    assert response.sent is True
     publish_mock.assert_awaited_once_with(
         "demoext",
         "conversation:abc_123",
@@ -275,7 +266,7 @@ async def test_host_api_websocket_publish_rejects_invalid_item_id():
     )
 
     with pytest.raises(ValueError, match="item ID"):
-        await api.websocket.publish(
+        await api.websocket_publish(
             WebsocketPublishRequest(
                 item_id="../other",
                 data={"message": "Hello"},
@@ -288,7 +279,7 @@ async def test_host_api_websocket_publish_requires_rate_policy():
     api = ExtensionHostAPI("demoext", ["websocket.publish"])
 
     with pytest.raises(PermissionError, match="max messages per second"):
-        await api.websocket.publish(
+        await api.websocket_publish(
             WebsocketPublishRequest(
                 item_id="conversation",
                 data={"message": "Hello"},
