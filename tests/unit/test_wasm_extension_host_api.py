@@ -18,6 +18,7 @@ from lnbits.core.wasm_ext.api.models import (
     WalletBalanceRequest,
     WebsocketPublishRequest,
 )
+from lnbits.core.wasm_ext.api.runtime import ExtensionAPIHost
 from lnbits.exceptions import PaymentError
 from lnbits.helpers import sha256s
 
@@ -221,10 +222,22 @@ async def test_host_api_public_paginated_storage_rejects_conflicting_source_filt
         )
 
 
+def test_websocket_imports_remain_on_host_interface():
+    host = ExtensionAPIHost(ExtensionHostAPI("demoext", []))
+    assert {
+        "websocketOpen",
+        "websocketSend",
+        "websocketClose",
+        "websocketSendClient",
+        "websocketCloseClient",
+        "websocketPublish",
+    } <= host.import_object()["lnbits:extension/host"].keys()
+
+
 @pytest.mark.anyio
 async def test_host_api_websocket_publish_scopes_item_id(mocker: MockerFixture):
     publish_mock = mocker.patch(
-        "lnbits.core.wasm_ext.api.host.wasm_extension_websocket_hub.publish",
+        "lnbits.core.wasm_ext.api.websockets.wasm_extension_websocket_hub.publish",
         mocker.AsyncMock(),
     )
     api = ExtensionHostAPI(
@@ -237,7 +250,7 @@ async def test_host_api_websocket_publish_scopes_item_id(mocker: MockerFixture):
         ],
     )
 
-    response = await api.websocket_publish(
+    response = await api.websocket.publish(
         WebsocketPublishRequest(
             item_id="conversation:abc_123",
             data={"message": "Hello"},
@@ -266,7 +279,7 @@ async def test_host_api_websocket_publish_rejects_invalid_item_id():
     )
 
     with pytest.raises(ValueError, match="item ID"):
-        await api.websocket_publish(
+        await api.websocket.publish(
             WebsocketPublishRequest(
                 item_id="../other",
                 data={"message": "Hello"},
@@ -279,7 +292,7 @@ async def test_host_api_websocket_publish_requires_rate_policy():
     api = ExtensionHostAPI("demoext", ["websocket.publish"])
 
     with pytest.raises(PermissionError, match="max messages per second"):
-        await api.websocket_publish(
+        await api.websocket.publish(
             WebsocketPublishRequest(
                 item_id="conversation",
                 data={"message": "Hello"},

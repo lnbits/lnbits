@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 import sys
 from collections.abc import Callable
 from hashlib import sha256
@@ -118,4 +119,11 @@ class InterceptHandler(logging.Handler):
             level = logger.level(record.levelname).name
         except ValueError:
             level = record.levelno
-        logger.log(level, record.getMessage())
+        message = record.getMessage()
+        if record.name.startswith("uvicorn"):
+            message = re.sub(
+                r"(/api/v1/ws/ext/[A-Za-z0-9_-]+/)[^\s\"']+",
+                r"\1[redacted]",
+                message,
+            )
+        logger.log(level, message)

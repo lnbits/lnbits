@@ -29,6 +29,7 @@ from .api import (
 )
 from .security import (
     consume_wasm_extension_frame_token,
+    require_wasm_extension_admin,
     wasm_extension_frame_csp,
     wasm_extension_frame_url,
     wasm_extension_wrapper_response,
@@ -36,6 +37,7 @@ from .security import (
 
 
 def register_wasm_extension_ui_routes(app: FastAPI, extension: WasmExtension) -> None:
+    unregister_wasm_extension_ui_routes(app, extension.id)
     _add_wasm_extension_frame_config_route(app, extension)
 
     for route_index, route_config in enumerate(extension.config.ui_routes):
@@ -43,13 +45,22 @@ def register_wasm_extension_ui_routes(app: FastAPI, extension: WasmExtension) ->
         entrypoint = _wasm_extension_entrypoint(extension, route_config.entrypoint)
         frame_path = f"/ext-frame/{extension.id}/{route_index}"
         auth = _wasm_extension_route_auth(extension, route_config.auth)
-        _add_wasm_extension_frame_route(app, extension, frame_path, entrypoint)
+        _add_wasm_extension_frame_route(app, extension, frame_path, entrypoint, auth)
         _add_wasm_extension_wrapper_route(
             app,
             extension,
             route_path,
             auth,
         )
+
+
+def unregister_wasm_extension_ui_routes(app: FastAPI, ext_id: str) -> None:
+    for route in list(app.router.routes):
+        name = getattr(route, "name", "") or ""
+        if name == f"{ext_id}:frame-config" or name.startswith(
+            (f"{ext_id}:frame:", f"{ext_id}:/ext")
+        ):
+            app.router.routes.remove(route)
 
 
 def _add_wasm_extension_frame_config_route(
@@ -59,6 +70,7 @@ def _add_wasm_extension_frame_config_route(
     route_path = _wasm_extension_frame_config_path(extension)
     if _has_route(app, route_path, "POST"):
         return
+    check_extension_admin = require_wasm_extension_admin(extension.id)
 
     async def create_wasm_extension_frame_config(
         request: Request,
@@ -75,8 +87,10 @@ def _add_wasm_extension_frame_config_route(
         ui_route = _match_wasm_extension_ui_route(extension, body.get("path"))
         auth = ui_route["auth"]
 
-        if auth == "user":
+        if auth in {"user", "admin"}:
             account = await check_account_exists(request, access_token, usr)
+            if auth == "admin":
+                await check_extension_admin(account)
             user_id: str | None = account.id
         else:
             user_id = await _optional_wasm_user_id(request, access_token, usr)
@@ -111,10 +125,15 @@ def _add_wasm_extension_wrapper_route(
 ) -> None:
     if _has_route(app, route_path, "GET"):
         return
+    check_account = (
+        require_wasm_extension_admin(extension.id)
+        if auth == "admin"
+        else check_account_exists
+    )
 
     async def serve_private_wasm_extension_page(
         request: Request,
-        account: Account = Depends(check_account_exists),
+        account: Account = Depends(check_account),
     ) -> Any:
         user = await get_user_from_account(account)
         return wasm_extension_wrapper_response(
@@ -150,6 +169,7 @@ def _add_wasm_extension_frame_route(
     extension: WasmExtension,
     frame_path: str,
     entrypoint: Path,
+    auth: str,
 ) -> None:
     if _has_route(app, frame_path, "GET"):
         return
@@ -180,6 +200,11 @@ def _add_wasm_extension_frame_route(
         serve_wasm_extension_frame,
         methods=["GET"],
         name=f"{extension.id}:frame:{frame_path}",
+        dependencies=(
+            [Depends(require_wasm_extension_admin(extension.id))]
+            if auth == "admin"
+            else []
+        ),
         include_in_schema=False,
     )
 

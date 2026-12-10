@@ -1,17 +1,41 @@
 from __future__ import annotations
 
-from typing import Any, NoReturn
+from collections.abc import Awaitable, Callable
+from typing import Annotated, Any, NoReturn
 from uuid import uuid4
 
-from fastapi import HTTPException, Request
+from fastapi import Depends, HTTPException, Request
 from loguru import logger
 
+from lnbits.core.models import Account
+from lnbits.decorators import (
+    check_account_exists,
+    check_admin,
+    check_user_extension_access,
+)
 from lnbits.helpers import template_renderer
+from lnbits.settings import settings
 from lnbits.utils.cache import cache
 
 from ..wasm.loader import WasmExtension
 
 WASM_FRAME_TOKEN_EXPIRY_SECONDS = 60
+
+
+def require_wasm_extension_admin(
+    ext_id: str,
+) -> Callable[[Account], Awaitable[Account]]:
+    async def check_access(
+        account: Annotated[Account, Depends(check_account_exists)],
+    ) -> Account:
+        if account.is_admin_id or not settings.is_admin_extension(ext_id):
+            return await check_admin(account)
+        access = await check_user_extension_access(account.id, ext_id)
+        if not access.success:
+            raise HTTPException(status_code=403, detail=access.message)
+        return account
+
+    return check_access
 
 
 def wasm_extension_wrapper_response(

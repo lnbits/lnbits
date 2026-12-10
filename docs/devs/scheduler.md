@@ -205,10 +205,10 @@ reassigned across namespaces or owners.
 Declare scheduling permissions in the extension manifest for administrator
 approval:
 
-| Permission            | Scope                                                                         |
-| --------------------- | ----------------------------------------------------------------------------- |
-| `scheduler.user`      | Manage jobs belonging to the authenticated user                               |
-| `scheduler.extension` | Manage shared jobs for the extension; requires an authenticated administrator |
+| Permission            | Scope                                           |
+| --------------------- | ----------------------------------------------- |
+| `scheduler.user`      | Manage jobs belonging to the authenticated user |
+| `scheduler.extension` | Manage shared jobs for the extension            |
 
 An extension may request either or both. Scheduling permission does not grant
 notification, HTTP, storage, or payment access. Each still needs its own grants.
@@ -294,7 +294,9 @@ Deletion accepts `id` and `scope` and returns `deleted`.
 The host assigns the extension namespace and user identity; callers cannot
 supply either. Only interactive authenticated requests may manage schedules.
 Scheduled callbacks cannot create additional jobs. Owners may still list/delete
-their jobs after the scheduling grant is revoked; shared jobs remain admin-only.
+their jobs after the scheduling grant is revoked. Instance admins can manage
+shared jobs. In an admin-only extension, users with an active grant can also
+manage shared jobs through its `"auth":"admin"` routes.
 
 The handler must be a registered WASM export with `visibility: "event"`. Its
 JSON payload contains `scheduleId`, `scheduledAt` (the saved due time), and `data`

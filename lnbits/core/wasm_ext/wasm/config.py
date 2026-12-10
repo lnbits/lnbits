@@ -48,7 +48,7 @@ class WasmSDKConfig(_StrictWasmModel):
 class WasmUIRouteConfig(_StrictWasmModel):
     path: StrictStr
     entrypoint: StrictStr
-    auth: Literal["public", "user"]
+    auth: Literal["public", "user", "admin"]
     path_params: dict[str, StrictStr] = Field(default_factory=dict)
 
 
@@ -61,14 +61,21 @@ class WasmAPIRouteConfig(_StrictWasmModel):
     method: Literal["DELETE", "GET", "PATCH", "POST", "PUT"]
     path: StrictStr
     export: StrictStr
-    auth: Literal["public", "user"]
+    auth: Literal["public", "user", "admin"]
     path_params: dict[str, StrictStr] = Field(default_factory=dict)
     owner_context: WasmRouteOwnerContext | None = Field(None, alias="ownerContext")
     openapi: StrictStr | None = None
 
+    @model_validator(mode="after")
+    def validate_admin_owner(self):
+        if self.auth == "admin" and self.owner_context is not None:
+            raise ValueError("Admin routes use the extension owner.")
+        return self
+
 
 class WasmEventsConfig(_StrictWasmModel):
     on_websocket: StrictStr | None = Field(None, alias="onWebSocket")
+    on_websocket_client: StrictStr | None = Field(None, alias="onWebSocketClient")
     on_invoice_paid: StrictStr | None = Field(None, alias="onInvoicePaid")
 
 
@@ -95,14 +102,16 @@ class WasmExtensionConfig(_StrictWasmModel):
 
     @model_validator(mode="after")
     def validate_event_handlers(self):
-        callback = self.events.on_websocket
-        if callback is not None and not any(
-            export.name == callback and export.visibility == "event"
-            for export in self.wasm.exports
+        event_exports = {e.name for e in self.wasm.exports if e.visibility == "event"}
+        permissions = {p.id for p in self.permissions}
+        for field, callback, permission in (
+            ("onWebSocket", self.events.on_websocket, "websocket.connect"),
+            ("onWebSocketClient", self.events.on_websocket_client, "websocket.listen"),
         ):
-            raise ValueError("onWebSocket must name an event export.")
-        if any(p.id == "websocket.connect" for p in self.permissions) and not callback:
-            raise ValueError("websocket.connect requires an onWebSocket event export.")
+            if callback is not None and callback not in event_exports:
+                raise ValueError(f"{field} must name an event export.")
+            if permission in permissions and not callback:
+                raise ValueError(f"{permission} requires an {field} event export.")
         schedules = self.schedules
         wasm = self.wasm
         handlers = [schedule.handler for schedule in schedules]

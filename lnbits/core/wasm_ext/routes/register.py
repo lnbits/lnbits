@@ -19,7 +19,7 @@ from .api import (
     unregister_wasm_extension_api_routes,
 )
 from .assets import mount_wasm_extension_static
-from .ui import register_wasm_extension_ui_routes
+from .ui import register_wasm_extension_ui_routes, unregister_wasm_extension_ui_routes
 
 
 async def register_wasm_extension(app: FastAPI, ext_id: str) -> WasmExtension:
@@ -47,6 +47,7 @@ async def register_wasm_extension(app: FastAPI, ext_id: str) -> WasmExtension:
 
 def unregister_wasm_extension(app: FastAPI, ext_id: str) -> None:
     scheduler.unregister(f"extension:{ext_id}")
+    unregister_wasm_extension_ui_routes(app, ext_id)
     routes_removed = unregister_wasm_extension_api_routes(app, ext_id)
     core_app_extra.wasm_extension_registry.unregister(ext_id)
     if routes_removed:

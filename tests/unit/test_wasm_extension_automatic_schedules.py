@@ -130,6 +130,30 @@ async def automatic_extension(
 
 
 @pytest.mark.anyio
+async def test_admin_route_manages_shared_schedules(automatic_extension, mocker):
+    mocker.patch(
+        "lnbits.core.wasm_ext.api.scheduler.scheduler", automatic_extension.scheduler
+    )
+    api = ExtensionAPIHost(
+        ExtensionHostAPI(
+            "demo", ["scheduler.extension"], context="admin", owner_id="extension:demo"
+        )
+    )
+    scope = {"scope": "extension"}
+    saved = await api.invoke(
+        "scheduler.set", {**scope, "handler": "collect", "cronExpression": "* * * * *"}
+    )
+    job = json.loads(saved["scheduleJson"])
+    listed = await api.invoke("scheduler.list", scope)
+    assert json.loads(listed["schedulesJson"]) == [job]
+    with pytest.raises(PermissionError):
+        await api.invoke("scheduler.list", {"scope": "user"})
+    assert await api.invoke("scheduler.delete", {**scope, "id": job["id"]}) == {
+        "deleted": True
+    }
+
+
+@pytest.mark.anyio
 async def test_automatic_schedule_creation_is_idempotent_and_preserves_pause_and_lease(
     automatic_extension,
 ):

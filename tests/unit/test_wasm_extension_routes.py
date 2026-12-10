@@ -7,14 +7,17 @@ from typing import cast
 
 import pytest
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.testclient import TestClient
 
+from lnbits.core.models.extensions import UserExtension
+from lnbits.core.models.users import Account
 from lnbits.core.wasm_ext.routes.api import (
     WasmRequestBodyTooLargeError,
     WasmRoutePayload,
     _read_api_payload,
     _read_json_object_with_size,
     _wasm_extension_api_export,
-    _wasm_route_owner_id,
+    _wasm_route_context,
     register_wasm_extension_api_routes,
     unregister_wasm_extension_api_routes,
 )
@@ -37,6 +40,7 @@ from lnbits.core.wasm_ext.routes.ui import (
 )
 from lnbits.core.wasm_ext.wasm.config import parse_wasm_extension_config
 from lnbits.core.wasm_ext.wasm.loader import WasmExtension
+from lnbits.decorators import check_access_token, check_account_exists
 
 
 @pytest.mark.parametrize(
@@ -206,6 +210,121 @@ def test_wasm_api_routes_are_included_in_openapi(tmp_path: Path):
     assert schema["paths"]["/api/v1/ext/demoext/private/{item_id}"]["post"]["tags"] == [
         "Demo"
     ]
+
+
+@pytest.mark.parametrize(
+    "role,status",
+    [
+        ("anonymous", 401),
+        ("enabled_only", 403),
+        ("disabled", 403),
+        ("other_extension", 403),
+        ("unrestricted_extension", 403),
+        ("granted", 200),
+        ("admin", 200),
+        ("admin_without_password", 403),
+    ],
+)
+def test_admin_management_routes(role, status, tmp_path, mocker, settings):
+    settings.lnbits_admin_users = ["admin", "admin_without_password"]
+    if role != "unrestricted_extension":
+        settings.lnbits_admin_extensions = ["demoext"]
+    app = FastAPI()
+    (tmp_path / "index.html").write_text("<html></html>")
+    extension = _wasm_extension(
+        tmp_path,
+        api_routes=[
+            {
+                "method": "POST",
+                "path": "/config",
+                "export": "private_render",
+                "auth": "admin",
+            }
+        ],
+    )
+    # Reload an existing user page with a stricter access policy.
+    register_wasm_extension_ui_routes(app, extension)
+    extension.config.ui_routes[0].auth = "admin"
+    register_wasm_extension_api_routes(app, extension)
+    register_wasm_extension_ui_routes(app, extension)
+    account = Account(id=role, password_hash="hash" if role == "admin" else None)
+    assignment = UserExtension(
+        user=account.id,
+        extension="otherext" if role == "other_extension" else "demoext",
+        active=role != "disabled",
+        admin_access_granted=role != "enabled_only",
+    )
+    assignments = {(assignment.user, assignment.extension): assignment}
+    mocker.patch(
+        "lnbits.decorators.get_user_extension",
+        side_effect=lambda user_id, ext_id, conn=None: assignments.get(
+            (user_id, ext_id)
+        ),
+    )
+
+    async def current_account(*args):
+        if role == "anonymous":
+            raise HTTPException(401)
+        return account
+
+    async def account_dependency():
+        return await current_account()
+
+    app.dependency_overrides[check_account_exists] = account_dependency
+    app.dependency_overrides[check_access_token] = lambda: None
+    mocker.patch(
+        "lnbits.core.wasm_ext.routes.ui.optional_user_id", return_value=account.id
+    )
+    mocker.patch(
+        "lnbits.core.wasm_ext.routes.ui.get_user_from_account", return_value=None
+    )
+    mocker.patch(
+        "lnbits.core.wasm_ext.routes.ui.check_account_exists",
+        side_effect=current_account,
+    )
+    mocker.patch(
+        "lnbits.core.wasm_ext.routes.ui._wasm_extension_granted_permission_ids",
+        return_value=set(),
+    )
+    mocker.patch(
+        "lnbits.core.wasm_ext.routes.api.get_wasm_runtime_limits_for_extension",
+        return_value={"wasm_runtime_max_request_bytes": 1000},
+    )
+    invoke = mocker.patch(
+        "lnbits.core.wasm_ext.routes.api.invoke_wasm_extension_export",
+        return_value={"ok": True},
+    )
+    with TestClient(app) as client:
+        assert client.post("/api/v1/ext/demoext/config").status_code == status
+        assert client.get("/ext/demo/1").status_code == status
+        frame_config = client.post(
+            "/api/v1/ext/demoext/_ui/frame", json={"path": "/ext/demo/1"}
+        )
+        assert frame_config.status_code == status
+        frame_url = frame_config.json().get("frameUrl", "/ext-frame/demoext/0")
+        assert client.get(frame_url).status_code == status
+        if role == "granted":
+            pending_frame = client.post(
+                "/api/v1/ext/demoext/_ui/frame", json={"path": "/ext/demo/1"}
+            ).json()["frameUrl"]
+            assignment.admin_access_granted = False
+            assert client.get(pending_frame).status_code == 403
+            assert client.get("/ext/demo/1").status_code == 403
+            assert (
+                client.post(
+                    "/api/v1/ext/demoext/_ui/frame", json={"path": "/ext/demo/1"}
+                ).status_code
+                == 403
+            )
+            assert client.post("/api/v1/ext/demoext/config").status_code == 403
+    if status == 200:
+        invoke.assert_awaited_once()
+        assert invoke.await_args.kwargs["context"] == "admin"
+        assert invoke.await_args.kwargs["owner_id"] == "extension:demoext"
+        assert invoke.await_args.kwargs["user"] is None
+        assert invoke.await_args.kwargs["access_token"] is None
+    else:
+        invoke.assert_not_awaited()
 
 
 def test_wasm_api_routes_load_openapi_operation_fragment(tmp_path: Path):
@@ -560,13 +679,13 @@ async def test_wasm_api_route_owner_context_uses_configured_storage_row(
         mocker.AsyncMock(return_value="owner-1"),
     )
 
-    owner_id = await _wasm_route_owner_id(
+    context, owner_id = await _wasm_route_context(
         extension,
         route_config,
         WasmRoutePayload({"gameId": "game-1"}, request_bytes=10),
     )
 
-    assert owner_id == "owner-1"
+    assert (context, owner_id) == ("event", "owner-1")
     owner_lookup.assert_awaited_once_with("demoext", "games", "game-1")
 
 

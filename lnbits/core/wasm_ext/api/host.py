@@ -78,17 +78,9 @@ from .models import (
     UserWalletSummary,
     WalletBalanceRequest,
     WalletBalanceResponse,
-    WebsocketCloseResponse,
-    WebsocketConnectionId,
-    WebsocketOpenRequest,
-    WebsocketPublishRequest,
-    WebsocketPublishResponse,
-    WebsocketSendRequest,
 )
-from .outbound_websockets import outbound_websockets
 from .registry import extension_api_method
 from .scheduler import ExtensionSchedulerAPI
-from .websockets import scoped_websocket_item_id, wasm_extension_websocket_hub
 
 PUBLIC_APPEND_DEFAULT_MAX_ROWS_PER_SOURCE = 10_000
 
@@ -108,6 +100,9 @@ class ExtensionHostAPI:
     ) -> None:
         self.extension_id = extension_id
         self.permissions, self.permission_policies = self._permission_data(permissions)
+        if context == "websocket-handshake":
+            # An unauthenticated peer may only trigger a read of admission state.
+            self.permissions.intersection_update({"ext.storage.read"})
         self.user_id = user_id
         self.access_token = access_token
         self.context = context
@@ -117,10 +112,12 @@ class ExtensionHostAPI:
         from .nostr import ExtensionNostrAPI
         from .onchain import ExtensionOnchainAPI
         from .utils import ExtensionAPIUtils
+        from .websocket_api import ExtensionWebsocketAPI
 
         self.nostr = ExtensionNostrAPI(self)
         self.onchain = ExtensionOnchainAPI(self)
         self.scheduler = ExtensionSchedulerAPI(self)
+        self.websocket = ExtensionWebsocketAPI(self)
         self.utils = ExtensionAPIUtils(
             self.extension_id,
             self.permissions,
@@ -356,82 +353,6 @@ class ExtensionHostAPI:
             self._require_owner_id(),
         )
         return StorageDeleteResponse()
-
-    @extension_api_method(
-        method_id="websocket.open",
-        namespace="websocket",
-        name="Open outbound WebSocket",
-        host_name="websocket_open",
-        sdk_name="open",
-        description="Open an owner-scoped WSS connection or reuse a named connection.",
-        required_permission="websocket.connect",
-    )
-    async def websocket_open(
-        self, request: WebsocketOpenRequest
-    ) -> WebsocketConnectionId:
-        connection_id = await outbound_websockets.open(
-            self.extension_id, self._websocket_user(), request.url, request.name
-        )
-        return WebsocketConnectionId(connection_id=connection_id)
-
-    @extension_api_method(
-        method_id="websocket.send",
-        namespace="websocket",
-        name="Send WebSocket text",
-        host_name="websocket_send",
-        sdk_name="send",
-        description="Send text on an owned outbound connection.",
-        required_permission="websocket.connect",
-    )
-    async def websocket_send(
-        self, request: WebsocketSendRequest
-    ) -> WebsocketPublishResponse:
-        await outbound_websockets.send(
-            self.extension_id,
-            self._websocket_user(),
-            request.connection_id,
-            request.text,
-        )
-        return WebsocketPublishResponse()
-
-    @extension_api_method(
-        method_id="websocket.close",
-        namespace="websocket",
-        name="Close outbound WebSocket",
-        host_name="websocket_close",
-        sdk_name="close",
-        description="Close an owned outbound connection.",
-        required_permission="websocket.connect",
-    )
-    async def websocket_close(
-        self, request: WebsocketConnectionId
-    ) -> WebsocketCloseResponse:
-        await outbound_websockets.close(
-            self.extension_id, self._websocket_user(), request.connection_id
-        )
-        return WebsocketCloseResponse()
-
-    @extension_api_method(
-        method_id="websocket.publish",
-        namespace="websocket",
-        name="Publish websocket message",
-        host_name="websocket_publish",
-        sdk_name="publish",
-        description="Publish a JSON message on an extension-local websocket channel.",
-        required_permission="websocket.publish",
-        require_auth=False,
-    )
-    async def websocket_publish(
-        self, request: WebsocketPublishRequest
-    ) -> WebsocketPublishResponse:
-        scoped_websocket_item_id(self.extension_id, request.item_id)
-        await wasm_extension_websocket_hub.publish(
-            self.extension_id,
-            request.item_id,
-            request.data_json,
-            max_messages_per_second=(self._websocket_publish_max_messages_per_second()),
-        )
-        return WebsocketPublishResponse()
 
     @extension_api_method(
         method_id="wallet.create_wallet",
@@ -1357,37 +1278,6 @@ class ExtensionHostAPI:
             )
         return sources
 
-    def _websocket_user(self) -> str | None:
-        if self.context in {"user", "schedule", "websocket"} and self.user_id:
-            return self.user_id
-        if self.context in {"schedule", "websocket"} and self.owner_id == (
-            f"extension:{self.extension_id}"
-        ):
-            return None
-        raise PermissionError("Outbound WebSockets require a user or schedule owner.")
-
-    def _websocket_publish_max_messages_per_second(self) -> int:
-        policies = self.permission_policies.get("websocket.publish")
-        if not isinstance(policies, list) or len(policies) != 1:
-            raise PermissionError(
-                "Websocket publishing requires a max messages per second policy."
-            )
-        policy = policies[0]
-        if not isinstance(policy, dict):
-            raise PermissionError(
-                "Websocket publishing requires a max messages per second policy."
-            )
-        max_messages_per_second = policy.get("max_messages_per_second")
-        if (
-            isinstance(max_messages_per_second, bool)
-            or not isinstance(max_messages_per_second, int)
-            or max_messages_per_second <= 0
-        ):
-            raise PermissionError(
-                "Websocket publishing requires a valid max messages per second policy."
-            )
-        return max_messages_per_second
-
     def require_permission(self, permission: str | None) -> None:
         if permission and permission not in self.permissions:
             raise PermissionError(
@@ -1395,7 +1285,13 @@ class ExtensionHostAPI:
             )
 
     def has_authenticated_context(self) -> bool:
-        return bool(self.user_id) or self.context in {"event", "schedule", "websocket"}
+        return bool(self.user_id) or self.context in {
+            "admin",
+            "event",
+            "schedule",
+            "websocket",
+            "websocket-handshake",
+        }
 
     def _require_owner_id(self) -> str:
         if not self.owner_id:

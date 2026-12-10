@@ -17,6 +17,7 @@ from ..wasm.config import WasmAPIRouteConfig
 from ..wasm.invoke import invoke_wasm_extension_export
 from ..wasm.loader import WasmExtension
 from .open_api import wasm_extension_api_openapi_metadata, wasm_extension_api_tag
+from .security import require_wasm_extension_admin
 
 _WASM_EXTENSION_API_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
 
@@ -92,14 +93,16 @@ def _add_wasm_extension_api_route(
                 path_params,
                 max_body_bytes=limits["wasm_runtime_max_request_bytes"],
             )
-            owner_id = await _wasm_route_owner_id(extension, route_config, payload)
+            context, owner_id = await _wasm_route_context(
+                extension, route_config, payload
+            )
             return await invoke_wasm_extension_export(
                 extension.id,
                 export_name,
                 payload.data,
                 user=account,
                 access_token=access_token,
-                context="event" if owner_id else "user",
+                context=context,
                 owner_id=owner_id,
                 trigger_type="http",
                 method=request.method,
@@ -124,17 +127,22 @@ def _add_wasm_extension_api_route(
     ) -> dict[str, Any]:
         return await invoke_wasm_api_request(request, account, access_token)
 
-    async def invoke_public_wasm_extension_export(request: Request) -> dict[str, Any]:
+    async def invoke_without_account_token(request: Request) -> dict[str, Any]:
         return await invoke_wasm_api_request(request)
 
     app.add_api_route(
         route_path,
         (
-            invoke_public_wasm_extension_export
-            if auth == "public"
-            else invoke_private_wasm_extension_export
+            invoke_private_wasm_extension_export
+            if auth == "user"
+            else invoke_without_account_token
         ),
         methods=[method],
+        dependencies=(
+            [Depends(require_wasm_extension_admin(extension.id))]
+            if auth == "admin"
+            else []
+        ),
         name=route_name,
         tags=[wasm_extension_api_tag(extension)],
         summary=openapi.summary,
@@ -164,14 +172,16 @@ async def _read_api_payload(
     return WasmRoutePayload(payload, request_bytes)
 
 
-async def _wasm_route_owner_id(
+async def _wasm_route_context(
     extension: WasmExtension,
     route_config: WasmAPIRouteConfig,
     payload: WasmRoutePayload,
-) -> str | None:
+) -> tuple[str, str | None]:
+    if route_config.auth == "admin":
+        return "admin", f"extension:{extension.id}"
     owner_context = route_config.owner_context
     if not owner_context:
-        return None
+        return "user", None
     source_id = payload.data.get(owner_context.id_param)
     if not isinstance(source_id, str) or not source_id:
         raise PermissionError("WASM owner-context route source is missing.")
@@ -182,7 +192,7 @@ async def _wasm_route_owner_id(
     )
     if not owner_id:
         raise PermissionError("WASM owner-context route source was not found.")
-    return owner_id
+    return "event", owner_id
 
 
 async def _read_json_object(
@@ -300,7 +310,7 @@ def _wasm_extension_api_path(extension: WasmExtension, path: Any) -> str:
 
 
 def _wasm_extension_route_auth(extension: WasmExtension, auth: Any) -> str:
-    if auth in {"public", "user"}:
+    if auth in {"public", "user", "admin"}:
         return auth
     raise ValueError(f"Invalid route auth for WASM extension '{extension.id}'.")
 
