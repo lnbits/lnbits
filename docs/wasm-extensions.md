@@ -171,6 +171,19 @@ background spending grants and returns its `walletId`. The grant allows any
 Lightning invoice up to the server's per-payment limit at creation. The user can
 edit or revoke it. Invoicing and payments use the usual permissions listed below.
 
+`wallet.get_lightning_address` takes `wallet_id` and returns
+`{"lightning_address": "name@domain"}`. If core Lightning addresses are enabled,
+the standard wallet lookup generates and saves a missing address for a Lightning
+wallet. The field is `null` when the wallet has no active core Lightning address
+or the instance's `LNBITS_BASEURL` supplies no public domain.
+The lookup uses the same `wallet.create_invoice` permission and wallet ownership
+check as invoice creation in authenticated requests, user-owned WebSocket
+callbacks, and user schedules. A missing wallet or another user's wallet raises
+`Not your wallet.` The SDK call is `wallet.getLightningAddress({walletId})`
+and returns `lightningAddress`. The WIT import is `get-lightning-address` on
+`lnbits:extension/host`, with a `wallet-id: string` request field and a
+`lightning-address: option<string>` response field.
+
 `wallet.refresh_payment` (SDK: `wallet.refreshPayment`) explicitly refreshes a
 payment using `wallet_id` and `checking_id` (`walletId` and `checkingId` in the SDK).
 It requires `wallet.payments.refresh` and an authenticated user who owns the
@@ -466,7 +479,7 @@ closes its outbound WebSockets.
 | Public reads and public append                 | `ext.storage.read_public`, `ext.storage.append_public`; explicit table/field/source policies |
 | List wallets / read balance                    | `wallet.list`, `wallet.balance.read`; accessible user wallets                                |
 | Refresh payment status                         | `wallet.payments.refresh`; user's wallet with permission to view payments                    |
-| Create invoices                                | `wallet.create_invoice`; user's wallet                                                       |
+| Create invoices and read Lightning addresses   | `wallet.create_invoice` on the user's wallet                                                 |
 | Public invoice creation                        | `wallet.create_invoice_public`; wallet selected through an approved stored source            |
 | Interactive outgoing payments                  | `wallet.pay_invoice`; user's wallet                                                          |
 | Background outgoing payments                   | `wallet.pay_invoice_background` plus an enabled per-wallet user grant                        |

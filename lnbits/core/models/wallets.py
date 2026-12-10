@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from lnbits.core.models.lnurl import StoredPayLinks
 from lnbits.core.models.onchain import ScanCheckpoint
 from lnbits.db import FilterModel
+from lnbits.helpers import get_public_lightning_address_domain
 from lnbits.settings import settings
 
 
@@ -203,6 +204,21 @@ class Wallet(BaseWallet):
             or self.can_receive_payments
             or self.can_send_payments
         )
+
+    def wallet_lightning_address(self) -> str | None:
+        if (
+            not settings.ln_address_creation_allowed
+            or self.deleted
+            or not self.lightning_address
+            or not (
+                self.is_lightning_wallet
+                or (self.is_lightning_shared_wallet and self.share_permissions)
+            )
+        ):
+            return None
+
+        domain = get_public_lightning_address_domain(settings.lnbits_baseurl)
+        return f"{self.lightning_address}@{domain}" if domain else None
 
     @property
     def source_wallet_id(self) -> str:

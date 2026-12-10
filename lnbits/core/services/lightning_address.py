@@ -27,6 +27,9 @@ from lnbits.core.services.payments import (
 )
 from lnbits.db import Connection
 from lnbits.exceptions import PaymentError
+from lnbits.helpers import (
+    get_public_lightning_address_domain as get_public_lightning_address_domain,
+)
 from lnbits.settings import settings
 
 MAX_SENDABLE_MSAT = 2_100_000_000_000_000_000
