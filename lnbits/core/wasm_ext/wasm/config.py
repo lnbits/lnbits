@@ -92,6 +92,11 @@ class WasmExtensionConfig(_StrictWasmModel):
     events: WasmEventsConfig = Field(
         default_factory=lambda: WasmEventsConfig.model_validate({})
     )
+    websocket_info_media_type: str | None = Field(
+        default=None,
+        max_length=100,
+        pattern=r"^application/(?:json|[a-z0-9][a-z0-9.+-]*\+json)$",
+    )
     ui: WasmUIConfig | None = None
     sdk: WasmSDKConfig | None = None
     openapi: StrictStr | None = None
@@ -104,6 +109,8 @@ class WasmExtensionConfig(_StrictWasmModel):
     def validate_event_handlers(self):
         event_exports = {e.name for e in self.wasm.exports if e.visibility == "event"}
         permissions = {p.id for p in self.permissions}
+        if self.websocket_info_media_type and "websocket.listen" not in permissions:
+            raise ValueError("WebSocket information requires websocket.listen.")
         for field, callback, permission in (
             ("onWebSocket", self.events.on_websocket, "websocket.connect"),
             ("onWebSocketClient", self.events.on_websocket_client, "websocket.listen"),

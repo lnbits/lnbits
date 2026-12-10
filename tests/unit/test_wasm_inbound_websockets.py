@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 
 from lnbits.core.models.extensions import ExtensionPermission
 from lnbits.core.services.extensions import WasmInvocationCapacityError
@@ -75,7 +76,48 @@ def relay(mocker, settings):
     callback = mocker.patch.object(
         invoke, "invoke_wasm_extension_export", return_value={"accept": True}
     )
-    return SimpleNamespace(callback=callback, installed=installed)
+    return SimpleNamespace(callback=callback, installed=installed, config=config)
+
+
+@pytest.mark.anyio
+async def test_websocket_information_uses_read_only_handler(relay):
+    relay.config.websocket_info_media_type = "application/nostr+json"
+    relay.callback.return_value = {"document": {"name": "Demo"}}
+    app = FastAPI()
+    app.include_router(websocket_router)
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as api:
+        for suffix, token in [("", None), ("/example", "example")]:
+            response = await api.get(
+                "/api/v1/ws/ext/demo" + suffix,
+                headers={"Accept": "application/nostr+json"},
+            )
+            assert response.status_code == 200 and response.json() == {"name": "Demo"}
+            assert response.headers["content-type"] == "application/nostr+json"
+            assert response.headers["access-control-allow-origin"] == "*"
+            assert relay.callback.await_args.args[2] == {"type": "info", "token": token}
+            assert relay.callback.await_args.kwargs["context"] == "websocket-handshake"
+        relay.callback.return_value = {}
+        assert (await api.get("/api/v1/ws/ext/demo")).status_code == 404
+        relay.installed.permissions = []
+        relay.callback.reset_mock()
+        assert (await api.get("/api/v1/ws/ext/demo/example")).status_code == 404
+        relay.callback.assert_not_awaited()
+
+
+def test_websocket_information_requires_listen_and_json():
+    config = {**manifest(), "websocket_info_media_type": "application/nostr+json"}
+    assert (
+        parse_wasm_extension_config("demo", config).websocket_info_media_type
+        == "application/nostr+json"
+    )
+    with pytest.raises(ValueError):
+        parse_wasm_extension_config(
+            "demo", {**config, "websocket_info_media_type": "text/html"}
+        )
+    with pytest.raises(ValueError, match="requires websocket.listen"):
+        parse_wasm_extension_config("demo", {**config, "permissions": []})
 
 
 def test_listen_permission_and_event_export():

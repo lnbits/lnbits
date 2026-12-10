@@ -63,6 +63,27 @@ class InboundWebsockets:
     def __init__(self) -> None:
         self.connections: dict[str, InboundConnection] = {}
 
+    def info_media_type(self, extension_id: str) -> str | None:
+        extension = core_app_extra.wasm_extension_registry.get(extension_id)
+        return extension.config.websocket_info_media_type if extension else None
+
+    async def information(self, extension_id: str, token: str | None) -> dict | None:
+        from lnbits.core.wasm_ext.wasm.invoke import invoke_wasm_extension_export
+
+        _, handler = await _check_access(extension_id)
+        result = await invoke_wasm_extension_export(
+            extension_id,
+            handler,
+            {"type": "info", "token": token},
+            owner_id=f"extension:{extension_id}",
+            context="websocket-handshake",
+            trigger_type="http",
+            method="GET",
+            event_type="info",
+        )
+        document = result.get("document")
+        return document if isinstance(document, dict) else None
+
     async def serve(self, extension_id: str, websocket: WebSocket) -> None:
         from lnbits.core.services.extensions import resolve_wasm_runtime_limits
 

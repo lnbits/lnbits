@@ -798,6 +798,13 @@ Extension-owned handlers can import `websocket-send-client` with
 Client IDs are process-local. Revoking the listen grant closes connected clients.
 Guest code can use the close import to disconnect a client when revoking its token.
 
+An extension can serve a JSON information document over HTTP GET at its public
+and token-bearing WebSocket URLs. Set `websocket_info_media_type` to
+`application/json` or an application media type ending in `+json`. The
+`onWebSocketClient` handler receives `{"type":"info","token":…}` in the
+read-only handshake context. Check the token and endpoint policy before
+returning `{"document":{…}}`. Returning an empty object gives the caller HTTP 404.
+
 The configured WebSocket limit (default four) caps pending and accepted inbound
 connections per extension independently of outbound sockets. Each client can send
 up to 60 messages per second, subject to the WASM invocation size limit.
