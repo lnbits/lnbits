@@ -15,6 +15,8 @@ This file guides AI coding agents working on LNbits. Keep changes small, verifie
 ## LNbits Architecture
 
 - Keep core lean. Prefer/assess extensions for non-core features.
+- Default to a Rust WASM extension when creating a new LNbits extension. Read the [WASM extension development guide](docs/wasm-extensions.md) before scaffolding.
+- If the WASM host lacks a required capability, tell the user which capability is missing and which part of the request it blocks. Do not switch to a Python extension.
 - Preserve compatibility with existing extensions and wallet backends.
 - Follow existing patterns in `lnbits/core`, `lnbits/wallets`, `lnbits/extensions`, and frontend code.
 - Place private functions at the bottom of the file and private methods at the bottom of the class.
