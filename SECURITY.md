@@ -20,6 +20,8 @@ vulnerability reporting](https://github.com/lnbits/lnbits/security/advisories/ne
 Do not open a public issue, discussion, or pull request for a security
 vulnerability.
 
+Alternatively, please send an email to ben@lnbits.com.
+
 Include enough detail for maintainers to reproduce and assess the issue, such
 as the affected version or commit, configuration, steps to reproduce, impact,
 and any proof of concept. Do not include credentials, API keys, wallet data, or
