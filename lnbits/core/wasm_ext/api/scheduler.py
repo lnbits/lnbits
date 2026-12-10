@@ -145,11 +145,7 @@ class ExtensionSchedulerAPI:
         return ScheduleDeleteResponse(deleted=deleted)
 
     async def _owner(self, scope: str) -> str | None:
-        if (
-            scope == "extension"
-            and self.api.context == "admin"
-            and self.api.owner_id == f"extension:{self.api.extension_id}"
-        ):
+        if self._is_shared_schedule_admin_request(scope):
             return None
         # A scheduled callback must not impersonate an interactive user, even if
         # it has that user's storage/notification context.
@@ -167,3 +163,10 @@ class ExtensionSchedulerAPI:
                 )
             return None
         return self.api.user_id
+
+    def _is_shared_schedule_admin_request(self, scope: str) -> bool:
+        return (
+            scope == "extension"
+            and self.api.context == "admin"
+            and self.api.owner_id == f"extension:{self.api.extension_id}"
+        )
