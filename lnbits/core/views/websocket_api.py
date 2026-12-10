@@ -8,7 +8,7 @@ from ..services import websocket_manager
 
 websocket_router = APIRouter(prefix="/api/v1/ws", tags=["Websocket"])
 extension_websocket_router = APIRouter(
-    prefix="/api/v1/ext/ws",
+    prefix="/api/v1/ext",
     tags=["Extension Websocket"],
 )
 

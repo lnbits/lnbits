@@ -1308,11 +1308,10 @@ window.WasmExtensionComponent = {
 
       this.closeWebsocketSubscription(subscriptionId)
 
+      const extensionId = encodeURIComponent(this.bridge.extensionId)
       const socket = new WebSocket(
         this.websocketUrl(
-          `/api/v1/ext/ws/${encodeURIComponent(
-            this.bridge.extensionId
-          )}/${encodeURIComponent(itemId)}`
+          `/api/v1/ext/${extensionId}/${encodeURIComponent(itemId)}`
         )
       )
       this.websocketSubscriptions.set(subscriptionId, {itemId, socket})

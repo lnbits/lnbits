@@ -58,8 +58,7 @@ jobs:
     with:
       make: openapi
 
-  test-e2e:
-    if: ${{ false }}
+  wasm-extension-e2e:
     needs: [ lint ]
     uses: ./.github/workflows/e2e.yml
 
