@@ -6,7 +6,7 @@ on:
 
 jobs:
   test-e2e:
-    name: ${{ matrix.name }}
+    name: test-e2e (${{ matrix.name }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false

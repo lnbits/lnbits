@@ -13,7 +13,7 @@ import {
   payInvoiceWithWallet,
   waitForWalletBalance
 } from './extension-helpers'
-import {walletPayLnurl} from './lnurl-helpers'
+import {LNURLPayServer} from './lnurl-helpers'
 import {PAYSPLIT} from './extensions'
 
 test('install PaySplit and split incoming payment with fake wallet', async ({
@@ -32,42 +32,46 @@ test('install PaySplit and split incoming payment with fake wallet', async ({
     maxAmountSats: 100
   })
 
-  const targetLnurl = walletPayLnurl(lnbitsServer.baseUrl, target)
-  const saved = await extensionApi(page, PAYSPLIT.extId, 'POST', '/sources', {
-    enabled: true,
-    maxAmount: 100,
-    targets: [
-      {
-        alias: 'Playwright target',
-        lnurl: targetLnurl,
-        percent: 25
-      }
-    ],
-    walletId: source.id,
-    walletName: source.name
-  })
-  const savedSource = saved.source as Record<string, unknown>
-  const savedTargets = saved.targets as Record<string, unknown>[]
-  expect(savedSource.wallet_id).toBe(source.id)
-  expect(savedTargets[0].percent).toBe(25)
+  const lnurlServer = await LNURLPayServer.start(lnbitsServer.baseUrl, target)
+  try {
+    const saved = await extensionApi(page, PAYSPLIT.extId, 'POST', '/sources', {
+      enabled: true,
+      maxAmount: 100,
+      targets: [
+        {
+          alias: 'Playwright target',
+          lnurl: lnurlServer.lnurl,
+          percent: 25
+        }
+      ],
+      walletId: source.id,
+      walletName: source.name
+    })
+    const sourceConfig = saved.source as Record<string, unknown>
+    const targets = saved.targets as Record<string, unknown>[]
+    expect(sourceConfig.wallet_id).toBe(source.id)
+    expect(targets[0].percent).toBe(25)
 
-  await page.goto('/ext/paysplit')
-  const frame = await extensionFrame(page, 'PaySplit')
-  await frame.locator('#walletSelect').selectOption(source.id)
-  await expect(frame.locator('.target-lnurl').first()).toHaveValue(
-    targetLnurl,
-    {timeout: 60_000}
-  )
+    await page.goto('/ext/paysplit')
+    const frame = await extensionFrame(page, 'PaySplit')
+    await frame.locator('#walletSelect').selectOption(source.id)
+    await expect(frame.locator('.target-lnurl').first()).toHaveValue(
+      lnurlServer.lnurl,
+      {timeout: 60_000}
+    )
 
-  const invoice = await createInvoice(page, source, {
-    amountSats: 100,
-    memo: 'PaySplit Playwright source'
-  })
-  await payInvoiceWithWallet(page, payer, invoicePaymentRequest(invoice))
-  await waitForWalletBalance(page, target, {
-    expectedSats: 25,
-    timeout: 45_000
-  })
+    const invoice = await createInvoice(page, source, {
+      amountSats: 100,
+      memo: 'PaySplit Playwright source'
+    })
+    await payInvoiceWithWallet(page, payer, invoicePaymentRequest(invoice))
+    await waitForWalletBalance(page, target, {
+      expectedSats: 25,
+      timeout: 45_000
+    })
+  } finally {
+    await lnurlServer.close()
+  }
 
   const sourceConfig = await extensionApi(
     page,

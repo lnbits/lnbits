@@ -20,7 +20,7 @@ import {
   superuserWallet,
   waitForWalletBalance
 } from './extension-helpers'
-import {walletPayLnurl} from './lnurl-helpers'
+import {LNURLPayServer} from './lnurl-helpers'
 import {PINGPONG} from './extensions'
 
 type GameInvoice = {
@@ -86,6 +86,15 @@ test('install Ping Pong, play public game, and pay winner with fake wallet', asy
   })
   expect(table.name).toBe(tableName)
 
+  const player1LnurlServer = await LNURLPayServer.start(
+    lnbitsServer.baseUrl,
+    player1PayoutTarget
+  )
+  const player2LnurlServer = await LNURLPayServer.start(
+    lnbitsServer.baseUrl,
+    player2PayoutTarget
+  )
+
   const player2Context = await browser.newContext({
     baseURL: lnbitsServer.baseUrl,
     viewport: {width: 1280, height: 900}
@@ -102,7 +111,7 @@ test('install Ping Pong, play public game, and pay winner with fake wallet', asy
       page,
       String(table.id),
       tableName,
-      walletPayLnurl(lnbitsServer.baseUrl, player1PayoutTarget)
+      player1LnurlServer.lnurl
     )
     await payInvoiceWithWallet(
       page,
@@ -135,7 +144,7 @@ test('install Ping Pong, play public game, and pay winner with fake wallet', asy
       player2Page,
       player1Game.gameId,
       tableName,
-      walletPayLnurl(lnbitsServer.baseUrl, player2PayoutTarget)
+      player2LnurlServer.lnurl
     )
     await payInvoiceWithWallet(
       player2Page,
@@ -234,6 +243,8 @@ test('install Ping Pong, play public game, and pay winner with fake wallet', asy
   } finally {
     await player2Recorder.finish()
     await player2Context.close()
+    await player1LnurlServer.close()
+    await player2LnurlServer.close()
   }
 
   await page.goto('/ext/pingpong')

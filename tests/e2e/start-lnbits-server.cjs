@@ -74,7 +74,6 @@ const server = childProcess.spawn(
       HOST: host,
       LNBITS_ADMIN_UI: 'true',
       LNBITS_BACKEND_WALLET_CLASS: 'FakeWallet',
-      LNBITS_BASEURL: baseUrl.origin,
       LNBITS_DATA_FOLDER: dataDir,
       LNBITS_ENABLE_LOG_TO_FILE: 'false',
       LNBITS_EXTENSIONS_PATH: dataDir,

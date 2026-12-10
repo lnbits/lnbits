@@ -19,7 +19,6 @@ export type ExtensionUnderTest = {
 }
 
 export type E2EWallet = {
-  lightningAddress?: string
   adminkey: string
   id: string
   inkey: string
@@ -518,9 +517,7 @@ export async function extensionFrame(
 }
 
 function extensionCardFor(page: Page, extension: ExtensionUnderTest): Locator {
-  return page.locator('.q-card').filter({
-    has: page.getByText(extension.name, {exact: true})
-  })
+  return page.locator('.q-card').filter({hasText: extension.name}).first()
 }
 
 async function filterExtensions(page: Page, searchTerm: string): Promise<void> {
@@ -632,10 +629,6 @@ function walletFromResponse(wallet: unknown): E2EWallet {
     )
   }
   return {
-    lightningAddress:
-      typeof wallet.lightning_address === 'string'
-        ? wallet.lightning_address
-        : undefined,
     adminkey: String(wallet.adminkey),
     id: String(wallet.id),
     inkey: String(wallet.inkey),

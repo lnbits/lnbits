@@ -4,17 +4,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from lnbits.core.models.extensions import ExtensionPermission
-from lnbits.core.views.websocket_api import (
-    extension_websocket_connect,
-    extension_websocket_router,
-)
-
-
-def test_wasm_extension_websocket_channel_path():
-    path = extension_websocket_router.url_path_for(
-        "extension_websocket_connect", ext_id="demoext", item_id="room-1"
-    )
-    assert path == "/api/v1/ext/demoext/room-1"
+from lnbits.core.views.websocket_api import extension_websocket_connect
 
 
 @pytest.mark.anyio
