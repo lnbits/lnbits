@@ -7,6 +7,7 @@ from lnbits.core.db import db
 from lnbits.db import Connection, dict_to_model
 from lnbits.settings import (
     AdminSettings,
+    AuthMethods,
     EditableSettings,
     FundingSourcesSettings,
     SettingsField,
@@ -39,7 +40,7 @@ async def get_admin_settings(is_super_user: bool = False) -> AdminSettings | Non
         return None
     row_dict = dict(sets)
     row_dict.pop("super_user")
-    row_dict.pop("auth_all_methods")
+    row_dict["auth_all_methods"] = [method.value for method in AuthMethods]
 
     if is_super_user:
         row_dict["lnbits_allowed_funding_sources"] = (
