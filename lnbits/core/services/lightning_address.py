@@ -1,5 +1,6 @@
 import json
 import re
+from ipaddress import ip_address
 
 from fastapi import Query, Request
 from lnurl import (
@@ -11,7 +12,7 @@ from lnurl import (
     LnurlPayResponse,
     MilliSatoshi,
 )
-from pydantic import TypeAdapter
+from pydantic import HttpUrl, TypeAdapter, ValidationError
 
 from lnbits.core.crud.wallets import (
     get_wallet,
@@ -28,10 +29,37 @@ from lnbits.core.services.payments import (
 from lnbits.db import Connection
 from lnbits.exceptions import PaymentError
 from lnbits.settings import settings
+from lnbits.utils.network import is_global_address
 
 MAX_SENDABLE_MSAT = 2_100_000_000_000_000_000
 COMMENT_ALLOWED = 799
 LIGHTNING_ADDRESS_REGEX = re.compile(r"^[a-z0-9_.-]{1,210}$")
+DNS_LABEL_REGEX = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+
+def get_public_lightning_address_domain(base_url: str) -> str | None:
+    """Return the public host and any non-default port for a Lightning address."""
+    try:
+        url = HttpUrl(base_url)
+    except ValidationError:
+        return None
+    host = (url.host or "").rstrip(".")
+    try:
+        address = ip_address(host.strip("[]"))
+    except ValueError:
+        if (
+            "." not in host
+            or len(host) > 253
+            or host.endswith((".localhost", ".local", ".home.arpa"))
+            or not all(DNS_LABEL_REGEX.fullmatch(label) for label in host.split("."))
+        ):
+            return None
+    else:
+        if not is_global_address(address):
+            return None
+
+    default_port = 443 if url.scheme == "https" else 80
+    return f"{host}:{url.port}" if url.port != default_port else host
 
 
 async def set_wallet_lightning_address(

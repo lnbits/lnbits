@@ -45,6 +45,8 @@ from .models import (
     CreateWalletResponse,
     EmptyRequest,
     ExtensionApiRequest,
+    GetLightningAddressRequest,
+    GetLightningAddressResponse,
     HttpRequest,
     HttpResponse,
     InvoiceStatusRequest,
@@ -402,6 +404,26 @@ class ExtensionHostAPI:
         return CreateWalletResponse(wallet_id=wallet.id)
 
     @extension_api_method(
+        method_id="wallet.get_lightning_address",
+        namespace="wallet",
+        name="Get wallet Lightning address",
+        host_name="get_lightning_address",
+        sdk_name="getLightningAddress",
+        description="Get or assign the wallet's LNbits Lightning address when enabled.",
+        required_permission="wallet.create_invoice",
+        require_auth=True,
+    )
+    async def wallet_get_lightning_address(
+        self, request: GetLightningAddressRequest
+    ) -> GetLightningAddressResponse:
+        wallet = await self._require_owned_wallet(
+            request.wallet_id, "Reading this wallet's Lightning address"
+        )
+        return GetLightningAddressResponse(
+            lightning_address=wallet.wallet_lightning_address()
+        )
+
+    @extension_api_method(
         method_id="wallet.create_invoice",
         namespace="wallet",
         name="Create invoice",
@@ -414,19 +436,12 @@ class ExtensionHostAPI:
     async def wallet_create_invoice(
         self, request: CreateInvoiceRequest
     ) -> CreateInvoiceResponse:
-        from lnbits.core.crud.wallets import get_wallet
         from lnbits.core.models.payments import CreateInvoice
         from lnbits.core.services.payments import create_payment_request
 
-        if not self.user_id:
-            raise PermissionError(
-                "Creating an invoice for this wallet requires an "
-                "authenticated user context."
-            )
-        wallet = await get_wallet(request.wallet_id)
-        if wallet is None or wallet.user != self.user_id:
-            raise PermissionError("Not your wallet.")
-
+        wallet = await self._require_owned_wallet(
+            request.wallet_id, "Creating an invoice for this wallet"
+        )
         payment = await create_payment_request(
             request.wallet_id,
             CreateInvoice(
@@ -1306,6 +1321,16 @@ class ExtensionHostAPI:
             f"owner_id={self.owner_id!r}"
             ")"
         )
+
+    async def _require_owned_wallet(self, wallet_id: str, action: str) -> Wallet:
+        from lnbits.core.crud.wallets import get_wallet
+
+        if not self.user_id:
+            raise PermissionError(f"{action} requires an authenticated user context.")
+        wallet = await get_wallet(wallet_id)
+        if wallet is None or wallet.user != self.user_id:
+            raise PermissionError("Not your wallet.")
+        return wallet
 
     def _can_pay_from_wallet(self, wallet: Wallet | None) -> TypeGuard[Wallet]:
         if wallet is None or self.owner_id != sha256s(wallet.user):

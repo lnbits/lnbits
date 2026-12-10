@@ -204,6 +204,25 @@ class Wallet(BaseWallet):
             or self.can_send_payments
         )
 
+    def wallet_lightning_address(self) -> str | None:
+        from lnbits.core.services.lightning_address import (
+            get_public_lightning_address_domain,
+        )
+
+        if (
+            not settings.ln_address_creation_allowed
+            or self.deleted
+            or not self.lightning_address
+            or not (
+                self.is_lightning_wallet
+                or (self.is_lightning_shared_wallet and self.share_permissions)
+            )
+        ):
+            return None
+
+        domain = get_public_lightning_address_domain(settings.lnbits_baseurl)
+        return f"{self.lightning_address}@{domain}" if domain else None
+
     @property
     def source_wallet_id(self) -> str:
         """For shared wallets return the original wallet ID, else return own ID."""
