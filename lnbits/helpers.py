@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 from datetime import UTC, datetime, timedelta
+from ipaddress import ip_address
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -15,7 +16,7 @@ from anyio.from_thread import start_blocking_portal
 from fastapi.routing import APIRoute
 from loguru import logger
 from packaging import version
-from pydantic import TypeAdapter
+from pydantic import HttpUrl, TypeAdapter, ValidationError
 from random_username.generate import generate_username  # type: ignore[import-untyped]
 from starlette.templating import Jinja2Templates
 from typing_extensions import override
@@ -23,12 +24,40 @@ from typing_extensions import override
 from lnbits.settings import settings
 from lnbits.utils.crypto import AESCipher
 from lnbits.utils.exchange_rates import currencies
+from lnbits.utils.network import is_global_address
 
 from .db import FilterModel
+
+_DNS_LABEL_REGEX = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
 
 def generate_ln_address() -> str:
     return generate_username(1)[0].lower()
+
+
+def get_public_lightning_address_domain(base_url: str) -> str | None:
+    """Return the public host and any non-default port for a Lightning address."""
+    try:
+        url = HttpUrl(base_url)
+    except ValidationError:
+        return None
+    host = (url.host or "").rstrip(".")
+    try:
+        address = ip_address(host.strip("[]"))
+    except ValueError:
+        if (
+            "." not in host
+            or len(host) > 253
+            or host.endswith((".localhost", ".local", ".home.arpa"))
+            or not all(_DNS_LABEL_REGEX.fullmatch(label) for label in host.split("."))
+        ):
+            return None
+    else:
+        if not is_global_address(address):
+            return None
+
+    default_port = 443 if url.scheme == "https" else 80
+    return f"{host}:{url.port}" if url.port != default_port else host
 
 
 def get_db_vendor_name():
