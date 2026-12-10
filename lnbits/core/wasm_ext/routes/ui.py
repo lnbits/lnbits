@@ -12,7 +12,6 @@ from lnbits.core.models import Account
 from lnbits.decorators import (
     check_access_token,
     check_account_exists,
-    check_admin,
     optional_user_id,
 )
 
@@ -30,6 +29,7 @@ from .api import (
 )
 from .security import (
     consume_wasm_extension_frame_token,
+    require_wasm_extension_admin,
     wasm_extension_frame_csp,
     wasm_extension_frame_url,
     wasm_extension_wrapper_response,
@@ -70,6 +70,7 @@ def _add_wasm_extension_frame_config_route(
     route_path = _wasm_extension_frame_config_path(extension)
     if _has_route(app, route_path, "POST"):
         return
+    check_extension_admin = require_wasm_extension_admin(extension.id)
 
     async def create_wasm_extension_frame_config(
         request: Request,
@@ -89,7 +90,7 @@ def _add_wasm_extension_frame_config_route(
         if auth in {"user", "admin"}:
             account = await check_account_exists(request, access_token, usr)
             if auth == "admin":
-                await check_admin(account)
+                await check_extension_admin(account)
             user_id: str | None = account.id
         else:
             user_id = await _optional_wasm_user_id(request, access_token, usr)
@@ -124,12 +125,15 @@ def _add_wasm_extension_wrapper_route(
 ) -> None:
     if _has_route(app, route_path, "GET"):
         return
+    check_account = (
+        require_wasm_extension_admin(extension.id)
+        if auth == "admin"
+        else check_account_exists
+    )
 
     async def serve_private_wasm_extension_page(
         request: Request,
-        account: Account = Depends(
-            check_admin if auth == "admin" else check_account_exists
-        ),
+        account: Account = Depends(check_account),
     ) -> Any:
         user = await get_user_from_account(account)
         return wasm_extension_wrapper_response(
@@ -196,7 +200,11 @@ def _add_wasm_extension_frame_route(
         serve_wasm_extension_frame,
         methods=["GET"],
         name=f"{extension.id}:frame:{frame_path}",
-        dependencies=[Depends(check_admin)] if auth == "admin" else [],
+        dependencies=(
+            [Depends(require_wasm_extension_admin(extension.id))]
+            if auth == "admin"
+            else []
+        ),
         include_in_schema=False,
     )
 

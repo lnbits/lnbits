@@ -9,6 +9,7 @@ import pytest
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 
+from lnbits.core.models.extensions import UserExtension
 from lnbits.core.models.users import Account
 from lnbits.core.wasm_ext.routes.api import (
     WasmRequestBodyTooLargeError,
@@ -212,10 +213,22 @@ def test_wasm_api_routes_are_included_in_openapi(tmp_path: Path):
 
 
 @pytest.mark.parametrize(
-    "role,status", [("anonymous", 401), ("user", 403), ("admin", 200)]
+    "role,status",
+    [
+        ("anonymous", 401),
+        ("enabled_only", 403),
+        ("disabled", 403),
+        ("other_extension", 403),
+        ("unrestricted_extension", 403),
+        ("granted", 200),
+        ("admin", 200),
+        ("admin_without_password", 403),
+    ],
 )
 def test_admin_management_routes(role, status, tmp_path, mocker, settings):
-    settings.lnbits_admin_users = ["admin"]
+    settings.lnbits_admin_users = ["admin", "admin_without_password"]
+    if role != "unrestricted_extension":
+        settings.lnbits_admin_extensions = ["demoext"]
     app = FastAPI()
     (tmp_path / "index.html").write_text("<html></html>")
     extension = _wasm_extension(
@@ -234,7 +247,20 @@ def test_admin_management_routes(role, status, tmp_path, mocker, settings):
     extension.config.ui_routes[0].auth = "admin"
     register_wasm_extension_api_routes(app, extension)
     register_wasm_extension_ui_routes(app, extension)
-    account = Account(id=role, password_hash="hash")
+    account = Account(id=role, password_hash="hash" if role == "admin" else None)
+    assignment = UserExtension(
+        user=account.id,
+        extension="otherext" if role == "other_extension" else "demoext",
+        active=role != "disabled",
+        admin_access_granted=role != "enabled_only",
+    )
+    assignments = {(assignment.user, assignment.extension): assignment}
+    mocker.patch(
+        "lnbits.decorators.get_user_extension",
+        side_effect=lambda user_id, ext_id, conn=None: assignments.get(
+            (user_id, ext_id)
+        ),
+    )
 
     async def current_account(*args):
         if role == "anonymous":
@@ -246,6 +272,12 @@ def test_admin_management_routes(role, status, tmp_path, mocker, settings):
 
     app.dependency_overrides[check_account_exists] = account_dependency
     app.dependency_overrides[check_access_token] = lambda: None
+    mocker.patch(
+        "lnbits.core.wasm_ext.routes.ui.optional_user_id", return_value=account.id
+    )
+    mocker.patch(
+        "lnbits.core.wasm_ext.routes.ui.get_user_from_account", return_value=None
+    )
     mocker.patch(
         "lnbits.core.wasm_ext.routes.ui.check_account_exists",
         side_effect=current_account,
@@ -264,16 +296,30 @@ def test_admin_management_routes(role, status, tmp_path, mocker, settings):
     )
     with TestClient(app) as client:
         assert client.post("/api/v1/ext/demoext/config").status_code == status
-        if role != "admin":
-            assert client.get("/ext/demo/1").status_code == status
-            assert client.get("/ext-frame/demoext/0").status_code == status
-        assert (
-            client.post(
-                "/api/v1/ext/demoext/_ui/frame", json={"path": "/ext/demo/1"}
-            ).status_code
-            == status
+        assert client.get("/ext/demo/1").status_code == status
+        frame_config = client.post(
+            "/api/v1/ext/demoext/_ui/frame", json={"path": "/ext/demo/1"}
         )
-    if role == "admin":
+        assert frame_config.status_code == status
+        frame_url = frame_config.json().get("frameUrl", "/ext-frame/demoext/0")
+        assert client.get(frame_url).status_code == status
+        if role == "granted":
+            pending_frame = client.post(
+                "/api/v1/ext/demoext/_ui/frame", json={"path": "/ext/demo/1"}
+            ).json()["frameUrl"]
+            assignment.admin_access_granted = False
+            assert client.get(pending_frame).status_code == 403
+            assert client.get("/ext/demo/1").status_code == 403
+            assert (
+                client.post(
+                    "/api/v1/ext/demoext/_ui/frame", json={"path": "/ext/demo/1"}
+                ).status_code
+                == 403
+            )
+            assert client.post("/api/v1/ext/demoext/config").status_code == 403
+    if status == 200:
+        invoke.assert_awaited_once()
+        assert invoke.await_args.kwargs["context"] == "admin"
         assert invoke.await_args.kwargs["owner_id"] == "extension:demoext"
         assert invoke.await_args.kwargs["user"] is None
         assert invoke.await_args.kwargs["access_token"] is None

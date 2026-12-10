@@ -803,10 +803,12 @@ connections per extension independently of outbound sockets. Each client can sen
 up to 60 messages per second, subject to the WASM invocation size limit.
 
 For management pages and API routes, declare `"auth":"admin"` in `ui_routes`
-or `api_routes`. Core checks the caller's instance Admin credentials. Admin API
-handlers use extension-owned storage, so multiple admins and socket callbacks see
-the same settings. The guest receives no administrator account token or wallet
-access from the route.
+or `api_routes`. Instance admins can use these routes. For an admin-only
+extension, a regular user with a grant for that extension can also use them
+once the extension is enabled for their account. Revoking the grant blocks
+further management requests. Admin API handlers use extension-owned storage,
+so admins, granted users, and socket callbacks see the same settings. The
+guest receives no account token or wallet access from the route.
 
 ## Resource limits
 

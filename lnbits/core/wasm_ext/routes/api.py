@@ -10,13 +10,14 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from lnbits.core.models import Account
 from lnbits.core.services.extensions import get_wasm_runtime_limits_for_extension
 from lnbits.core.wasm_ext.storage.crud import storage_get_row_owner_id
-from lnbits.decorators import check_access_token, check_account_exists, check_admin
+from lnbits.decorators import check_access_token, check_account_exists
 from lnbits.settings import settings
 
 from ..wasm.config import WasmAPIRouteConfig
 from ..wasm.invoke import invoke_wasm_extension_export
 from ..wasm.loader import WasmExtension
 from .open_api import wasm_extension_api_openapi_metadata, wasm_extension_api_tag
+from .security import require_wasm_extension_admin
 
 _WASM_EXTENSION_API_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
 
@@ -137,7 +138,11 @@ def _add_wasm_extension_api_route(
             else invoke_without_account_token
         ),
         methods=[method],
-        dependencies=[Depends(check_admin)] if auth == "admin" else [],
+        dependencies=(
+            [Depends(require_wasm_extension_admin(extension.id))]
+            if auth == "admin"
+            else []
+        ),
         name=route_name,
         tags=[wasm_extension_api_tag(extension)],
         summary=openapi.summary,
