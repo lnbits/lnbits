@@ -10,7 +10,6 @@ from fastapi.responses import JSONResponse, Response
 
 from lnbits.core.models import Account
 from lnbits.core.services.extensions import get_wasm_runtime_limits_for_extension
-from lnbits.core.wasm_ext.api.inbound_websockets import require_inbound_websocket_access
 from lnbits.core.wasm_ext.storage.crud import storage_get_row_owner_id
 from lnbits.decorators import check_access_token, check_account_exists
 from lnbits.settings import settings
@@ -131,18 +130,29 @@ async def _invoke_wasm_api_request(
     access_token: str | None = None,
 ) -> dict[str, Any] | Response:
     route_config = route.route_config
+    shared_read = isinstance(route_config.owner_context, str)
+    if shared_read:
+        request.state.redact_request_details = True
     try:
-        if route_config.owner_context == "websocket-handshake":
-            request.state.redact_request_details = True
-            payload = WasmRoutePayload(
-                _read_api_path_params(request, route.path_params), None
-            )
+        limits = await get_wasm_runtime_limits_for_extension(extension.id)
+        max_bytes = limits["wasm_runtime_max_request_bytes"]
+        if shared_read:
+            raw_body = await _read_limited_body(request, max_body_bytes=max_bytes)
+            query: dict[str, list[str]] = {}
+            for key, value in request.query_params.multi_items():
+                query.setdefault(key, []).append(value)
+            data = {
+                "path": request.path_params,
+                "query": query,
+                "body": json.loads(raw_body) if raw_body else None,
+            }
+            if route_config.owner_context == "websocket-handshake":
+                # Earlier manifests read their mapped path token at the top level.
+                data = {**_read_api_path_params(request, route.path_params), **data}
+            payload = WasmRoutePayload(data, None)
         else:
-            limits = await get_wasm_runtime_limits_for_extension(extension.id)
             payload = await _read_api_payload(
-                request,
-                route.path_params,
-                max_body_bytes=limits["wasm_runtime_max_request_bytes"],
+                request, route.path_params, max_body_bytes=max_bytes
             )
         context, owner_id = await _wasm_route_context(extension, route_config, payload)
         result = await invoke_wasm_extension_export(
@@ -157,7 +167,7 @@ async def _invoke_wasm_api_request(
             method=request.method,
             path=(
                 route.route_path
-                if context == "websocket-handshake"
+                if context == "extension-readonly"
                 else request.url.path
             ),
             request_id=request.headers.get("x-request-id"),
@@ -200,14 +210,13 @@ async def _wasm_route_context(
     route_config: WasmAPIRouteConfig,
     payload: WasmRoutePayload,
 ) -> tuple[str, str | None]:
+    owner_context = route_config.owner_context
+    if isinstance(owner_context, str):
+        return "extension-readonly", f"extension:{extension.id}"
     if route_config.auth == "admin":
         return "admin", f"extension:{extension.id}"
-    owner_context = route_config.owner_context
     if not owner_context:
         return "user", None
-    if owner_context == "websocket-handshake":
-        await require_inbound_websocket_access(extension.id)
-        return "websocket-handshake", f"extension:{extension.id}"
     source_id = payload.data.get(owner_context.id_param)
     if not isinstance(source_id, str) or not source_id:
         raise PermissionError("WASM owner-context route source is missing.")

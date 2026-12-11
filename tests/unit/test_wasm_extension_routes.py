@@ -195,6 +195,67 @@ def test_wasm_ui_route_matching_and_bridge_public_api_filtering(tmp_path: Path):
     }
 
 
+@pytest.mark.parametrize("owner_context", ["extension-readonly", "websocket-handshake"])
+def test_shared_read_preserves_path_query_and_body(tmp_path, mocker, owner_context):
+    app = FastAPI()
+    route = {
+        "method": "POST",
+        "path": "/rooms/{room_id}",
+        "export": "render",
+        "auth": "public",
+        "ownerContext": owner_context,
+    }
+    register_wasm_extension_api_routes(
+        app, _wasm_extension(tmp_path, api_routes=[route])
+    )
+    mocker.patch(
+        "lnbits.core.wasm_ext.routes.api.get_wasm_runtime_limits_for_extension",
+        return_value={"wasm_runtime_max_request_bytes": 1000},
+    )
+    invoke = mocker.patch(
+        "lnbits.core.wasm_ext.routes.api.invoke_wasm_extension_export",
+        return_value={"ok": True},
+    )
+    client = TestClient(app)
+    path = "/api/v1/ext/demoext/rooms/abc"
+    response = client.post(
+        path + "?room_id=xyz&lang=en&lang=fr", json={"room_id": "draft"}
+    )
+    assert response.status_code == 200
+    data = {
+        "path": {"room_id": "abc"},
+        "query": {"room_id": ["xyz"], "lang": ["en", "fr"]},
+        "body": {"room_id": "draft"},
+    }
+    if owner_context == "websocket-handshake":
+        data["roomId"] = "abc"
+    assert invoke.await_args.args[2] == data
+    assert invoke.await_args.kwargs["owner_id"] == "extension:demoext"
+    assert invoke.await_args.kwargs["context"] == "extension-readonly"
+    assert invoke.await_args.kwargs["path"] == "/api/v1/ext/demoext/rooms/{room_id}"
+    assert client.post(path, content=b"x" * 1001).status_code == 413
+
+
+@pytest.mark.parametrize("auth", ["public", "user", "admin"])
+def test_shared_read_keeps_route_auth(tmp_path, auth):
+    route = {
+        "method": "DELETE",
+        "path": "/scores",
+        "export": "private_render",
+        "auth": auth,
+        "ownerContext": "extension-readonly",
+    }
+    if auth == "public":
+        with pytest.raises(ValueError, match="public export"):
+            _wasm_extension(tmp_path, api_routes=[route])
+    else:
+        app = FastAPI()
+        register_wasm_extension_api_routes(
+            app, _wasm_extension(tmp_path, api_routes=[route])
+        )
+        assert TestClient(app).delete("/api/v1/ext/demoext/scores").status_code == 401
+
+
 @pytest.mark.parametrize("http_mode", [False, True])
 def test_wasm_response_mode_is_opt_in_for_each_route(tmp_path, mocker, http_mode):
     route = {"method": "POST", "path": "/jobs", "export": "render", "auth": "public"}

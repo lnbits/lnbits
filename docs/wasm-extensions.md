@@ -362,11 +362,22 @@ mounted under `/ext`, and assets under `/ext-assets/<id>/`. UI entrypoints are
 served through the core wrapper with a short-lived frame token; static HTML is
 not an alternate entrypoint.
 
-API payloads merge mapped path parameters, then query parameters, then JSON body
+By default, API payloads merge mapped path parameters, then query parameters, then JSON body
 fields; later values override earlier ones. Query values are strings. POST, PUT,
 and PATCH accept a JSON object. Configure `path_params` explicitly when names
 matter, and validate the merged payload inside the guest. Do not assume that an
 identifier came exclusively from the path.
+
+An API route can declare `"ownerContext": "extension-readonly"` to read the
+extension's shared storage with its approved `ext.storage.read` permission.
+The route chooses its path, method and authentication. The guest receives
+`path` (original parameter names), `query` (an array of strings for each key,
+including repeated values), and `body` (the JSON value, or `null` when absent).
+For example, a POST to `/rooms/abc?room=xyz&lang=en` with `{"room":"draft"}`
+passes `{"path":{"room":"abc"},"query":{"room":["xyz"],"lang":["en"]},"body":{"room":"draft"}}`
+when the route path is `/rooms/{room}`. The guest is responsible for deciding
+what it may disclose. The earlier `websocket-handshake` spelling also exposes
+mapped path parameters at the top level for existing handlers.
 
 Guests receive structured JSON. Webhooks that require raw request bytes,
 uploaded files or signature headers need additional host support.
@@ -524,7 +535,8 @@ method contract rather than assuming every utility belongs to `utils.basic`.
 | -------------------------------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | Authenticated HTTP request       | Logged-in account, owner, account access token                               | User storage and approved interactive wallet/API operations                                         |
 | Ordinary public HTTP request     | No account or owner                                                          | Explicit public capabilities only                                                                   |
-| Public route with `ownerContext` | Owner resolved from a source row; event context, no logged-in account token  | Owner-scoped operations become possible; the guest must authorize the public action                 |
+| Public route with a source row   | Owner resolved from a source row; event context, no logged-in account token  | Owner-scoped operations become possible; the guest must authorize the public action                 |
+| HTTP route with read-only access | Extension storage owner (`extension:<id>`)                                   | The guest can read shared storage with the approved `ext.storage.read` permission                   |
 | Invoice-paid event               | Event wallet; owner may be resolved from the approved source or wallet watch | Approved event work; no browser account token                                                       |
 | User schedule                    | Job's user and storage owner; no browser account token                       | Owner storage, notifications, separately authorized background payments                             |
 | Extension-wide schedule          | Extension storage owner (`extension:<id>`); no user or account token         | Extension-owned storage and approved shared work; no private user storage or selectable user wallet |
@@ -816,13 +828,6 @@ grants the permission at installation or in extension settings. Clients connect
 to `/api/v1/ext/{extension_id}` or `/api/v1/ext/{extension_id}/{token}`.
 The guest decides which endpoints to enable and how to issue and revoke tokens.
 Keep bearer URLs out of reverse-proxy access logs.
-
-An extension can also serve JSON documents on the same URLs. Declare public
-`GET` API routes at `/` and `/{token}`, after any literal GET paths. Set
-`ownerContext` to `"websocket-handshake"` to use the listener's approved
-read-only storage context. The export receives only the path parameters and
-must check access before returning the document. Use the
-[HTTP response mode](#routes-and-json) to set its status and headers.
 
 The handler receives these events in order for each connection:
 

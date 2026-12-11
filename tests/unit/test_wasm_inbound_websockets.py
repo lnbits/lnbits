@@ -4,7 +4,6 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 from lnbits.core.models.extensions import ExtensionPermission
 from lnbits.core.services.extensions import WasmInvocationCapacityError
@@ -15,7 +14,6 @@ from lnbits.core.wasm_ext.api.permissions import validate_wasm_extension_permiss
 from lnbits.core.wasm_ext.api.runtime import ExtensionAPIHost
 from lnbits.core.wasm_ext.wasm import invoke
 from lnbits.core.wasm_ext.wasm.config import parse_wasm_extension_config
-from lnbits.core.wasm_ext.wasm.loader import WasmExtension
 from lnbits.utils.logger import InterceptHandler
 from tests.helpers import make_installable_extension
 
@@ -254,11 +252,12 @@ async def test_binary_frame_closes_only_its_client(relay):
     assert relay.callback.await_args.args[2]["type"] == "closed"
 
 
-def test_handshake_can_only_read_granted_storage():
+@pytest.mark.parametrize("context", ["websocket-handshake", "extension-readonly"])
+def test_read_only_context_can_only_read_granted_storage(context):
     host = ExtensionHostAPI(
         "demo",
         ["ext.storage.read", "ext.storage.write", GRANT],
-        context="websocket-handshake",
+        context=context,
         owner_id="extension:demo",
     )
     assert host.has_authenticated_context()
@@ -295,77 +294,3 @@ def test_private_endpoint_is_redacted_in_access_logs(mocker, name, message, expe
     record = logging.LogRecord(name, logging.INFO, "", 1, "%s", (message,), None)
     InterceptHandler().emit(record)
     assert log.call_args.args[1] == expected
-
-
-def document_manifest():
-    config = manifest()
-    config["wasm"]["exports"].append({"name": "info", "visibility": "public"})
-    config["api_routes"] = [
-        {
-            "auth": "public",
-            "method": "GET",
-            "path": "/{token}",
-            "export": "info",
-            "ownerContext": "websocket-handshake",
-            "response_mode": "http",
-        }
-    ]
-    return config
-
-
-@pytest.mark.parametrize(
-    "overrides",
-    [
-        {"method": "POST"},
-        {"path": "/unrelated"},
-        {"auth": "user"},
-        {"response_mode": "invalid"},
-        {"export": "client"},
-    ],
-)
-def test_listener_document_rejects_invalid_route_options(overrides):
-    config = document_manifest()
-    config["api_routes"][0].update(overrides)
-    with pytest.raises(ValueError):
-        parse_wasm_extension_config("demo", config)
-
-
-def test_listener_document_uses_path_credential_and_requires_live_grant(
-    relay, mocker, tmp_path
-):
-    from lnbits.core.wasm_ext.routes.api import register_wasm_extension_api_routes
-
-    config = parse_wasm_extension_config("demo", document_manifest())
-    extension = WasmExtension(
-        id=config.id,
-        name=config.name,
-        version=config.version,
-        root_path=tmp_path,
-        module_path=tmp_path / config.wasm.module,
-        wit_path=None,
-        world="demo",
-        exports=config.wasm.exports,
-        config=config,
-    )
-    app = FastAPI()
-    register_wasm_extension_api_routes(app, extension)
-    call = mocker.patch(
-        "lnbits.core.wasm_ext.routes.api.invoke_wasm_extension_export",
-        return_value={"status": 200, "body": {"name": "Demo"}},
-    )
-    client = TestClient(app)
-    path = "/api/v1/ext/demo/{token}"
-    response = client.get("/api/v1/ext/demo/credential?token=other")
-    assert response.status_code == 200 and response.json() == {"name": "Demo"}
-    assert response.headers["content-type"] == "application/json"
-    assert call.await_args.args[2] == {"token": "credential"}
-    assert call.await_args.kwargs["context"] == "websocket-handshake"
-    assert call.await_args.kwargs["owner_id"] == "extension:demo"
-    assert call.await_args.kwargs["path"] == path
-
-    call.return_value = {"status": 404}
-    assert client.get("/api/v1/ext/demo/invalid").status_code == 404
-    relay.installed.permissions = []
-    call.reset_mock()
-    assert client.get("/api/v1/ext/demo/credential").status_code == 403
-    call.assert_not_awaited()
