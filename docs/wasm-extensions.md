@@ -827,7 +827,6 @@ and declare an event export in `events.onWebSocketClient`. An instance Admin
 grants the permission at installation or in extension settings. Clients connect
 to `/api/v1/ext/{extension_id}` or `/api/v1/ext/{extension_id}/{token}`.
 The guest decides which endpoints to enable and how to issue and revoke tokens.
-Keep bearer URLs out of reverse-proxy access logs.
 
 The handler receives these events in order for each connection:
 

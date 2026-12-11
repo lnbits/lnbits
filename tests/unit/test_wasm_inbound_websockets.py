@@ -1,5 +1,4 @@
 import asyncio
-import logging
 from types import SimpleNamespace
 
 import pytest
@@ -14,7 +13,6 @@ from lnbits.core.wasm_ext.api.permissions import validate_wasm_extension_permiss
 from lnbits.core.wasm_ext.api.runtime import ExtensionAPIHost
 from lnbits.core.wasm_ext.wasm import invoke
 from lnbits.core.wasm_ext.wasm.config import parse_wasm_extension_config
-from lnbits.utils.logger import InterceptHandler
 from tests.helpers import make_installable_extension
 
 GRANT = ExtensionPermission(id="websocket.listen")
@@ -262,35 +260,3 @@ def test_read_only_context_can_only_read_granted_storage(context):
     )
     assert host.has_authenticated_context()
     assert host.permissions == {"ext.storage.read"}
-
-
-@pytest.mark.parametrize(
-    ("name", "message", "expected"),
-    [
-        (
-            "uvicorn.error",
-            "WebSocket /api/v1/ext/demo/private-token [accepted]",
-            "WebSocket /api/v1/ext/demo/[redacted] [accepted]",
-        ),
-        (
-            "uvicorn.access",
-            '"GET /api/v1/ext/demo/secret?key=value HTTP/1.1" 404',
-            '"GET /api/v1/ext/demo/[redacted] HTTP/1.1" 404',
-        ),
-        (
-            "uvicorn.access",
-            '"GET /api/v1/ext/demo?token=secret HTTP/1.1" 404',
-            '"GET /api/v1/ext/demo/[redacted] HTTP/1.1" 404',
-        ),
-        (
-            "uvicorn.access",
-            "WebSocket /api/v1/ext/ws/demo/room [accepted]",
-            "WebSocket /api/v1/ext/ws/demo/room [accepted]",
-        ),
-    ],
-)
-def test_private_endpoint_is_redacted_in_access_logs(mocker, name, message, expected):
-    log = mocker.patch("lnbits.utils.logger.logger.log")
-    record = logging.LogRecord(name, logging.INFO, "", 1, "%s", (message,), None)
-    InterceptHandler().emit(record)
-    assert log.call_args.args[1] == expected

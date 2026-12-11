@@ -163,11 +163,7 @@ class AuditMiddleware(BaseHTTPMiddleware):
                 path=path,
                 request_type=request.scope.get("type", None),
                 request_method=http_method,
-                request_details=(
-                    "{}"
-                    if getattr(request.state, "redact_request_details", False)
-                    else request_details
-                ),
+                request_details=request_details,
                 response_code=response_code,
                 duration=duration,
             )

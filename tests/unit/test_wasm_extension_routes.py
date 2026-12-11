@@ -232,7 +232,7 @@ def test_shared_read_preserves_path_query_and_body(tmp_path, mocker, owner_conte
     assert invoke.await_args.args[2] == data
     assert invoke.await_args.kwargs["owner_id"] == "extension:demoext"
     assert invoke.await_args.kwargs["context"] == "extension-readonly"
-    assert invoke.await_args.kwargs["path"] == "/api/v1/ext/demoext/rooms/{room_id}"
+    assert invoke.await_args.kwargs["path"] == path
     assert client.post(path, content=b"x" * 1001).status_code == 413
 
 

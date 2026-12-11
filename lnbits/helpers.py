@@ -416,18 +416,6 @@ def get_api_routes(routes: list) -> dict[str, str]:
     return data
 
 
-_PRIVATE_EXTENSION_URL = re.compile(
-    r"(/api/v1/(?:ws/)?ext/[A-Za-z0-9_-]+)"
-    r"""(?:/[^/\s"'?]+/?(?:\?[^\s"']*)?|\?[^\s"']*)(?=[\s"']|$)"""
-)
-
-
-def redact_extension_url(message: str) -> str:
-    if "/ext/" in message:
-        return _PRIVATE_EXTENSION_URL.sub(r"\1/[redacted]", message)
-    return message
-
-
 def path_segments(path: str) -> list[str]:
     path = path.strip("/")
     return path.split("/")

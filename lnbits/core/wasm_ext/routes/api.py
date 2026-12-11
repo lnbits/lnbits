@@ -130,13 +130,10 @@ async def _invoke_wasm_api_request(
     access_token: str | None = None,
 ) -> dict[str, Any] | Response:
     route_config = route.route_config
-    shared_read = isinstance(route_config.owner_context, str)
-    if shared_read:
-        request.state.redact_request_details = True
     try:
         limits = await get_wasm_runtime_limits_for_extension(extension.id)
         max_bytes = limits["wasm_runtime_max_request_bytes"]
-        if shared_read:
+        if isinstance(route_config.owner_context, str):
             raw_body = await _read_limited_body(request, max_body_bytes=max_bytes)
             query: dict[str, list[str]] = {}
             for key, value in request.query_params.multi_items():
@@ -165,11 +162,7 @@ async def _invoke_wasm_api_request(
             owner_id=owner_id,
             trigger_type="http",
             method=request.method,
-            path=(
-                route.route_path
-                if context == "extension-readonly"
-                else request.url.path
-            ),
+            path=request.url.path,
             request_id=request.headers.get("x-request-id"),
             request_bytes=payload.request_bytes,
             context_data={"origin": _request_origin(request)},

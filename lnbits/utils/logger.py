@@ -8,7 +8,7 @@ from pathlib import Path
 from loguru import logger
 
 from lnbits.core.services import websocket_updater
-from lnbits.helpers import get_db_vendor_name, redact_extension_url
+from lnbits.helpers import get_db_vendor_name
 from lnbits.settings import settings
 
 
@@ -118,7 +118,4 @@ class InterceptHandler(logging.Handler):
             level = logger.level(record.levelname).name
         except ValueError:
             level = record.levelno
-        message = record.getMessage()
-        if record.name.startswith("uvicorn"):
-            message = redact_extension_url(message)
-        logger.log(level, message)
+        logger.log(level, record.getMessage())
