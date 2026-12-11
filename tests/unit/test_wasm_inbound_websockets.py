@@ -250,12 +250,11 @@ async def test_binary_frame_closes_only_its_client(relay):
     assert relay.callback.await_args.args[2]["type"] == "closed"
 
 
-@pytest.mark.parametrize("context", ["websocket-handshake", "extension-readonly"])
-def test_read_only_context_can_only_read_granted_storage(context):
+def test_handshake_can_only_read_granted_storage():
     host = ExtensionHostAPI(
         "demo",
         ["ext.storage.read", "ext.storage.write", GRANT],
-        context=context,
+        context="websocket-handshake",
         owner_id="extension:demo",
     )
     assert host.has_authenticated_context()

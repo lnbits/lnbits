@@ -102,7 +102,8 @@ class ExtensionHostAPI:
     ) -> None:
         self.extension_id = extension_id
         self.permissions, self.permission_policies = self._permission_data(permissions)
-        if context in {"websocket-handshake", "extension-readonly"}:
+        if context == "websocket-handshake":
+            # An unauthenticated peer may only trigger a read of admission state.
             self.permissions.intersection_update({"ext.storage.read"})
         self.user_id = user_id
         self.access_token = access_token
@@ -1305,7 +1306,6 @@ class ExtensionHostAPI:
             "schedule",
             "websocket",
             "websocket-handshake",
-            "extension-readonly",
         }
 
     def _require_owner_id(self) -> str:

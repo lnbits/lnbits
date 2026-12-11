@@ -362,21 +362,17 @@ mounted under `/ext`, and assets under `/ext-assets/<id>/`. UI entrypoints are
 served through the core wrapper with a short-lived frame token; static HTML is
 not an alternate entrypoint.
 
-By default, query parameters (strings) override mapped path parameters
-(`path_params`). JSON body fields override both on POST, PUT and PATCH.
-Guests receive structured JSON. Request headers, raw bytes and uploads are unavailable.
+API payloads merge mapped path parameters, then query parameters, then JSON body
+fields; later values override earlier ones. Query values are strings. POST, PUT,
+and PATCH accept a JSON object. Configure `path_params` explicitly when names
+matter, and validate the merged payload inside the guest. Do not assume that an
+identifier came exclusively from the path.
 
-With `"ownerContext": "extension-readonly"`, a route can read shared storage
-with the `ext.storage.read` grant. The guest receives `path` (original parameter
-names), `query` (an array of strings per key) and `body` (JSON or `null` when
-absent). The legacy `websocket-handshake` alias also supplies mapped path
-parameters at the top level.
-
-Routes return the export result as JSON with HTTP 200 by default. With
-`"response_mode": "http"`, return `status` (200–599) and optional `headers`
-and `body`. Omit `body` for 204, 205 and 304. Supported content types are
-`application/json` (default), `application/*+json` and `text/plain` (string
-body). See the [supported response headers](../lnbits/core/wasm_ext/routes/response.py).
+Guests receive structured JSON, not a FastAPI request with arbitrary headers,
+raw body, uploaded files, or control over response headers and status. A webhook
+scheme that needs signatures over raw bytes or a special header may need a host
+change. Returning `{ "ok": false, "error": "..." }` is an extension convention
+and can still produce HTTP 200; handle business errors and transport errors.
 
 Sources: [API routing](../lnbits/core/wasm_ext/routes/api.py),
 [UI routing](../lnbits/core/wasm_ext/routes/ui.py),
@@ -505,8 +501,7 @@ method contract rather than assuming every utility belongs to `utils.basic`.
 | -------------------------------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | Authenticated HTTP request       | Logged-in account, owner, account access token                               | User storage and approved interactive wallet/API operations                                         |
 | Ordinary public HTTP request     | No account or owner                                                          | Explicit public capabilities only                                                                   |
-| Public route with a source row   | Owner resolved from a source row; event context, no logged-in account token  | Owner-scoped operations become possible; the guest must authorize the public action                 |
-| HTTP route with read-only access | Extension storage owner (`extension:<id>`)                                   | The guest can read shared storage with the approved `ext.storage.read` permission                   |
+| Public route with `ownerContext` | Owner resolved from a source row; event context, no logged-in account token  | Owner-scoped operations become possible; the guest must authorize the public action                 |
 | Invoice-paid event               | Event wallet; owner may be resolved from the approved source or wallet watch | Approved event work; no browser account token                                                       |
 | User schedule                    | Job's user and storage owner; no browser account token                       | Owner storage, notifications, separately authorized background payments                             |
 | Extension-wide schedule          | Extension storage owner (`extension:<id>`); no user or account token         | Extension-owned storage and approved shared work; no private user storage or selectable user wallet |

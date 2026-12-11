@@ -63,19 +63,12 @@ class WasmAPIRouteConfig(_StrictWasmModel):
     export: StrictStr
     auth: Literal["public", "user", "admin"]
     path_params: dict[str, StrictStr] = Field(default_factory=dict)
-    owner_context: (
-        WasmRouteOwnerContext
-        | Literal["extension-readonly", "websocket-handshake"]
-        | None
-    ) = Field(None, alias="ownerContext")
-    response_mode: Literal["json", "http"] = "json"
+    owner_context: WasmRouteOwnerContext | None = Field(None, alias="ownerContext")
     openapi: StrictStr | None = None
 
     @model_validator(mode="after")
-    def validate_route_options(self):
-        if self.auth == "admin" and isinstance(
-            self.owner_context, WasmRouteOwnerContext
-        ):
+    def validate_admin_owner(self):
+        if self.auth == "admin" and self.owner_context is not None:
             raise ValueError("Admin routes use the extension owner.")
         return self
 
@@ -119,16 +112,6 @@ class WasmExtensionConfig(_StrictWasmModel):
                 raise ValueError(f"{field} must name an event export.")
             if permission in permissions and not callback:
                 raise ValueError(f"{permission} requires an {field} event export.")
-        public_exports = {e.name for e in self.wasm.exports if e.visibility == "public"}
-        for route in self.api_routes:
-            if (
-                isinstance(route.owner_context, str)
-                and route.auth == "public"
-                and route.export not in public_exports
-            ):
-                raise ValueError(
-                    "Public shared storage routes require a public export."
-                )
         schedules = self.schedules
         wasm = self.wasm
         handlers = [schedule.handler for schedule in schedules]

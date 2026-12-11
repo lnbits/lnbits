@@ -69,11 +69,7 @@ async def invoke_wasm_extension_export(
     _check_wasm_request_size(effective_request_bytes, limits)
     # Marked exports share an owner lock across all invocation contexts,
     # including authenticated routes, public owner routes, events and schedules.
-    caller_id = _user_id(user)
-    # Authorize the caller, but execute shared reads under the extension owner.
-    user_id, access_token = (
-        (None, None) if context == "extension-readonly" else (caller_id, access_token)
-    )
+    user_id = _user_id(user)
     lock = _invocation_lock(
         extension, export_name, sha256s(user_id) if user_id else owner_id
     )
@@ -82,7 +78,7 @@ async def invoke_wasm_extension_export(
         extension_id=extension.id,
         export_name=export_name,
         trigger_type=trigger_type,
-        user_id=caller_id or owner_id,
+        user_id=user_id or owner_id,
         wallet_id=wallet_id,
         request_id=request_id,
         method=method,
@@ -96,7 +92,7 @@ async def invoke_wasm_extension_export(
     )
     await _acquire_invocation_lock(lock, invocation.id)
     try:
-        await _check_admin_extension_owner(ext_id, caller_id, owner_id)
+        await _check_admin_extension_owner(ext_id, user_id, owner_id)
         if on_admitted:
             on_admitted()
         api = ExtensionHostAPI(

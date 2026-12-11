@@ -46,41 +46,6 @@ def invocation_runtime(mocker):
 
 
 @pytest.mark.anyio
-async def test_shared_read_checks_caller_and_uses_extension_owner(
-    mocker, invocation_runtime
-):
-    check = mocker.patch(
-        "lnbits.core.wasm_ext.wasm.invoke._check_admin_extension_owner"
-    )
-    lock = mocker.patch(
-        "lnbits.core.wasm_ext.wasm.invoke._invocation_lock", return_value=None
-    )
-
-    def read(_extension, _export, _payload, api, *_):
-        return {
-            "owner": api.owner_id,
-            "user": api.user_id,
-            "access_token": api.access_token,
-        }
-
-    mocker.patch(
-        "lnbits.core.wasm_ext.wasm.invoke._invoke_wasm_extension_export_sync",
-        side_effect=read,
-    )
-    result = await invoke_wasm_extension_export(
-        "demo",
-        "finish",
-        user=SimpleNamespace(id="alice"),
-        context="extension-readonly",
-        owner_id="extension:demo",
-        access_token="caller-credential",
-    )
-    check.assert_awaited_once_with("demo", "alice", "extension:demo")
-    assert lock.call_args.args[2] == "extension:demo"
-    assert result == {"owner": "extension:demo", "user": None, "access_token": None}
-
-
-@pytest.mark.anyio
 async def test_sync_exports_share_owner_lock_across_contexts(
     mocker, invocation_runtime
 ):
