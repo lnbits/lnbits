@@ -568,3 +568,25 @@ async def test_nwc_wallet(test_data: WalletTest):
 )
 async def test_nwc_wallet_bad(test_data: WalletTest):
     await run(test_data)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("expiry", [None, 600])
+async def test_nwc_create_invoice_forwards_expiry(nwc_payment_wallet, expiry):
+    wallet = nwc_payment_wallet
+    wallet.conn.supports_method.side_effect = lambda method: method == "make_invoice"
+    wallet.conn.call.return_value = {
+        "payment_hash": "payment-hash",
+        "invoice": "lnbc1",
+        "created_at": 1_000,
+    }
+
+    response = await wallet.create_invoice(1, memo="test", expiry=expiry)
+
+    assert response.ok is True
+    method, params = wallet.conn.call.await_args.args
+    assert method == "make_invoice"
+    if expiry:
+        assert params["expiry"] == expiry
+    else:
+        assert "expiry" not in params
