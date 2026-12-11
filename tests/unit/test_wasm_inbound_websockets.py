@@ -15,6 +15,7 @@ from lnbits.core.wasm_ext.api.permissions import validate_wasm_extension_permiss
 from lnbits.core.wasm_ext.api.runtime import ExtensionAPIHost
 from lnbits.core.wasm_ext.wasm import invoke
 from lnbits.core.wasm_ext.wasm.config import parse_wasm_extension_config
+from lnbits.core.wasm_ext.wasm.loader import WasmExtension
 from lnbits.utils.logger import InterceptHandler
 from tests.helpers import make_installable_extension
 
@@ -329,12 +330,22 @@ def test_listener_document_rejects_invalid_route_options(overrides):
         parse_wasm_extension_config("demo", config)
 
 
-def test_listener_document_uses_path_credential_and_requires_live_grant(relay, mocker):
+def test_listener_document_uses_path_credential_and_requires_live_grant(
+    relay, mocker, tmp_path
+):
     from lnbits.core.wasm_ext.routes.api import register_wasm_extension_api_routes
 
     config = parse_wasm_extension_config("demo", document_manifest())
-    extension = SimpleNamespace(
-        id="demo", name="Demo", exports=config.wasm.exports, config=config
+    extension = WasmExtension(
+        id=config.id,
+        name=config.name,
+        version=config.version,
+        root_path=tmp_path,
+        module_path=tmp_path / config.wasm.module,
+        wit_path=None,
+        world="demo",
+        exports=config.wasm.exports,
+        config=config,
     )
     app = FastAPI()
     register_wasm_extension_api_routes(app, extension)
