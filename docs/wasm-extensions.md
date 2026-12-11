@@ -362,51 +362,21 @@ mounted under `/ext`, and assets under `/ext-assets/<id>/`. UI entrypoints are
 served through the core wrapper with a short-lived frame token; static HTML is
 not an alternate entrypoint.
 
-By default, API payloads merge mapped path parameters, then query parameters, then JSON body
-fields; later values override earlier ones. Query values are strings. POST, PUT,
-and PATCH accept a JSON object. Configure `path_params` explicitly when names
-matter, and validate the merged payload inside the guest. Do not assume that an
-identifier came exclusively from the path.
+By default, query parameters (strings) override mapped path parameters
+(`path_params`). JSON body fields override both on POST, PUT and PATCH.
+Guests receive structured JSON. Request headers, raw bytes and uploads are unavailable.
 
-An API route can declare `"ownerContext": "extension-readonly"` to read the
-extension's shared storage with its approved `ext.storage.read` permission.
-The route chooses its path, method and authentication. The guest receives
-`path` (original parameter names), `query` (an array of strings for each key,
-including repeated values), and `body` (the JSON value, or `null` when absent).
-For example, a POST to `/rooms/abc?room=xyz&lang=en` with `{"room":"draft"}`
-passes `{"path":{"room":"abc"},"query":{"room":["xyz"],"lang":["en"]},"body":{"room":"draft"}}`
-when the route path is `/rooms/{room}`. The guest is responsible for deciding
-what it may disclose. The earlier `websocket-handshake` spelling also exposes
-mapped path parameters at the top level for existing handlers.
+With `"ownerContext": "extension-readonly"`, a route can read shared storage
+with the `ext.storage.read` grant. The guest receives `path` (original parameter
+names), `query` (an array of strings per key) and `body` (JSON or `null` when
+absent). The legacy `websocket-handshake` alias also supplies mapped path
+parameters at the top level.
 
-Guests receive structured JSON. Webhooks that require raw request bytes,
-uploaded files or signature headers need additional host support.
-
-By default, the host returns the entire export result as JSON with HTTP 200.
-Set `"response_mode": "http"` on an API route to let the export choose the
-status, headers and body. For example, a POST handler can return:
-
-```json
-{
-  "status": 202,
-  "headers": {"Retry-After": "30"},
-  "body": {"state": "queued"}
-}
-```
-
-Supply a final status from 200 to 599. Both `headers` and `body` are optional.
-An omitted body produces an empty response. Statuses 204, 205 and 304 require
-an empty body. The default content type for a body is `application/json`.
-An export can set `Content-Type` to `application/*+json` for JSON or
-`text/plain` for a string. Each accepts an optional UTF-8 charset.
-
-The host accepts `Allow`, `Cache-Control`, `Content-Language`, `Content-Type`,
-`ETag`, `Expires`, `Last-Modified`, `Retry-After`, `Vary`, and the CORS
-response headers `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`,
-`Access-Control-Allow-Headers`, `Access-Control-Expose-Headers` and
-`Access-Control-Max-Age`. It sets `X-Content-Type-Options: nosniff`. Use the
-route's OpenAPI metadata to document response types and statuses. Server-wide
-CORS middleware also applies to cross-origin requests and preflights.
+Routes return the export result as JSON with HTTP 200 by default. With
+`"response_mode": "http"`, return `status` (200–599) and optional `headers`
+and `body`. Omit `body` for 204, 205 and 304. Supported content types are
+`application/json` (default), `application/*+json` and `text/plain` (string
+body). See the [supported response headers](../lnbits/core/wasm_ext/routes/response.py).
 
 Sources: [API routing](../lnbits/core/wasm_ext/routes/api.py),
 [UI routing](../lnbits/core/wasm_ext/routes/ui.py),
