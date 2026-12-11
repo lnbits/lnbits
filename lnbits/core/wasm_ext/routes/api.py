@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated, Any
 
@@ -20,6 +19,7 @@ from ..wasm.config import WasmAPIRouteConfig
 from ..wasm.invoke import invoke_wasm_extension_export
 from ..wasm.loader import WasmExtension
 from .open_api import wasm_extension_api_openapi_metadata, wasm_extension_api_tag
+from .response import wasm_http_response
 from .security import require_wasm_extension_admin
 
 _WASM_EXTENSION_API_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
@@ -86,36 +86,26 @@ def _add_wasm_extension_api_route(
         request: Request,
         access_token: Annotated[str | None, Depends(check_access_token)],
         account: Account = Depends(check_account_exists),
-    ) -> dict[str, Any]:
+    ) -> dict[str, Any] | Response:
         return await _invoke_wasm_api_request(
             extension, route_registration, request, account, access_token
         )
 
-    async def invoke_without_account_token(request: Request) -> dict[str, Any]:
+    async def invoke_without_account_token(
+        request: Request,
+    ) -> dict[str, Any] | Response:
         return await _invoke_wasm_api_request(extension, route_registration, request)
 
-    async def read_json_document(request: Request) -> JSONResponse:
-        result = await _invoke_wasm_api_request(extension, route_registration, request)
-        return _json_document_response(result, route_config.response_media_type)
-
-    endpoint: Callable
-    response_class: type[Response] = JSONResponse
-    responses: dict[int | str, dict[str, Any]] | None = None
-    if route_config.response_media_type:
-        endpoint = read_json_document
-        response_class = Response
-        content = {route_config.response_media_type: {"schema": {"type": "object"}}}
-        responses = {200: {"content": content}}
-    elif auth == "user":
-        endpoint = invoke_private_wasm_extension_export
-    else:
-        endpoint = invoke_without_account_token
-
+    http_response = route_config.response_mode == "http"
     app.add_api_route(
         route_path,
-        endpoint,
-        response_class=response_class,
-        responses=responses,
+        (
+            invoke_private_wasm_extension_export
+            if auth == "user"
+            else invoke_without_account_token
+        ),
+        response_class=Response if http_response else JSONResponse,
+        response_model=None if http_response else dict[str, Any],
         methods=[method],
         dependencies=(
             [Depends(require_wasm_extension_admin(extension.id))]
@@ -139,7 +129,7 @@ async def _invoke_wasm_api_request(
     request: Request,
     account: Account | None = None,
     access_token: str | None = None,
-) -> dict[str, Any]:
+) -> dict[str, Any] | Response:
     route_config = route.route_config
     try:
         if route_config.owner_context == "websocket-handshake":
@@ -155,7 +145,7 @@ async def _invoke_wasm_api_request(
                 max_body_bytes=limits["wasm_runtime_max_request_bytes"],
             )
         context, owner_id = await _wasm_route_context(extension, route_config, payload)
-        return await invoke_wasm_extension_export(
+        result = await invoke_wasm_extension_export(
             extension.id,
             route.export_name,
             payload.data,
@@ -182,25 +172,9 @@ async def _invoke_wasm_api_request(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-def _json_document_response(
-    result: dict[str, Any], media_type: str | None
-) -> JSONResponse:
-    body = result.get("body")
-    found = isinstance(body, dict)
-    return JSONResponse(
-        body if found else {"detail": "Not found"},
-        status_code=200 if found else 404,
-        media_type=media_type if found else "application/json",
-        headers={
-            "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Methods": "GET, OPTIONS",
-            "Access-Control-Allow-Headers": "Accept",
-            "Cache-Control": "no-store",
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
+    if route_config.response_mode == "http":
+        return wasm_http_response(result)
+    return result
 
 
 async def _read_api_payload(

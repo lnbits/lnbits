@@ -27,6 +27,7 @@ from lnbits.core.wasm_ext.routes.assets import (
     _wasm_extension_core_asset_response,
 )
 from lnbits.core.wasm_ext.routes.register import _format_wasm_extension_size
+from lnbits.core.wasm_ext.routes.response import wasm_http_response
 from lnbits.core.wasm_ext.routes.security import (
     consume_wasm_extension_frame_token,
     wasm_extension_frame_csp,
@@ -192,6 +193,78 @@ def test_wasm_ui_route_matching_and_bridge_public_api_filtering(tmp_path: Path):
         "/api/v1/ext/demoext/public/{item_id}",
         "/api/v1/ext/demoext/private/{item_id}",
     }
+
+
+@pytest.mark.parametrize("http_mode", [False, True])
+def test_wasm_response_mode_is_opt_in_for_each_route(tmp_path, mocker, http_mode):
+    route = {"method": "POST", "path": "/jobs", "export": "render", "auth": "public"}
+    if http_mode:
+        route["response_mode"] = "http"
+    app = FastAPI()
+    register_wasm_extension_api_routes(
+        app, _wasm_extension(tmp_path, api_routes=[route])
+    )
+    result = {
+        "status": 202,
+        "headers": {"Content-Type": "application/example+json", "Retry-After": "30"},
+        "body": ["queued"],
+    }
+    mocker.patch(
+        "lnbits.core.wasm_ext.routes.api.invoke_wasm_extension_export",
+        return_value=result,
+    )
+    mocker.patch(
+        "lnbits.core.wasm_ext.routes.api.get_wasm_runtime_limits_for_extension",
+        return_value={"wasm_runtime_max_request_bytes": 1024},
+    )
+    response = TestClient(app).post("/api/v1/ext/demoext/jobs", json={})
+    assert "access-control-allow-origin" not in response.headers
+    if http_mode:
+        assert response.status_code == 202
+        assert response.headers["content-type"] == "application/example+json"
+        assert response.headers["retry-after"] == "30"
+        assert response.json() == ["queued"]
+    else:
+        assert response.status_code == 200 and response.json() == result
+        assert "retry-after" not in response.headers
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        {},
+        {"status": "200"},
+        {"status": 101},
+        {"status": 600},
+        {"status": 204, "body": {"ok": True}},
+        {"status": 200, "headers": []},
+        {"status": 200, "headers": {"Content-Type": "text/html"}},
+        {"status": 200, "headers": {"Content-Type": "text/plain"}, "body": {}},
+        {"status": 200, "headers": {"Set-Cookie": "example=1"}},
+        {"status": 200, "headers": {"Content-Length": "10"}},
+        {"status": 200, "headers": {"ETag": "invalid\nvalue"}},
+        {"status": 200, "headers": {"ETag": "one", "etag": "two"}},
+    ],
+)
+def test_wasm_http_response_rejects_invalid_guest_output(result):
+    with pytest.raises(HTTPException) as error:
+        wasm_http_response(result)
+    assert error.value.status_code == 500
+
+
+def test_wasm_http_response_supports_text_and_empty_responses():
+    response = wasm_http_response(
+        {
+            "status": 200,
+            "headers": {"Content-Type": "text/plain; charset=utf-8"},
+            "body": "completed",
+        }
+    )
+    assert response.body == b"completed"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    empty = wasm_http_response({"status": 204})
+    assert empty.status_code == 204 and empty.body == b""
+    assert "content-length" not in empty.headers
 
 
 def test_wasm_api_routes_are_included_in_openapi(tmp_path: Path):

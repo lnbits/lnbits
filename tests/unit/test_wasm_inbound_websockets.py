@@ -307,7 +307,7 @@ def document_manifest():
             "path": "/{token}",
             "export": "info",
             "ownerContext": "websocket-handshake",
-            "response_media_type": "application/example+json",
+            "response_mode": "http",
         }
     ]
     return config
@@ -319,7 +319,7 @@ def document_manifest():
         {"method": "POST"},
         {"path": "/unrelated"},
         {"auth": "user"},
-        {"response_media_type": "text/html"},
+        {"response_mode": "invalid"},
         {"export": "client"},
     ],
 )
@@ -351,21 +351,19 @@ def test_listener_document_uses_path_credential_and_requires_live_grant(
     register_wasm_extension_api_routes(app, extension)
     call = mocker.patch(
         "lnbits.core.wasm_ext.routes.api.invoke_wasm_extension_export",
-        return_value={"body": {"name": "Demo"}},
+        return_value={"status": 200, "body": {"name": "Demo"}},
     )
     client = TestClient(app)
     path = "/api/v1/ext/demo/{token}"
     response = client.get("/api/v1/ext/demo/credential?token=other")
     assert response.status_code == 200 and response.json() == {"name": "Demo"}
-    assert response.headers["content-type"] == "application/example+json"
+    assert response.headers["content-type"] == "application/json"
     assert call.await_args.args[2] == {"token": "credential"}
     assert call.await_args.kwargs["context"] == "websocket-handshake"
     assert call.await_args.kwargs["owner_id"] == "extension:demo"
     assert call.await_args.kwargs["path"] == path
-    content = app.openapi()["paths"][path]["get"]["responses"]["200"]["content"]
-    assert set(content) == {"application/example+json"}
 
-    call.return_value = {}
+    call.return_value = {"status": 404}
     assert client.get("/api/v1/ext/demo/invalid").status_code == 404
     relay.installed.permissions = []
     call.reset_mock()

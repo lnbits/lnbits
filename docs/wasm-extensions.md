@@ -368,11 +368,34 @@ and PATCH accept a JSON object. Configure `path_params` explicitly when names
 matter, and validate the merged payload inside the guest. Do not assume that an
 identifier came exclusively from the path.
 
-Guests receive structured JSON, not a FastAPI request with arbitrary headers,
-raw body, uploaded files, or control over response headers and status. A webhook
-scheme that needs signatures over raw bytes or a special header may need a host
-change. Returning `{ "ok": false, "error": "..." }` is an extension convention
-and can still produce HTTP 200; handle business errors and transport errors.
+Guests receive structured JSON. Webhooks that require raw request bytes,
+uploaded files or signature headers need additional host support.
+
+By default, the host returns the entire export result as JSON with HTTP 200.
+Set `"response_mode": "http"` on an API route to let the export choose the
+status, headers and body. For example, a POST handler can return:
+
+```json
+{
+  "status": 202,
+  "headers": {"Retry-After": "30"},
+  "body": {"state": "queued"}
+}
+```
+
+Supply a final status from 200 to 599. Both `headers` and `body` are optional.
+An omitted body produces an empty response. Statuses 204, 205 and 304 require
+an empty body. The default content type for a body is `application/json`.
+An export can set `Content-Type` to `application/*+json` for JSON or
+`text/plain` for a string. Each accepts an optional UTF-8 charset.
+
+The host accepts `Allow`, `Cache-Control`, `Content-Language`, `Content-Type`,
+`ETag`, `Expires`, `Last-Modified`, `Retry-After`, `Vary`, and the CORS
+response headers `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`,
+`Access-Control-Allow-Headers`, `Access-Control-Expose-Headers` and
+`Access-Control-Max-Age`. It sets `X-Content-Type-Options: nosniff`. Use the
+route's OpenAPI metadata to document response types and statuses. Server-wide
+CORS middleware also applies to cross-origin requests and preflights.
 
 Sources: [API routing](../lnbits/core/wasm_ext/routes/api.py),
 [UI routing](../lnbits/core/wasm_ext/routes/ui.py),
@@ -798,10 +821,8 @@ An extension can also serve JSON documents on the same URLs. Declare public
 `GET` API routes at `/` and `/{token}`, after any literal GET paths. Set
 `ownerContext` to `"websocket-handshake"` to use the listener's approved
 read-only storage context. The export receives only the path parameters and
-must check access before returning the document. Set `response_media_type`
-to `application/json` or an `application/*+json` media type to return
-`{"body": {...}}` as a JSON document with cross-origin GET support.
-Returning `{}` produces a 404.
+must check access before returning the document. Use the
+[HTTP response mode](#routes-and-json) to set its status and headers.
 
 The handler receives these events in order for each connection:
 
