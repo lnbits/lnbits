@@ -4,10 +4,11 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 from lnbits.core.models.extensions import ExtensionPermission
 from lnbits.core.services.extensions import WasmInvocationCapacityError
-from lnbits.core.views.websocket_api import websocket_router
+from lnbits.core.views.websocket_api import extension_websocket_router
 from lnbits.core.wasm_ext.api import inbound_websockets as ws
 from lnbits.core.wasm_ext.api.host import ExtensionHostAPI
 from lnbits.core.wasm_ext.api.permissions import validate_wasm_extension_permissions
@@ -39,7 +40,7 @@ def manifest():
 class Client:
     def __init__(self, path):
         app = FastAPI()
-        app.include_router(websocket_router)
+        app.include_router(extension_websocket_router)
         self.incoming = asyncio.Queue()
         self.outgoing = asyncio.Queue()
         self.incoming.put_nowait({"type": "websocket.connect"})
@@ -100,7 +101,7 @@ def test_listen_permission_and_event_export():
 @pytest.mark.parametrize("decision", [{}, {"accept": False}, {"accept": "true"}])
 async def test_guest_must_explicitly_accept_before_upgrade(relay, decision):
     relay.callback.return_value = decision
-    client = Client("/api/v1/ws/ext/demo/invalid")
+    client = Client("/api/v1/ext/demo/invalid")
     assert (await client.frame())["type"] == "websocket.close"
     await client.task
     relay.callback.assert_awaited_once()
@@ -111,9 +112,9 @@ async def test_guest_must_explicitly_accept_before_upgrade(relay, decision):
 
 @pytest.mark.anyio
 async def test_client_lifecycle_and_targeted_reply(relay):
-    public = Client("/api/v1/ws/ext/demo")
+    public = Client("/api/v1/ext/demo")
     assert (await public.frame())["type"] == "websocket.accept"
-    private = Client("/api/v1/ws/ext/demo/secret-token")
+    private = Client("/api/v1/ext/demo/secret-token")
     assert (await private.frame())["type"] == "websocket.accept"
     events = [call.args[2] for call in relay.callback.await_args_list]
     assert [(e["type"], e["token"]) for e in events] == [
@@ -177,9 +178,9 @@ async def test_pending_handshake_counts_towards_quota_and_revocation(relay):
 
     relay.callback.side_effect = authorize
     relay.installed.wasm_runtime_limits = {"wasm_runtime_max_websockets_per_user": 1}
-    pending = Client("/api/v1/ws/ext/demo")
+    pending = Client("/api/v1/ext/demo")
     await asyncio.wait_for(entered.wait(), 2)
-    extra = Client("/api/v1/ws/ext/demo")
+    extra = Client("/api/v1/ext/demo")
     assert (await extra.frame())["code"] == 1013
     await extra.task
     relay.installed.permissions = []
@@ -187,7 +188,7 @@ async def test_pending_handshake_counts_towards_quota_and_revocation(relay):
     assert (await pending.frame())["type"] == "websocket.close"
     finish.set()
     await pending.task
-    denied = Client("/api/v1/ws/ext/demo")
+    denied = Client("/api/v1/ext/demo")
     assert (await denied.frame())["code"] == 1008
     await denied.task
     relay.callback.assert_awaited_once()
@@ -196,7 +197,7 @@ async def test_pending_handshake_counts_towards_quota_and_revocation(relay):
 @pytest.mark.anyio
 @pytest.mark.parametrize("revoke", [False, True])
 async def test_send_timeout_allows_client_cleanup(relay, mocker, revoke):
-    client = Client("/api/v1/ws/ext/demo")
+    client = Client("/api/v1/ext/demo")
     assert (await client.frame())["type"] == "websocket.accept"
     conn = next(iter(ws.inbound_websockets.connections.values()))
     started = asyncio.Event()
@@ -231,7 +232,7 @@ async def test_revocation_releases_client_waiting_for_callback_capacity(relay):
         return {"accept": True}
 
     relay.callback.side_effect = dispatch
-    client = Client("/api/v1/ws/ext/demo")
+    client = Client("/api/v1/ext/demo")
     assert (await client.frame())["type"] == "websocket.accept"
     client.incoming.put_nowait({"type": "websocket.receive", "text": "subscribe"})
     await asyncio.wait_for(busy.wait(), 2)
@@ -244,7 +245,7 @@ async def test_revocation_releases_client_waiting_for_callback_capacity(relay):
 
 @pytest.mark.anyio
 async def test_binary_frame_closes_only_its_client(relay):
-    client = Client("/api/v1/ws/ext/demo")
+    client = Client("/api/v1/ext/demo")
     assert (await client.frame())["type"] == "websocket.accept"
     client.incoming.put_nowait({"type": "websocket.receive", "bytes": b"x"})
     assert (await client.frame())["code"] == 1003
@@ -263,18 +264,99 @@ def test_handshake_can_only_read_granted_storage():
     assert host.permissions == {"ext.storage.read"}
 
 
-def test_private_endpoint_is_redacted_in_access_logs(mocker):
+@pytest.mark.parametrize(
+    ("name", "message", "expected"),
+    [
+        (
+            "uvicorn.error",
+            "WebSocket /api/v1/ext/demo/private-token [accepted]",
+            "WebSocket /api/v1/ext/demo/[redacted] [accepted]",
+        ),
+        (
+            "uvicorn.access",
+            '"GET /api/v1/ext/demo/secret?key=value HTTP/1.1" 404',
+            '"GET /api/v1/ext/demo/[redacted] HTTP/1.1" 404',
+        ),
+        (
+            "uvicorn.access",
+            '"GET /api/v1/ext/demo?token=secret HTTP/1.1" 404',
+            '"GET /api/v1/ext/demo/[redacted] HTTP/1.1" 404',
+        ),
+        (
+            "uvicorn.access",
+            "WebSocket /api/v1/ext/ws/demo/room [accepted]",
+            "WebSocket /api/v1/ext/ws/demo/room [accepted]",
+        ),
+    ],
+)
+def test_private_endpoint_is_redacted_in_access_logs(mocker, name, message, expected):
     log = mocker.patch("lnbits.utils.logger.logger.log")
-    record = logging.LogRecord(
-        "uvicorn.error",
-        logging.INFO,
-        "",
-        1,
-        "WebSocket %s [accepted]",
-        ("/api/v1/ws/ext/demo/private-token",),
-        None,
-    )
+    record = logging.LogRecord(name, logging.INFO, "", 1, "%s", (message,), None)
     InterceptHandler().emit(record)
-    assert (
-        log.call_args.args[1] == "WebSocket /api/v1/ws/ext/demo/[redacted] [accepted]"
+    assert log.call_args.args[1] == expected
+
+
+def document_manifest():
+    config = manifest()
+    config["wasm"]["exports"].append({"name": "info", "visibility": "public"})
+    config["api_routes"] = [
+        {
+            "auth": "public",
+            "method": "GET",
+            "path": "/{token}",
+            "export": "info",
+            "ownerContext": "websocket-handshake",
+            "response_media_type": "application/example+json",
+        }
+    ]
+    return config
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"method": "POST"},
+        {"path": "/unrelated"},
+        {"auth": "user"},
+        {"response_media_type": "text/html"},
+        {"export": "client"},
+    ],
+)
+def test_listener_document_rejects_invalid_route_options(overrides):
+    config = document_manifest()
+    config["api_routes"][0].update(overrides)
+    with pytest.raises(ValueError):
+        parse_wasm_extension_config("demo", config)
+
+
+def test_listener_document_uses_path_credential_and_requires_live_grant(relay, mocker):
+    from lnbits.core.wasm_ext.routes.api import register_wasm_extension_api_routes
+
+    config = parse_wasm_extension_config("demo", document_manifest())
+    extension = SimpleNamespace(
+        id="demo", name="Demo", exports=config.wasm.exports, config=config
     )
+    app = FastAPI()
+    register_wasm_extension_api_routes(app, extension)
+    call = mocker.patch(
+        "lnbits.core.wasm_ext.routes.api.invoke_wasm_extension_export",
+        return_value={"body": {"name": "Demo"}},
+    )
+    client = TestClient(app)
+    path = "/api/v1/ext/demo/{token}"
+    response = client.get("/api/v1/ext/demo/credential?token=other")
+    assert response.status_code == 200 and response.json() == {"name": "Demo"}
+    assert response.headers["content-type"] == "application/example+json"
+    assert call.await_args.args[2] == {"token": "credential"}
+    assert call.await_args.kwargs["context"] == "websocket-handshake"
+    assert call.await_args.kwargs["owner_id"] == "extension:demo"
+    assert call.await_args.kwargs["path"] == path
+    content = app.openapi()["paths"][path]["get"]["responses"]["200"]["content"]
+    assert set(content) == {"application/example+json"}
+
+    call.return_value = {}
+    assert client.get("/api/v1/ext/demo/invalid").status_code == 404
+    relay.installed.permissions = []
+    call.reset_mock()
+    assert client.get("/api/v1/ext/demo/credential").status_code == 403
+    call.assert_not_awaited()

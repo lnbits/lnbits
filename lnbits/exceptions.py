@@ -16,7 +16,12 @@ from starlette.templating import Jinja2Templates
 
 from lnbits.settings import settings
 
-from .helpers import core_template_context, path_segments, template_renderer
+from .helpers import (
+    core_template_context,
+    path_segments,
+    redact_extension_url,
+    template_renderer,
+)
 
 _not_found_templates = Jinja2Templates(directory=Path(__file__).with_name("templates"))
 _not_found_templates.env.autoescape = True
@@ -182,7 +187,8 @@ def register_exception_handlers(app: FastAPI):  # noqa: C901
 
 async def not_found_response(request: Request, exc: HTTPException) -> Response:
     if not request.url.path.endswith("routes.json"):
-        logger.error(f"404: {request.url.path} {exc.status_code}: {exc.detail}")
+        path = redact_extension_url(request.url.path)
+        logger.error(f"404: {path} {exc.status_code}: {exc.detail}")
 
     if not _is_browser_request(request):
         return JSONResponse(

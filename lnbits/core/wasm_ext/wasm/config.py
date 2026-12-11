@@ -63,13 +63,28 @@ class WasmAPIRouteConfig(_StrictWasmModel):
     export: StrictStr
     auth: Literal["public", "user", "admin"]
     path_params: dict[str, StrictStr] = Field(default_factory=dict)
-    owner_context: WasmRouteOwnerContext | None = Field(None, alias="ownerContext")
+    owner_context: WasmRouteOwnerContext | Literal["websocket-handshake"] | None = (
+        Field(None, alias="ownerContext")
+    )
+    response_media_type: StrictStr | None = Field(
+        None, pattern=r"^application/(?:json|[a-z0-9][a-z0-9.-]*\+json)$"
+    )
     openapi: StrictStr | None = None
 
     @model_validator(mode="after")
-    def validate_admin_owner(self):
+    def validate_route_options(self):
         if self.auth == "admin" and self.owner_context is not None:
             raise ValueError("Admin routes use the extension owner.")
+        if self.response_media_type and (self.method != "GET" or self.auth != "public"):
+            raise ValueError("Document responses require public GET routes.")
+        if self.owner_context == "websocket-handshake" and (
+            self.auth != "public"
+            or self.method != "GET"
+            or self.path not in {"/", "/{token}"}
+        ):
+            raise ValueError(
+                "Handshake context requires a public GET on a listener URL."
+            )
         return self
 
 
@@ -112,6 +127,15 @@ class WasmExtensionConfig(_StrictWasmModel):
                 raise ValueError(f"{field} must name an event export.")
             if permission in permissions and not callback:
                 raise ValueError(f"{permission} requires an {field} event export.")
+        public_exports = {e.name for e in self.wasm.exports if e.visibility == "public"}
+        for route in self.api_routes:
+            if route.owner_context == "websocket-handshake" and (
+                "websocket.listen" not in permissions
+                or route.export not in public_exports
+            ):
+                raise ValueError(
+                    "Handshake routes require websocket.listen and a public export."
+                )
         schedules = self.schedules
         wasm = self.wasm
         handlers = [schedule.handler for schedule in schedules]

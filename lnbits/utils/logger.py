@@ -1,6 +1,5 @@
 import asyncio
 import logging
-import re
 import sys
 from collections.abc import Callable
 from hashlib import sha256
@@ -9,7 +8,7 @@ from pathlib import Path
 from loguru import logger
 
 from lnbits.core.services import websocket_updater
-from lnbits.helpers import get_db_vendor_name
+from lnbits.helpers import get_db_vendor_name, redact_extension_url
 from lnbits.settings import settings
 
 
@@ -121,9 +120,5 @@ class InterceptHandler(logging.Handler):
             level = record.levelno
         message = record.getMessage()
         if record.name.startswith("uvicorn"):
-            message = re.sub(
-                r"(/api/v1/ws/ext/[A-Za-z0-9_-]+/)[^\s\"']+",
-                r"\1[redacted]",
-                message,
-            )
+            message = redact_extension_url(message)
         logger.log(level, message)

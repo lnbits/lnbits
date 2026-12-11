@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, Response
 
 from lnbits.core.models import Account
 from lnbits.core.services.extensions import get_wasm_runtime_limits_for_extension
+from lnbits.core.wasm_ext.api.inbound_websockets import require_inbound_websocket_access
 from lnbits.core.wasm_ext.storage.crud import storage_get_row_owner_id
 from lnbits.decorators import check_access_token, check_account_exists
 from lnbits.settings import settings
@@ -71,8 +74,6 @@ def _add_wasm_extension_api_route(
 ) -> bool:
     method = route_registration.method
     route_path = route_registration.route_path
-    export_name = route_registration.export_name
-    path_params = route_registration.path_params
     auth = route_registration.auth
     route_name = route_registration.route_name
     route_config = route_registration.route_config
@@ -81,62 +82,40 @@ def _add_wasm_extension_api_route(
     if not _prepare_wasm_extension_api_route(app, route_path, method, route_name):
         return False
 
-    async def invoke_wasm_api_request(
-        request: Request,
-        account: Account | None = None,
-        access_token: str | None = None,
-    ) -> dict[str, Any]:
-        try:
-            limits = await get_wasm_runtime_limits_for_extension(extension.id)
-            payload = await _read_api_payload(
-                request,
-                path_params,
-                max_body_bytes=limits["wasm_runtime_max_request_bytes"],
-            )
-            context, owner_id = await _wasm_route_context(
-                extension, route_config, payload
-            )
-            return await invoke_wasm_extension_export(
-                extension.id,
-                export_name,
-                payload.data,
-                user=account,
-                access_token=access_token,
-                context=context,
-                owner_id=owner_id,
-                trigger_type="http",
-                method=request.method,
-                path=request.url.path,
-                request_id=request.headers.get("x-request-id"),
-                request_bytes=payload.request_bytes,
-                context_data={"origin": _request_origin(request)},
-            )
-        except WasmRequestBodyTooLargeError as exc:
-            raise HTTPException(status_code=413, detail=str(exc)) from exc
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
-        except (TypeError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
     async def invoke_private_wasm_extension_export(
         request: Request,
         access_token: Annotated[str | None, Depends(check_access_token)],
         account: Account = Depends(check_account_exists),
     ) -> dict[str, Any]:
-        return await invoke_wasm_api_request(request, account, access_token)
+        return await _invoke_wasm_api_request(
+            extension, route_registration, request, account, access_token
+        )
 
     async def invoke_without_account_token(request: Request) -> dict[str, Any]:
-        return await invoke_wasm_api_request(request)
+        return await _invoke_wasm_api_request(extension, route_registration, request)
+
+    async def read_json_document(request: Request) -> JSONResponse:
+        result = await _invoke_wasm_api_request(extension, route_registration, request)
+        return _json_document_response(result, route_config.response_media_type)
+
+    endpoint: Callable
+    response_class: type[Response] = JSONResponse
+    responses: dict[int | str, dict[str, Any]] | None = None
+    if route_config.response_media_type:
+        endpoint = read_json_document
+        response_class = Response
+        content = {route_config.response_media_type: {"schema": {"type": "object"}}}
+        responses = {200: {"content": content}}
+    elif auth == "user":
+        endpoint = invoke_private_wasm_extension_export
+    else:
+        endpoint = invoke_without_account_token
 
     app.add_api_route(
         route_path,
-        (
-            invoke_private_wasm_extension_export
-            if auth == "user"
-            else invoke_without_account_token
-        ),
+        endpoint,
+        response_class=response_class,
+        responses=responses,
         methods=[method],
         dependencies=(
             [Depends(require_wasm_extension_admin(extension.id))]
@@ -152,6 +131,76 @@ def _add_wasm_extension_api_route(
         include_in_schema=True,
     )
     return True
+
+
+async def _invoke_wasm_api_request(
+    extension: WasmExtension,
+    route: WasmAPIRouteRegistration,
+    request: Request,
+    account: Account | None = None,
+    access_token: str | None = None,
+) -> dict[str, Any]:
+    route_config = route.route_config
+    try:
+        if route_config.owner_context == "websocket-handshake":
+            request.state.redact_request_details = True
+            payload = WasmRoutePayload(
+                _read_api_path_params(request, route.path_params), None
+            )
+        else:
+            limits = await get_wasm_runtime_limits_for_extension(extension.id)
+            payload = await _read_api_payload(
+                request,
+                route.path_params,
+                max_body_bytes=limits["wasm_runtime_max_request_bytes"],
+            )
+        context, owner_id = await _wasm_route_context(extension, route_config, payload)
+        return await invoke_wasm_extension_export(
+            extension.id,
+            route.export_name,
+            payload.data,
+            user=account,
+            access_token=access_token,
+            context=context,
+            owner_id=owner_id,
+            trigger_type="http",
+            method=request.method,
+            path=(
+                route.route_path
+                if context == "websocket-handshake"
+                else request.url.path
+            ),
+            request_id=request.headers.get("x-request-id"),
+            request_bytes=payload.request_bytes,
+            context_data={"origin": _request_origin(request)},
+        )
+    except WasmRequestBodyTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _json_document_response(
+    result: dict[str, Any], media_type: str | None
+) -> JSONResponse:
+    body = result.get("body")
+    found = isinstance(body, dict)
+    return JSONResponse(
+        body if found else {"detail": "Not found"},
+        status_code=200 if found else 404,
+        media_type=media_type if found else "application/json",
+        headers={
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "GET, OPTIONS",
+            "Access-Control-Allow-Headers": "Accept",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 async def _read_api_payload(
@@ -182,6 +231,9 @@ async def _wasm_route_context(
     owner_context = route_config.owner_context
     if not owner_context:
         return "user", None
+    if owner_context == "websocket-handshake":
+        await require_inbound_websocket_access(extension.id)
+        return "websocket-handshake", f"extension:{extension.id}"
     source_id = payload.data.get(owner_context.id_param)
     if not isinstance(source_id, str) or not source_id:
         raise PermissionError("WASM owner-context route source is missing.")

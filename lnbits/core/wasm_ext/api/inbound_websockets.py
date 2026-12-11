@@ -67,7 +67,7 @@ class InboundWebsockets:
         from lnbits.core.services.extensions import resolve_wasm_runtime_limits
 
         try:
-            installed, handler = await _check_access(extension_id)
+            installed, handler = await require_inbound_websocket_access(extension_id)
         except PermissionError:
             await websocket.close(code=1008)
             return
@@ -160,7 +160,7 @@ class InboundWebsockets:
                 await self.stop(ext_id)
 
     async def _client(self, extension_id: str, connection_id: str) -> InboundConnection:
-        await _check_access(extension_id)
+        await require_inbound_websocket_access(extension_id)
         conn = self.connections.get(connection_id)
         if (
             not conn
@@ -199,7 +199,7 @@ class InboundWebsockets:
         from lnbits.core.wasm_ext.wasm.invoke import invoke_wasm_extension_export
 
         while settings.lnbits_running and not conn.revoked:
-            _, handler = await _check_access(conn.extension_id)
+            _, handler = await require_inbound_websocket_access(conn.extension_id)
             if handler != conn.handler:
                 raise PermissionError("Inbound WebSocket handler changed.")
             conn.check_event(event)
@@ -226,7 +226,9 @@ class InboundWebsockets:
 inbound_websockets = InboundWebsockets()
 
 
-async def _check_access(extension_id: str) -> tuple[InstallableExtension, str]:
+async def require_inbound_websocket_access(
+    extension_id: str,
+) -> tuple[InstallableExtension, str]:
     installed = await get_installed_extension(extension_id)
     extension = core_app_extra.wasm_extension_registry.get(extension_id)
     handler = extension.config.events.on_websocket_client if extension else None

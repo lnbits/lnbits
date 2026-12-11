@@ -790,9 +790,18 @@ Sources: [HTTP client](../lnbits/core/wasm_ext/client/http.py),
 An admin-only extension can request the Medium-risk `websocket.listen` permission
 and declare an event export in `events.onWebSocketClient`. An instance Admin
 grants the permission at installation or in extension settings. Clients connect
-to `/api/v1/ws/ext/{extension_id}` or `/api/v1/ws/ext/{extension_id}/{token}`.
+to `/api/v1/ext/{extension_id}` or `/api/v1/ext/{extension_id}/{token}`.
 The guest decides which endpoints to enable and how to issue and revoke tokens.
 Keep bearer URLs out of reverse-proxy access logs.
+
+An extension can also serve JSON documents on the same URLs. Declare public
+`GET` API routes at `/` and `/{token}`, after any literal GET paths. Set
+`ownerContext` to `"websocket-handshake"` to use the listener's approved
+read-only storage context. The export receives only the path parameters and
+must check access before returning the document. Set `response_media_type`
+to `application/json` or an `application/*+json` media type to return
+`{"body": {...}}` as a JSON document with cross-origin GET support.
+Returning `{}` produces a 404.
 
 The handler receives these events in order for each connection:
 
