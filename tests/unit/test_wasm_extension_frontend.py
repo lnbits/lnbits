@@ -61,7 +61,7 @@ def test_wasm_frontend_bridge_restricts_api_routes_and_realtime_actions():
     assert "bridgeSessionStorageKey(rawKey)" in bridge
     assert "lnbits.ext.session.${this.bridge.extensionId}.${key}" in bridge
     assert "hasBridgePermission('websocket.subscribe')" in bridge
-    assert "/api/v1/ext/${extensionId}/${encodeURIComponent(itemId)}" in bridge
+    assert "/api/v1/ext/ws/${extensionId}/${encodeURIComponent(itemId)}" in bridge
     assert "/api/v1/payments/ws/${encodeURIComponent(paymentHash)}" in bridge
     assert "message.action === 'ui.scan_qr'" in bridge
 
