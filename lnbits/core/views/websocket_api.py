@@ -8,7 +8,7 @@ from ..services import websocket_manager
 
 websocket_router = APIRouter(prefix="/api/v1/ws", tags=["Websocket"])
 extension_websocket_router = APIRouter(
-    prefix="/api/v1/ext/ws",
+    prefix="/api/v1/ext",
     tags=["Extension Websocket"],
 )
 
@@ -19,13 +19,13 @@ async def websocket_connect(websocket: WebSocket, item_id: str) -> None:
     await websocket_manager.listen(conn)
 
 
-@websocket_router.websocket("/ext/{ext_id}")
-@websocket_router.websocket("/ext/{ext_id}/{token}")
+@extension_websocket_router.websocket("/{ext_id}")
+@extension_websocket_router.websocket("/{ext_id}/{token}")
 async def wasm_websocket_client(websocket: WebSocket, ext_id: str) -> None:
     await inbound_websockets.serve(ext_id, websocket)
 
 
-@extension_websocket_router.websocket("/{ext_id}/{item_id}")
+@extension_websocket_router.websocket("/ws/{ext_id}/{item_id}")
 async def extension_websocket_connect(
     websocket: WebSocket,
     ext_id: str,

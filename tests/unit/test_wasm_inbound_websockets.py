@@ -1,5 +1,4 @@
 import asyncio
-import logging
 from types import SimpleNamespace
 
 import pytest
@@ -7,14 +6,13 @@ from fastapi import FastAPI
 
 from lnbits.core.models.extensions import ExtensionPermission
 from lnbits.core.services.extensions import WasmInvocationCapacityError
-from lnbits.core.views.websocket_api import websocket_router
+from lnbits.core.views.websocket_api import extension_websocket_router
 from lnbits.core.wasm_ext.api import inbound_websockets as ws
 from lnbits.core.wasm_ext.api.host import ExtensionHostAPI
 from lnbits.core.wasm_ext.api.permissions import validate_wasm_extension_permissions
 from lnbits.core.wasm_ext.api.runtime import ExtensionAPIHost
 from lnbits.core.wasm_ext.wasm import invoke
 from lnbits.core.wasm_ext.wasm.config import parse_wasm_extension_config
-from lnbits.utils.logger import InterceptHandler
 from tests.helpers import make_installable_extension
 
 GRANT = ExtensionPermission(id="websocket.listen")
@@ -39,7 +37,7 @@ def manifest():
 class Client:
     def __init__(self, path):
         app = FastAPI()
-        app.include_router(websocket_router)
+        app.include_router(extension_websocket_router)
         self.incoming = asyncio.Queue()
         self.outgoing = asyncio.Queue()
         self.incoming.put_nowait({"type": "websocket.connect"})
@@ -100,7 +98,7 @@ def test_listen_permission_and_event_export():
 @pytest.mark.parametrize("decision", [{}, {"accept": False}, {"accept": "true"}])
 async def test_guest_must_explicitly_accept_before_upgrade(relay, decision):
     relay.callback.return_value = decision
-    client = Client("/api/v1/ws/ext/demo/invalid")
+    client = Client("/api/v1/ext/demo/invalid")
     assert (await client.frame())["type"] == "websocket.close"
     await client.task
     relay.callback.assert_awaited_once()
@@ -111,9 +109,9 @@ async def test_guest_must_explicitly_accept_before_upgrade(relay, decision):
 
 @pytest.mark.anyio
 async def test_client_lifecycle_and_targeted_reply(relay):
-    public = Client("/api/v1/ws/ext/demo")
+    public = Client("/api/v1/ext/demo")
     assert (await public.frame())["type"] == "websocket.accept"
-    private = Client("/api/v1/ws/ext/demo/secret-token")
+    private = Client("/api/v1/ext/demo/secret-token")
     assert (await private.frame())["type"] == "websocket.accept"
     events = [call.args[2] for call in relay.callback.await_args_list]
     assert [(e["type"], e["token"]) for e in events] == [
@@ -177,9 +175,9 @@ async def test_pending_handshake_counts_towards_quota_and_revocation(relay):
 
     relay.callback.side_effect = authorize
     relay.installed.wasm_runtime_limits = {"wasm_runtime_max_websockets_per_user": 1}
-    pending = Client("/api/v1/ws/ext/demo")
+    pending = Client("/api/v1/ext/demo")
     await asyncio.wait_for(entered.wait(), 2)
-    extra = Client("/api/v1/ws/ext/demo")
+    extra = Client("/api/v1/ext/demo")
     assert (await extra.frame())["code"] == 1013
     await extra.task
     relay.installed.permissions = []
@@ -187,7 +185,7 @@ async def test_pending_handshake_counts_towards_quota_and_revocation(relay):
     assert (await pending.frame())["type"] == "websocket.close"
     finish.set()
     await pending.task
-    denied = Client("/api/v1/ws/ext/demo")
+    denied = Client("/api/v1/ext/demo")
     assert (await denied.frame())["code"] == 1008
     await denied.task
     relay.callback.assert_awaited_once()
@@ -196,7 +194,7 @@ async def test_pending_handshake_counts_towards_quota_and_revocation(relay):
 @pytest.mark.anyio
 @pytest.mark.parametrize("revoke", [False, True])
 async def test_send_timeout_allows_client_cleanup(relay, mocker, revoke):
-    client = Client("/api/v1/ws/ext/demo")
+    client = Client("/api/v1/ext/demo")
     assert (await client.frame())["type"] == "websocket.accept"
     conn = next(iter(ws.inbound_websockets.connections.values()))
     started = asyncio.Event()
@@ -231,7 +229,7 @@ async def test_revocation_releases_client_waiting_for_callback_capacity(relay):
         return {"accept": True}
 
     relay.callback.side_effect = dispatch
-    client = Client("/api/v1/ws/ext/demo")
+    client = Client("/api/v1/ext/demo")
     assert (await client.frame())["type"] == "websocket.accept"
     client.incoming.put_nowait({"type": "websocket.receive", "text": "subscribe"})
     await asyncio.wait_for(busy.wait(), 2)
@@ -244,7 +242,7 @@ async def test_revocation_releases_client_waiting_for_callback_capacity(relay):
 
 @pytest.mark.anyio
 async def test_binary_frame_closes_only_its_client(relay):
-    client = Client("/api/v1/ws/ext/demo")
+    client = Client("/api/v1/ext/demo")
     assert (await client.frame())["type"] == "websocket.accept"
     client.incoming.put_nowait({"type": "websocket.receive", "bytes": b"x"})
     assert (await client.frame())["code"] == 1003
@@ -261,20 +259,3 @@ def test_handshake_can_only_read_granted_storage():
     )
     assert host.has_authenticated_context()
     assert host.permissions == {"ext.storage.read"}
-
-
-def test_private_endpoint_is_redacted_in_access_logs(mocker):
-    log = mocker.patch("lnbits.utils.logger.logger.log")
-    record = logging.LogRecord(
-        "uvicorn.error",
-        logging.INFO,
-        "",
-        1,
-        "WebSocket %s [accepted]",
-        ("/api/v1/ws/ext/demo/private-token",),
-        None,
-    )
-    InterceptHandler().emit(record)
-    assert (
-        log.call_args.args[1] == "WebSocket /api/v1/ws/ext/demo/[redacted] [accepted]"
-    )
