@@ -293,11 +293,22 @@ async def storage_connection(
         await database.engine.dispose()
 
 
-def configure_transaction_database(database: Database, deadline: float) -> None:
+def configure_transaction_database(
+    database: Database, deadline: float, confirmation_seconds: float
+) -> None:
     # A single host call can issue multiple queries (e.g. pagination).
     @event.listens_for(database.engine.sync_engine, "before_cursor_execute")
     def check_deadline(*_args):
         _remaining_ms(deadline)
+
+    if database.type == POSTGRES:
+        # Bound asyncpg's wait for a response even if the server-side
+        # statement timeout cannot reach the client. Only this engine uses it.
+        @event.listens_for(database.engine.sync_engine, "do_connect")
+        def configure_postgres(_dialect, _record, _args, params):
+            params["command_timeout"] = (
+                _remaining_ms(deadline) / 1000 + confirmation_seconds
+            )
 
     if database.type != SQLITE:
         return

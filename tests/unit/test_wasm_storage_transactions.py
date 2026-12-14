@@ -16,7 +16,7 @@ from lnbits.core.wasm_ext.api.host import ExtensionHostAPI
 from lnbits.core.wasm_ext.api.permissions import validate_wasm_extension_permissions
 from lnbits.core.wasm_ext.api.runtime import ExtensionAPIHost
 from lnbits.core.wasm_ext.routes.api import WasmRoutePayload, _wasm_route_context
-from lnbits.core.wasm_ext.storage import crud
+from lnbits.core.wasm_ext.storage import crud, transactions
 from lnbits.core.wasm_ext.storage.transactions import owner_lock
 from lnbits.core.wasm_ext.wasm import invoke
 from lnbits.core.wasm_ext.wasm.config import WasmAPIRouteConfig, WasmExtensionExport
@@ -451,7 +451,10 @@ async def test_expiry_during_commit(ext, mocker):
 
 
 @pytest.mark.skipif(DB_TYPE != SQLITE, reason="Requires SQLite's worker thread")
-async def test_deadline_after_sqlite_commit_submission(ext):
+@pytest.mark.parametrize("confirmed", [True, False])
+async def test_deadline_after_sqlite_commit_submission(ext, mocker, confirmed):
+    if not confirmed:
+        mocker.patch.object(transactions, "_COMMIT_CONFIRMATION_SECONDS", 0.1)
     api = host(ext)
     tx = await api.invoke(START)
     await put(api, "committed", tx)
@@ -470,47 +473,101 @@ async def test_deadline_after_sqlite_commit_submission(ext):
     commit = asyncio.create_task(api.invoke(COMMIT, tx))
     try:
         await asyncio.wait_for(entered.wait(), 2)
-        await asyncio.sleep(max(0, active.deadline - time.monotonic()) + 0.02)
+        if confirmed:
+            await asyncio.sleep(max(0, active.deadline - time.monotonic()) + 0.02)
+            assert not commit.done()
+        else:
+            with pytest.raises(ValueError, match="commit outcome is unknown"):
+                await asyncio.wait_for(commit, 2)
+            assert not active.conn.conn.sync_connection.closed
         assert active.lock.locked()
-        assert not commit.done()
     finally:
         release.set()
-    assert await asyncio.wait_for(commit, 2) == {"ok": True}
-    assert not active.lock.locked()
+    if confirmed:
+        assert await asyncio.wait_for(commit, 2) == {"ok": True}
+    async with asyncio.timeout(2), active.lock:
+        assert active.conn.conn.sync_connection.closed
     assert (await get(host(ext)))["title"] == "committed"
 
 
-async def test_cancel_during_commit_waits_for_result(ext, mocker):
-    api = host(ext)
-    tx = await api.invoke(START)
-    await put(api, "committed", tx)
-    committed, release, delivered = asyncio.Event(), asyncio.Event(), asyncio.Event()
+@pytest.fixture
+def pending_commit(mocker):
+    committed, release = asyncio.Event(), asyncio.Event()
     real_commit = AsyncTransaction.commit
 
     async def delayed_ack(transaction):
         await real_commit(transaction)
         committed.set()
         await release.wait()
-        delivered.set()
 
-    mocker.patch.object(AsyncTransaction, "commit", delayed_ack)
+    calls = mocker.patch.object(
+        AsyncTransaction, "commit", autospec=True, side_effect=delayed_ack
+    )
+    return committed, release, calls
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+async def test_unconfirmed_commit_retains_resources(ext, pending_commit, cancel):
+    committed, release, calls = pending_commit
+    api = host(ext)
+    tx = await api.invoke(START)
+    await put(api, "committed", tx)
+    active = api.api.storage.active
+    assert active
     commit = asyncio.create_task(api.invoke(COMMIT, tx))
     try:
         await asyncio.wait_for(committed.wait(), 2)
-        commit.cancel()
-        await asyncio.sleep(0)
-        closing = asyncio.create_task(api.api.storage.close())
-        await asyncio.sleep(0)
-        assert not closing.done()
-        assert owner_lock(ext, "alice").locked()
+        if cancel:
+            commit.cancel()
+        done, _ = await asyncio.wait({commit}, timeout=2)
+        assert commit in done
+        if cancel:
+            assert commit.cancelled()
+        else:
+            with pytest.raises(ValueError, match="commit outcome is unknown"):
+                commit.result()
+        assert api.api.storage.active is None
+        await asyncio.wait_for(api.api.storage.close(), 1)
+        assert active.lock.locked()
+        assert not active.conn.conn.sync_connection.closed
+        assert active.commit_task and not active.commit_task.done()
+        other = host(ext, wasm_runtime_transaction_lock_timeout_ms=20)
+        with pytest.raises(ValueError, match="lock acquisition"):
+            await put(other, "blocked")
+        with pytest.raises(ValueError, match="lock acquisition"):
+            await other.invoke(START)
     finally:
         release.set()
-    with pytest.raises(asyncio.CancelledError):
-        await commit
-    await closing
-    assert delivered.is_set()
-    assert not owner_lock(ext, "alice").locked()
+    async with asyncio.timeout(2), active.lock:
+        assert active.conn.conn.sync_connection.closed
+        assert active.commit_task.done() and not active.commit_task.cancelled()
+    assert calls.await_count == 1
     assert (await get(host(ext)))["title"] == "committed"
+    await put(host(ext), "after cleanup")
+
+
+async def test_stalled_rollback_does_not_report_success(ext, mocker):
+    release = asyncio.Event()
+    real_close = AsyncTransaction.close
+
+    async def delayed_close(transaction):
+        await release.wait()
+        await real_close(transaction)
+
+    mocker.patch.object(transactions, "_CLEANUP_WAIT_SECONDS", 0.1)
+    mocker.patch.object(AsyncTransaction, "close", delayed_close)
+    api = host(ext)
+    tx = await api.invoke(START)
+    await put(api, "discard", tx)
+    lock = owner_lock(ext, "alice")
+    try:
+        with pytest.raises(ValueError, match="rollback could not be confirmed"):
+            await asyncio.wait_for(api.invoke(ROLLBACK, tx), 1)
+        assert lock.locked()
+    finally:
+        release.set()
+    async with asyncio.timeout(2), lock:
+        assert await get(host(ext)) is None
 
 
 async def test_unknown_commit_outcome(ext, mocker):
@@ -624,6 +681,53 @@ async def test_exhausted_call_budget_rolls_back(ext, invocation, mocker, limit):
         await run()
     assert await get(host(ext)) is None
     assert not owner_lock(ext, "alice").locked()
+
+
+@pytest.mark.parametrize("action", ["timeout", "cancel", "deactivate"])
+async def test_invocation_ends_while_commit_pending(
+    ext, invocation, mocker, pending_commit, action
+):
+    run, installed, update = invocation
+    committed, release, calls = pending_commit
+    # Each stop path must interrupt the wait before the confirmation deadline.
+    mocker.patch.object(transactions, "_COMMIT_CONFIRMATION_SECONDS", 10)
+    installed.wasm_runtime_limits = {
+        "wasm_runtime_transaction_timeout_ms": 3000,
+        "wasm_runtime_max_execution_ms": 1000 if action == "timeout" else 0,
+    }
+    wasm = _storage_component("commit")
+    mocker.patch.object(
+        invoke,
+        "_wasm_component",
+        side_effect=lambda _, engine: component.Component(engine, wasm),
+    )
+    task = asyncio.create_task(run())
+    try:
+        await asyncio.wait_for(committed.wait(), 2)
+        if action == "cancel":
+            task.cancel()
+        elif action == "deactivate":
+            mocker.patch.object(extensions, "is_wasm_extension_id", return_value=True)
+            mocker.patch.object(type(extensions.settings), "deactivate_extension_paths")
+            mocker.patch.object(extensions, "update_installed_extension_state")
+            mocker.patch.object(extensions.scheduler, "stop_namespace")
+            await asyncio.wait_for(extensions.deactivate_extension(ext), 1)
+        done, _ = await asyncio.wait({task}, timeout=2)
+        assert task in done
+        if action == "cancel":
+            assert task.cancelled()
+        else:
+            with pytest.raises(ValueError, match="commit outcome is unknown"):
+                task.result()
+        assert update.await_count == 1
+        assert not extensions.get_current_wasm_invocations(ext)
+        assert not owner_lock(ext, "alice", sync_export=True).locked()
+        assert owner_lock(ext, "alice").locked()
+    finally:
+        release.set()
+    async with asyncio.timeout(2), owner_lock(ext, "alice"):
+        assert calls.await_count == 1
+        assert await get(host(ext))
 
 
 @pytest.mark.parametrize("action", ["cancel", "deactivate", "stop", "timeout", "idle"])

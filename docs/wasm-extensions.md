@@ -713,11 +713,18 @@ After acquisition the monotonic deadline includes connection setup, database
 waits and guest computation. Calls do not extend it. An earlier invocation
 deadline wins. The host enforces expiration even if the guest stops making calls.
 
-The deadline applies until the host submits the commit to the database.
-After submission, cancellation cannot reliably undo the commit. The host keeps
-the owner lock until the driver responds, even if the deadline passes. If the
-commit outcome is unknown or the request ends before you receive confirmation,
-check the stored operation ID before retrying.
+The transaction deadline applies until the host submits the commit to the
+database. After submission, the host waits up to one second for confirmation.
+An earlier invocation deadline, cancellation or extension stop ends the wait
+sooner. None of these can reliably undo a submitted commit.
+
+If the host cannot confirm the commit, it reports an unknown outcome and
+never retries the commit. The connection and owner lock stay with the pending
+operation until the driver finishes and cleanup runs. If the driver stalls,
+other writes for that owner can continue to time out even after the invocation
+ends. Reads can still return the previous value while a commit is pending.
+Before retrying, acquire a new transaction for the same owner and check the
+stored operation ID. Treat a lost response the same way.
 
 #### Rust example — claim a single-use withdrawal
 
