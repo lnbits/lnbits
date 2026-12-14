@@ -200,22 +200,30 @@
   function httpRequestPermissionHosts(permission) {
     const hosts = permission.policies
     if (!Array.isArray(hosts)) return []
-    return hosts
-      .map(host => (typeof host === 'string' ? host : host?.host || ''))
-      .filter(host => typeof host === 'string' && host)
+    return [...new Set(hosts.map(httpPolicyHost).filter(Boolean))]
   }
 
-  function httpsOrigin(value) {
+  function httpPolicyHost(policy) {
+    const host = typeof policy === 'string' ? policy : policy?.host
+    if (typeof host !== 'string') return null
+    // Legacy paths grant the whole origin. Keep unparseable entries visible.
+    return httpsOrigin(host, true) || host
+  }
+
+  function httpsOrigin(value, allowPath = false) {
     const input = value?.trim().toLowerCase()
-    if (!input) return null
+    // URL would repair a missing authority by treating the path as a host.
+    if (!input?.startsWith('https://') || input.startsWith('https:///'))
+      return null
     try {
       const url = new URL(input)
       const origin = input.endsWith('/') ? input.slice(0, -1) : input
       if (
-        url.protocol !== 'https:' ||
+        url.username ||
+        url.password ||
         url.port === '0' ||
         url.hostname.includes('*') ||
-        (origin !== url.origin && origin !== url.origin + ':443')
+        (!allowPath && origin !== url.origin && origin !== url.origin + ':443')
       ) {
         return null
       }
@@ -502,7 +510,7 @@
       addHttpHost() {
         const permission = this.httpPermission
         if (!this.editableHttpHosts || !permission) return
-        const hosts = httpRequestPermissionHosts(permission).map(httpsOrigin)
+        const hosts = httpRequestPermissionHosts(permission)
         Quasar.Dialog.create({
           title: this.$t('extension_permission_http_add_host'),
           message: this.$t('extension_permission_http_origin_hint'),
@@ -526,8 +534,7 @@
         const permission = this.httpPermission
         if (!this.editableHttpHosts || !permission) return
         permission.policies = permission.policies.filter(
-          policy =>
-            (typeof policy === 'string' ? policy : policy?.host) !== host
+          policy => httpPolicyHost(policy) !== host
         )
       },
       publicInvoicePolicySentence(policy) {

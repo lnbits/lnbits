@@ -82,10 +82,7 @@ def test_wasm_extension_install_ui_requests_permissions_before_install_paths():
     assert "release.extension_type === 'wasm'" in extensions_page
     assert "this.selectedExtension?.isWasm === true" in extensions_page
     assert "saveManagedExtensionPermissions()" in extensions_page
-    assert (
-        "`/api/v1/extension/${this.selectedExtension.id}/permissions`"
-        in extensions_page
-    )
+    assert "`/api/v1/extension/${extensionId}/permissions`" in extensions_page
     assert "editableAppendPublicLimits" in permissions_template
     assert "max_rows_per_source" in permissions_template
     assert "editableWebsocketPublishLimits" in permissions_template

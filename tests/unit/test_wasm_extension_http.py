@@ -143,6 +143,10 @@ async def test_wasm_http_request_enforces_policies_and_pins_dns(
             [{"host": "https://api.example.com"}],
             HttpRequest(url="https://other.example.com/path", body=None),
         )
+    with pytest.raises(PermissionError, match="non-empty hosts"):
+        await wasm_http.send_extension_http_request(
+            "demoext", [], HttpRequest(url="https://api.example.com/path", body=None)
+        )
     resolver.assert_awaited_once()
     handler.assert_called_once()
 
