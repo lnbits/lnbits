@@ -474,6 +474,8 @@ def invocation(ext, mocker):
 @pytest.mark.parametrize("action", ["commit", "rollback", "return", "trap", "legacy"])
 async def test_compiled_storage_imports(ext, invocation, mocker, action):
     run, installed, update = invocation
+    # Exercise the guest's exit path even when a loaded runner pauses Wasmtime.
+    installed.wasm_runtime_limits = {"wasm_runtime_transaction_timeout_ms": 3000}
     if action == "legacy":
         installed.permissions = [ExtensionPermission(id=WRITE)]
     wasm = _storage_component(action)
@@ -512,7 +514,7 @@ async def test_exhausted_call_budget_rolls_back(ext, invocation, mocker, limit):
     assert not owner_lock(ext, "alice").locked()
 
 
-@pytest.mark.parametrize("action", ["cancel", "deactivate", "timeout", "idle"])
+@pytest.mark.parametrize("action", ["cancel", "deactivate", "stop", "timeout", "idle"])
 async def test_stop_during_guest_execution(ext, invocation, mocker, action):
     run, installed, _ = invocation
     if action == "timeout":
@@ -541,6 +543,10 @@ async def test_stop_during_guest_execution(ext, invocation, mocker, action):
             task.cancel()
         elif action == "deactivate":
             assert await extensions.stop_wasm_extension_invocations(ext) == 1
+        elif action == "stop":
+            mocker.patch.object(extensions, "is_wasm_extension_id", return_value=True)
+            mocker.patch.object(extensions.scheduler, "stop_namespace")
+            assert await extensions.stop_extension_background_work(ext)
         other = host(ext)
         tx = await asyncio.wait_for(other.invoke(START), 1.5)
         assert await get(other, tx) is None
