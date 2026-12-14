@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import time
 from collections.abc import AsyncIterator
@@ -124,8 +125,10 @@ async def storage_set_row(
         ON CONFLICT (id) {conflict_sql}
     """  # noqa: S608
 
-    async with storage_connection(database) as conn:
-        await conn.execute(query, clean_data)
+    async with storage_connection(database) as connection:
+        result = await connection.execute(query, clean_data)
+        if conn is not None and result.rowcount == 0:
+            raise ValueError("Transactional storage write affected no rows.")
 
 
 async def storage_append_public_row(
@@ -268,8 +271,10 @@ async def storage_delete_row(
         DELETE FROM {_table_ref_for_schema(ext_id, table)}
         WHERE id = :id AND {OWNER_ID_FIELD} = :owner_id
     """  # noqa: S608
-    async with storage_connection(conn or Database(f"ext_{ext_id}")) as conn:
-        await conn.execute(query, {"id": row_id, "owner_id": owner_id})
+    async with storage_connection(conn or Database(f"ext_{ext_id}")) as connection:
+        result = await connection.execute(query, {"id": row_id, "owner_id": owner_id})
+        if conn is not None and result.rowcount == 0:
+            raise ValueError("Transactional storage write affected no rows.")
 
 
 @asynccontextmanager
@@ -314,7 +319,7 @@ async def prepare_transaction_operation(
 ) -> None:
     remaining = _remaining_ms(deadline)
     if conn.type == SQLITE:
-        # Never leave a COMMIT waiting in sqlite3's worker after cancellation.
+        # Fail fast on reader contention once COMMIT is in the SQLite worker.
         wait = 0 if committing else remaining
         await conn.conn.exec_driver_sql(f"PRAGMA busy_timeout = {wait}")
     elif conn.type == POSTGRES:
@@ -798,7 +803,7 @@ async def _update_wasm_migration_version(
 
 
 def _remaining_ms(deadline: float) -> int:
-    remaining = int((deadline - time.monotonic()) * 1000)
+    remaining = math.ceil((deadline - time.monotonic()) * 1000)
     if remaining <= 0:
         raise TimeoutError("WASM storage transaction timed out.")
     return remaining

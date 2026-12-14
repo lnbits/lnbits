@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncTransaction
 from wasmtime import WasmtimeError, component, wat2wasm
 
@@ -20,7 +21,7 @@ from lnbits.core.wasm_ext.storage.transactions import owner_lock
 from lnbits.core.wasm_ext.wasm import invoke
 from lnbits.core.wasm_ext.wasm.config import WasmAPIRouteConfig, WasmExtensionExport
 from lnbits.core.wasm_ext.wasm.loader import WasmExtension
-from lnbits.db import Database
+from lnbits.db import DB_TYPE, SQLITE, Database
 from lnbits.settings import UpdateSettings
 from tests.helpers import make_installable_extension
 from tests.unit.test_wasm_extension_permissions import _wasm_config
@@ -110,6 +111,29 @@ async def test_inventory_and_history(ext, finish):
     assert (await get(reader) is None) == (finish == COMMIT)
     await put(api, "restocked")
     assert (await get(reader))["title"] == "restocked"
+
+
+@pytest.mark.parametrize("method", ["storage.set", "storage.delete"])
+async def test_skipped_history_write_aborts_inventory_change(ext, method):
+    api, bob = host(ext), host(ext, "bob")
+    await put(api, "10")
+    history = {"id": "entry", "thread_id": "item", "message": "original"}
+    await bob.invoke("storage.set", {"table": "messages", "data": history})
+    request = {"table": "messages", "id": "entry"}
+    if method == "storage.set":
+        request = {"table": "messages", "data": {**history, "message": "sold"}}
+
+    tx = await api.invoke(START)
+    await put(api, "9", tx)
+    with pytest.raises(ValueError, match="write affected no rows"):
+        await api.invoke(method, {**request, **tx})
+    with pytest.raises(ValueError, match="transaction ID"):
+        await api.invoke(COMMIT, tx)
+    assert (await get(api))["title"] == "10"
+    # Legacy calls still ignore a write that does not match the owner.
+    assert await api.invoke(method, request) == {"ok": True}
+    row = await bob.invoke("storage.get", {"table": "messages", "id": "entry"})
+    assert json.loads(row["dataJson"]) == history
 
 
 async def test_claim_once(ext):
@@ -424,6 +448,94 @@ async def test_expiry_during_commit(ext, mocker):
     assert entered.is_set()
     assert not owner_lock(ext, "alice").locked()
     assert await get(host(ext)) is None
+
+
+@pytest.mark.skipif(DB_TYPE != SQLITE, reason="Requires SQLite's worker thread")
+async def test_deadline_after_sqlite_commit_submission(ext):
+    api = host(ext)
+    tx = await api.invoke(START)
+    await put(api, "committed", tx)
+    active = api.api.storage.active
+    assert active
+    raw = await active.conn.conn.get_raw_connection()
+    loop = asyncio.get_running_loop()
+    entered, release = asyncio.Event(), threading.Event()
+
+    def pause_commit(statement):
+        if statement == "COMMIT":
+            loop.call_soon_threadsafe(entered.set)
+            release.wait(5)
+
+    await raw.driver_connection.set_trace_callback(pause_commit)
+    commit = asyncio.create_task(api.invoke(COMMIT, tx))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        await asyncio.sleep(max(0, active.deadline - time.monotonic()) + 0.02)
+        assert active.lock.locked()
+        assert not commit.done()
+    finally:
+        release.set()
+    assert await asyncio.wait_for(commit, 2) == {"ok": True}
+    assert not active.lock.locked()
+    assert (await get(host(ext)))["title"] == "committed"
+
+
+async def test_cancel_during_commit_waits_for_result(ext, mocker):
+    api = host(ext)
+    tx = await api.invoke(START)
+    await put(api, "committed", tx)
+    committed, release, delivered = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    real_commit = AsyncTransaction.commit
+
+    async def delayed_ack(transaction):
+        await real_commit(transaction)
+        committed.set()
+        await release.wait()
+        delivered.set()
+
+    mocker.patch.object(AsyncTransaction, "commit", delayed_ack)
+    commit = asyncio.create_task(api.invoke(COMMIT, tx))
+    try:
+        await asyncio.wait_for(committed.wait(), 2)
+        commit.cancel()
+        await asyncio.sleep(0)
+        closing = asyncio.create_task(api.api.storage.close())
+        await asyncio.sleep(0)
+        assert not closing.done()
+        assert owner_lock(ext, "alice").locked()
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await commit
+    await closing
+    assert delivered.is_set()
+    assert not owner_lock(ext, "alice").locked()
+    assert (await get(host(ext)))["title"] == "committed"
+
+
+async def test_unknown_commit_outcome(ext, mocker):
+    api = host(ext)
+    tx = await api.invoke(START)
+    await put(api, "committed", tx)
+    real_commit = AsyncTransaction.commit
+
+    async def lost_ack(transaction):
+        await real_commit(transaction)
+        raise SQLAlchemyError("lost confirmation")
+
+    mocker.patch.object(AsyncTransaction, "commit", lost_ack)
+    with pytest.raises(ValueError, match="commit outcome is unknown"):
+        await api.invoke(COMMIT, tx)
+    assert api.api.storage.active is None
+    assert not owner_lock(ext, "alice").locked()
+    assert (await get(host(ext)))["title"] == "committed"
+
+
+def test_remaining_milliseconds(mocker):
+    mocker.patch.object(crud, "time", monotonic=lambda: 1.0)
+    assert crud._remaining_ms(1.0005) == 1
+    with pytest.raises(TimeoutError):
+        crud._remaining_ms(1.0)
 
 
 def test_transaction_limits():

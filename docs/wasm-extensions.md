@@ -672,7 +672,12 @@ one storage call. Nested transactions are rejected.
 
 The host rolls back unfinished work on return, trap, cancellation, timeout,
 stop or deactivation. A failed transactional storage call, including an invalid
-or missing ID, also aborts the transaction. Host errors can trap the guest.
+or missing ID, also aborts the transaction. A transactional write or delete
+that affects zero rows aborts the whole transaction. For example, an inventory
+update rolls back if another owner already uses the history row's ID.
+Calls outside a transaction keep their previous behavior.
+
+Host errors can trap the guest.
 Cleanup needs no guest calls or remaining budget. Only storage, logging, time,
 random IDs and local cryptographic operations (including Nostr and local
 Lightning invoice helpers) are available during a transaction. Finish before
@@ -707,6 +712,12 @@ Neither timeout accepts zero. Waiting for the owner lock uses a separate budget.
 After acquisition the monotonic deadline includes connection setup, database
 waits and guest computation. Calls do not extend it. An earlier invocation
 deadline wins. The host enforces expiration even if the guest stops making calls.
+
+The deadline applies until the host submits the commit to the database.
+After submission, cancellation cannot reliably undo the commit. The host keeps
+the owner lock until the driver responds, even if the deadline passes. If the
+commit outcome is unknown or the request ends before you receive confirmation,
+check the stored operation ID before retrying.
 
 #### Rust example — claim a single-use withdrawal
 

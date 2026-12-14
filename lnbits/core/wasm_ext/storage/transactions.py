@@ -9,6 +9,7 @@ from uuid import uuid4
 from weakref import WeakValueDictionary
 
 from loguru import logger
+from sqlalchemy import event
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncTransaction
 
@@ -50,6 +51,7 @@ class StorageTransaction:
     deadline: float
     resources: AsyncExitStack
     watchdog: asyncio.Task[None]
+    commit_started: bool = False
 
 
 class StorageSession:
@@ -174,8 +176,8 @@ class StorageSession:
         if not self.active:
             raise ValueError("No active storage transaction.")
         if commit:
-            await self.active.transaction.commit()
-        if self._timeout:
+            await self._commit(self.active)
+        elif self._timeout:
             self._timeout.reschedule(None)
         self._timeout = None
         await self._finish()
@@ -190,7 +192,52 @@ class StorageSession:
             self._timeout.reschedule(asyncio.get_running_loop().time())
         await self.abort("invocation ended")
 
+    async def _commit(self, tx: StorageTransaction) -> None:
+        caller = asyncio.current_task()
+        connection = tx.conn.conn.sync_connection
+
+        # SQLAlchemy fires this event immediately before calling the driver.
+        # Until then a timeout or cancellation can still prevent the commit.
+        def before_commit(_connection):
+            if self._closed or time.monotonic() >= tx.deadline:
+                raise TimeoutError("Storage deadline exceeded.")
+            if caller and caller.cancelling():
+                raise asyncio.CancelledError
+            if self._timeout:
+                self._timeout.reschedule(None)
+                self._timeout = None
+            tx.commit_started = True
+
+        event.listen(connection, "commit", before_commit)
+        try:
+            worker = asyncio.create_task(tx.transaction.commit())
+            cancelled = False
+            # A queued SQLite commit can succeed even if its waiter is cancelled.
+            # Keep the owner lock until the driver reports the outcome.
+            while not worker.done():
+                try:
+                    await asyncio.shield(worker)
+                except asyncio.CancelledError:
+                    cancelled = True
+                    if not tx.commit_started:
+                        worker.cancel()
+            worker.result()
+        finally:
+            event.remove(connection, "commit", before_commit)
+        if cancelled:
+            await self._finish()
+            raise asyncio.CancelledError
+
     async def _handle_failure(self, exc: BaseException) -> None:
+        if self.active and self.active.commit_started:
+            logger.warning(
+                "WASM storage commit outcome unknown for {}", self.extension_id
+            )
+            await self._finish()
+            raise ValueError(
+                "WASM storage commit outcome is unknown. "
+                "Check stored data before retrying."
+            ) from None
         timed_out = isinstance(exc, TimeoutError) or (
             self.active is not None and time.monotonic() >= self.active.deadline
         )
