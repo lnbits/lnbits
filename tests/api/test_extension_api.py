@@ -432,7 +432,7 @@ async def test_extension_api_installs_wasm_with_granted_permissions(
     granted_permissions = [
         ExtensionPermission(
             id="http.request",
-            policies=[{"host": "https://api.example.com"}],
+            policies=[{"host": "https://api.example.com"}, "https://extra.example.com"],
         )
     ]
     create_data = CreateExtension(
@@ -484,7 +484,7 @@ async def test_extension_api_installs_wasm_with_granted_permissions(
         ExtensionPermission(
             id="http.request",
             description="Call example API.",
-            policies=[{"host": "https://api.example.com"}],
+            policies=[{"host": "https://api.example.com"}, "https://extra.example.com"],
         )
     ]
     register_wasm_routes_mock.assert_called_once_with(ext_id)
@@ -665,6 +665,52 @@ async def test_extension_api_admin_updates_wasm_extension_permission_limits(
     ]
     assert stored is not None
     assert stored.permissions == response.extension_permissions
+
+
+@pytest.mark.anyio
+async def test_extension_api_admin_manages_http_origins(
+    tmp_path, settings, monkeypatch, http_client, superuser_token, user_headers_from
+):
+    ext_id = f"wasm_{uuid4().hex[:8]}"
+    monkeypatch.setattr(settings, "lnbits_wasm_extensions_path", str(tmp_path))
+    _write_installed_wasm_config(ext_id, settings.wasm_extensions_dir)
+    declared = {"host": "https://api.example.com"}
+    extra = {"host": "https://hooks.example.com:8443"}
+    permission = ExtensionPermission(id="http.request", policies=[declared])
+    await create_installed_extension(
+        InstallableExtension(
+            id=ext_id,
+            name="WASM Demo",
+            version="1.0.0",
+            active=True,
+            permissions=[permission],
+        )
+    )
+    url = f"/api/v1/extension/{ext_id}/permissions"
+    admin = {"Authorization": f"Bearer {superuser_token}"}
+
+    async def update(headers, hosts):
+        return await http_client.put(
+            url,
+            headers=headers,
+            json={"permissions": [{"id": "http.request", "policies": hosts}]},
+        )
+
+    try:
+        assert (await update(user_headers_from, [extra])).status_code == 403
+        assert (await update(admin, ["https://*.example.com"])).status_code == 400
+        stored = await get_installed_extension(ext_id)
+        assert stored and stored.permissions == [permission]
+        for hosts in ([declared, extra], [extra], [], [declared]):
+            response = await update(admin, hosts)
+            assert response.status_code == 200
+            grant = response.json()["extension_permissions"][0]
+            assert grant["description"] == "Call example API."
+            assert grant["policies"] == hosts
+            stored = await get_installed_extension(ext_id)
+            assert stored and stored.permissions[0].model_dump() == grant
+    finally:
+        await delete_installed_extension(ext_id=ext_id)
 
 
 @pytest.mark.anyio

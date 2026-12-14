@@ -99,6 +99,8 @@ def _request_origin(url: str) -> str:
         raise PermissionError("HTTP requests require a hostname.")
 
     hostname = parsed.hostname.lower()
+    if ":" in hostname:
+        hostname = f"[{hostname}]"
     port = _url_port(parsed)
     if port is None or port == 443:
         return f"https://{hostname}"

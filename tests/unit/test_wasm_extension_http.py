@@ -15,6 +15,10 @@ def test_wasm_http_origin_normalization_and_url_rejections():
         wasm_http._request_origin("https://example.com:8443/path")
         == "https://example.com:8443"
     )
+    assert (
+        wasm_http._request_origin("https://[2001:db8::1]:8443/path")
+        == "https://[2001:db8::1]:8443"
+    )
 
     for url, message in [
         ("http://example.com", "https URLs"),

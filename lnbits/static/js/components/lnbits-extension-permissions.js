@@ -205,6 +205,22 @@
       .filter(host => typeof host === 'string' && host)
   }
 
+  function httpsOrigin(value) {
+    const host = value?.trim()
+    if (
+      !/^https:\/\/(?:(?:[a-z0-9-]+\.)+[a-z0-9-]+|\[[0-9a-f:.]+\])(?::[1-9]\d{0,4})?\/?$/i.test(
+        host
+      )
+    ) {
+      return null
+    }
+    try {
+      return new URL(host).origin
+    } catch {
+      return null
+    }
+  }
+
   function publicInvoicePolicies(permission) {
     const policies = permission.policies
     if (!Array.isArray(policies)) return []
@@ -457,12 +473,19 @@
         type: Boolean,
         default: false
       },
+      editableHttpHosts: {
+        type: Boolean,
+        default: false
+      },
       maxMessagesPerSecondLimit: {
         type: Number,
         default: 100
       }
     },
     computed: {
+      httpPermission() {
+        return this.permissions.find(item => item.id === 'http.request')
+      },
       displayItems() {
         return window.LNbitsExtensionPermissions.displayItems({
           permissions: this.permissions,
@@ -472,6 +495,37 @@
       }
     },
     methods: {
+      addHttpHost() {
+        const permission = this.httpPermission
+        if (!this.editableHttpHosts || !permission) return
+        const hosts = httpRequestPermissionHosts(permission).map(httpsOrigin)
+        Quasar.Dialog.create({
+          title: this.$t('extension_permission_http_add_host'),
+          message: this.$t('extension_permission_http_origin_hint'),
+          prompt: {
+            model: '',
+            type: 'url',
+            placeholder: 'https://api.example.com',
+            isValid: value => {
+              const origin = httpsOrigin(value)
+              return !!origin && !hosts.includes(origin)
+            }
+          },
+          cancel: true
+        }).onOk(value => {
+          const host = httpsOrigin(value)
+          if (!host || hosts.includes(host)) return
+          permission.policies = [...(permission.policies || []), {host}]
+        })
+      },
+      removeHttpHost(host) {
+        const permission = this.httpPermission
+        if (!this.editableHttpHosts || !permission) return
+        permission.policies = permission.policies.filter(
+          policy =>
+            (typeof policy === 'string' ? policy : policy?.host) !== host
+        )
+      },
       publicInvoicePolicySentence(policy) {
         return `Invoices will be created using ${policy.walletField} from ${policy.table}.`
       },

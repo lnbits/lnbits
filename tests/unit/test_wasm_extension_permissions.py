@@ -236,6 +236,42 @@ def test_validate_wasm_permissions_rejects_broader_policy_grant():
         )
 
 
+@pytest.mark.parametrize(
+    "host",
+    [
+        "http://hooks.example.com",
+        "https://*.example.com",
+        "https://user:password@hooks.example.com",
+        "https://hooks.example.com/path",
+        "https://hooks.example.com?key=value",
+        "https://hooks.example.com#section",
+        "https://hooks.example.com:65536",
+        "https://hooks.example.com:0",
+        "https://[bad::ip",
+        "",
+        None,
+    ],
+)
+def test_admin_http_grant_requires_an_https_origin(host):
+    with pytest.raises(ValueError, match="HTTPS origin"):
+        validate_wasm_extension_permissions(
+            make_installable_extension("demoext"),
+            [ExtensionPermission(id="http.request", policies=[{"host": host}])],
+            _wasm_config("demoext", [{"id": "http.request"}]),
+            allow_admin_policy_overrides=True,
+        )
+
+
+def test_admin_http_grant_still_requires_manifest_permission():
+    with pytest.raises(ValueError, match="unrequested permissions"):
+        validate_wasm_extension_permissions(
+            make_installable_extension("demoext"),
+            [ExtensionPermission(id="http.request", policies=["https://example.com"])],
+            _wasm_config("demoext", [{"id": "utils.basic"}]),
+            allow_admin_policy_overrides=True,
+        )
+
+
 def test_validate_wasm_permissions_stores_narrower_policy_grant():
     ext_info = make_installable_extension("demoext")
     extension_config = _wasm_config(

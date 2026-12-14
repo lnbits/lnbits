@@ -645,7 +645,9 @@ window.PageExtensions = {
           (permission?.id === 'ext.storage.append_public' &&
             Array.isArray(permission.policies) &&
             permission.policies.length > 0) ||
-          ['websocket.publish', 'scheduler.user'].includes(permission?.id)
+          ['http.request', 'websocket.publish', 'scheduler.user'].includes(
+            permission?.id
+          )
       )
     },
     async saveManagedExtensionPermissions() {

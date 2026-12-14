@@ -1,3 +1,4 @@
+import re
 from collections.abc import Iterable
 from typing import Any
 
@@ -158,6 +159,9 @@ def _permission_grant_is_subset(
         return False
     if requested.id not in _POLICY_AWARE_PERMISSION_IDS:
         return True
+    if requested.id == "http.request" and allow_admin_policy_overrides:
+        _validate_added_http_origins(requested.policies, granted.policies)
+        return True
     if requested.id == "ext.storage.append_public":
         return _public_storage_append_grant_is_subset(
             requested.policies,
@@ -227,6 +231,28 @@ def _validate_requested_permission_policies(
 
 def _policy_list(policies: list[Any] | None) -> list[Any]:
     return policies if isinstance(policies, list) else []
+
+
+def _validate_added_http_origins(
+    requested_policies: list[Any] | None, granted_policies: list[Any] | None
+) -> None:
+    # Existing manifests can contain URLs with paths. For new grants, require
+    # bare origins so a path cannot be mistaken for an access restriction.
+    for policy in granted_policies or []:
+        if policy in (requested_policies or []):
+            continue
+        host = policy.get("host") if isinstance(policy, dict) else policy
+        if not isinstance(host, str) or not re.fullmatch(
+            r"https://(?:(?:[a-z0-9-]+\.)+[a-z0-9-]+|\[[0-9a-f:.]+\])"
+            r"(?::[1-9][0-9]{0,4})?/?",
+            host,
+            re.IGNORECASE | re.ASCII,
+        ):
+            raise ValueError("Additional HTTP hosts must be HTTPS origins.")
+        try:
+            _request_origin(host)
+        except (ValueError, PermissionError) as exc:
+            raise ValueError("Invalid HTTPS origin.") from exc
 
 
 def _http_request_grant_is_subset(
