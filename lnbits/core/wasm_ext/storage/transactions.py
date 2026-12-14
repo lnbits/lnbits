@@ -99,7 +99,10 @@ class StorageSession:
 
             db = Database(f"ext_{self.extension_id}")
             configure_transaction_database(db, deadline)
-            conn = await resources.enter_async_context(storage_connection(db))
+            initialized = await resources.enter_async_context(storage_connection(db))
+            conn = Connection(
+                initialized.conn, db.type, db.name, db.schema, auto_commit=False
+            )
             transaction = conn.conn.begin()
             await transaction.start()
             resources.push_async_callback(transaction.close)

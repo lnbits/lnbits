@@ -322,7 +322,6 @@ async def prepare_transaction_operation(
 
 
 async def begin_storage_transaction(conn: Connection) -> None:
-    conn._auto_commit = False
     if conn.type == SQLITE:
         # The sqlite3 driver's implicit BEGIN skips SELECT statements.
         await conn.conn.exec_driver_sql("BEGIN")

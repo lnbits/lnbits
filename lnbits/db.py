@@ -142,12 +142,14 @@ class Compat:
 
 
 class Connection(Compat):
-    def __init__(self, conn: AsyncConnection, typ, name, schema):
+    def __init__(
+        self, conn: AsyncConnection, typ, name, schema, *, auto_commit: bool = True
+    ):
         self.conn = conn
         self.type = typ
         self.name = name
         self.schema = schema
-        self._auto_commit = True
+        self._auto_commit = auto_commit
 
     def rewrite_query(self, query) -> str:
         if self.type in {POSTGRES, COCKROACH}:
