@@ -67,6 +67,10 @@ test('the editor rejects duplicate, invalid and path-specific hosts', () => {
     'https://user@example.org',
     'https://*.example.org',
     'https://example.org:65536',
+    'https://example.org:0',
+    'https://example.org/../',
+    'https://example.org?',
+    'https://example.org#',
     'https://example.org/path',
     'https://example.org?token=secret',
     'https://example.org#fragment'

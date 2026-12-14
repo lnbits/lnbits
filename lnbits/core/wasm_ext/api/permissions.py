@@ -1,4 +1,3 @@
-import re
 from collections.abc import Iterable
 from typing import Any
 
@@ -242,17 +241,12 @@ def _validate_added_http_origins(
         if policy in (requested_policies or []):
             continue
         host = policy.get("host") if isinstance(policy, dict) else policy
-        if not isinstance(host, str) or not re.fullmatch(
-            r"https://(?:(?:[a-z0-9-]+\.)+[a-z0-9-]+|\[[0-9a-f:.]+\])"
-            r"(?::[1-9][0-9]{0,4})?/?",
-            host,
-            re.IGNORECASE | re.ASCII,
-        ):
+        if not isinstance(host, str):
             raise ValueError("Additional HTTP hosts must be HTTPS origins.")
         try:
-            _request_origin(host)
+            _request_origin(host, origin_only=True)
         except (ValueError, PermissionError) as exc:
-            raise ValueError("Invalid HTTPS origin.") from exc
+            raise ValueError("Enter a public HTTPS origin without a path.") from exc
 
 
 def _http_request_grant_is_subset(

@@ -206,16 +206,20 @@
   }
 
   function httpsOrigin(value) {
-    const host = value?.trim()
-    if (
-      !/^https:\/\/(?:(?:[a-z0-9-]+\.)+[a-z0-9-]+|\[[0-9a-f:.]+\])(?::[1-9]\d{0,4})?\/?$/i.test(
-        host
-      )
-    ) {
-      return null
-    }
+    const input = value?.trim().toLowerCase()
+    if (!input) return null
     try {
-      return new URL(host).origin
+      const url = new URL(input)
+      const origin = input.endsWith('/') ? input.slice(0, -1) : input
+      if (
+        url.protocol !== 'https:' ||
+        url.port === '0' ||
+        url.hostname.includes('*') ||
+        (origin !== url.origin && origin !== url.origin + ':443')
+      ) {
+        return null
+      }
+      return url.origin
     } catch {
       return null
     }

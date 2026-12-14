@@ -42,22 +42,25 @@ def get_public_lightning_address_domain(base_url: str) -> str | None:
     except ValidationError:
         return None
     host = (url.host or "").rstrip(".")
-    try:
-        address = ip_address(host.strip("[]"))
-    except ValueError:
-        if (
-            "." not in host
-            or len(host) > 253
-            or host.endswith((".localhost", ".local", ".home.arpa"))
-            or not all(_DNS_LABEL_REGEX.fullmatch(label) for label in host.split("."))
-        ):
-            return None
-    else:
-        if not is_global_address(address):
-            return None
+    if not is_public_host(host.strip("[]")):
+        return None
 
     default_port = 443 if url.scheme == "https" else 80
     return f"{host}:{url.port}" if url.port != default_port else host
+
+
+def is_public_host(host: str) -> bool:
+    """Check a parsed hostname or IP literal without resolving DNS."""
+    try:
+        address = ip_address(host)
+    except ValueError:
+        return (
+            "." in host
+            and len(host) <= 253
+            and not host.endswith((".localhost", ".local", ".home.arpa"))
+            and all(_DNS_LABEL_REGEX.fullmatch(label) for label in host.split("."))
+        )
+    return is_global_address(address)
 
 
 def get_db_vendor_name():

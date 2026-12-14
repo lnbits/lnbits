@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlsplit
 
 import httpx
 
+from lnbits.helpers import is_public_host
 from lnbits.utils.safe_http import SafeHttpClient, UnsafeHttpDestinationError
 
 from ..api.models import HttpRequest, HttpResponse
@@ -89,11 +90,11 @@ def _allowed_origins(policies: list[Any]) -> set[str]:
     return origins
 
 
-def _request_origin(url: str) -> str:
-    parsed = urlparse(url)
+def _request_origin(url: str, *, origin_only: bool = False) -> str:
+    parsed = urlsplit(url)
     if parsed.scheme != "https":
         raise PermissionError("HTTP requests require https URLs.")
-    if parsed.username or parsed.password:
+    if parsed.username is not None or parsed.password is not None:
         raise PermissionError("HTTP requests cannot include credentials in URLs.")
     if not parsed.hostname:
         raise PermissionError("HTTP requests require a hostname.")
@@ -102,6 +103,17 @@ def _request_origin(url: str) -> str:
     if ":" in hostname:
         hostname = f"[{hostname}]"
     port = _url_port(parsed)
+    if origin_only:
+        # Compare with the raw input so even empty query/fragment delimiters
+        # and characters stripped by urlsplit cannot be silently discarded.
+        authority = hostname if port is None else f"{hostname}:{port}"
+        if (
+            port == 0
+            or "%" in hostname
+            or not is_public_host(parsed.hostname)
+            or url.lower().removesuffix("/") != f"https://{authority}"
+        ):
+            raise PermissionError("Expected a public HTTPS origin.")
     if port is None or port == 443:
         return f"https://{hostname}"
     return f"https://{hostname}:{port}"

@@ -245,6 +245,19 @@ def test_validate_wasm_permissions_rejects_broader_policy_grant():
         "https://hooks.example.com/path",
         "https://hooks.example.com?key=value",
         "https://hooks.example.com#section",
+        "https://hooks.example.com?",
+        "https://hooks.example.com#",
+        "https://hooks.example.com/../",
+        "https://hooks.example.com:",
+        "https://hooks.example.com:\t443",
+        "https://-bad.example.com",
+        "https://bad-.example.com",
+        "https://foo..example.com",
+        "https://localhost",
+        "https://hooks.local",
+        "https://127.0.0.1",
+        "https://[::1]",
+        "https://[2606:4700:4700::1111%zone]",
         "https://hooks.example.com:65536",
         "https://hooks.example.com:0",
         "https://[bad::ip",
@@ -260,6 +273,28 @@ def test_admin_http_grant_requires_an_https_origin(host):
             _wasm_config("demoext", [{"id": "http.request"}]),
             allow_admin_policy_overrides=True,
         )
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "https://HOOKS.example.com:443/",
+        "https://hooks.example.com:8443",
+        "https://8.8.8.8",
+        "https://[2606:4700:4700::1111]:8443",
+    ],
+)
+def test_admin_http_grant_accepts_public_origins(host):
+    grants = [ExtensionPermission(id="http.request", policies=[{"host": host}])]
+    assert (
+        validate_wasm_extension_permissions(
+            make_installable_extension("demoext"),
+            grants,
+            _wasm_config("demoext", [{"id": "http.request"}]),
+            allow_admin_policy_overrides=True,
+        )
+        == grants
+    )
 
 
 def test_admin_http_grant_still_requires_manifest_permission():
