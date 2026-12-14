@@ -30,6 +30,7 @@ from ..storage.crud import (
     storage_get_row_owner_id,
     storage_set_row,
 )
+from ..storage.transactions import StorageSession
 from .background_payments import (
     WALLET_PAY_INVOICE_BACKGROUND_PERMISSION,
     background_payment_extra,
@@ -77,6 +78,8 @@ from .models import (
     StoragePublicPaginatedRequest,
     StorageSetRequest,
     StorageSetResponse,
+    StorageTransaction,
+    StorageTransactionResponse,
     UserWalletSummary,
     WalletBalanceRequest,
     WalletBalanceResponse,
@@ -111,6 +114,7 @@ class ExtensionHostAPI:
         self.owner_id = sha256s(user_id) if user_id else owner_id
         self.invocation_id = invocation_id
         self.runtime_limits = runtime_limits or {}
+        self.storage = StorageSession(extension_id, self.owner_id, self.runtime_limits)
         from .nostr import ExtensionNostrAPI
         from .onchain import ExtensionOnchainAPI
         from .utils import ExtensionAPIUtils
@@ -155,6 +159,50 @@ class ExtensionHostAPI:
         return SendUserNotificationResponse()
 
     @extension_api_method(
+        method_id="storage.start_transaction",
+        namespace="storage",
+        name="Start storage transaction",
+        host_name="storage_start_transaction",
+        sdk_name="startTransaction",
+        description="Start a transaction for the current storage owner.",
+        required_permission="ext.storage.transaction",
+    )
+    async def storage_start_transaction(
+        self, request: EmptyRequest
+    ) -> StorageTransaction:
+        return StorageTransaction(tx_id=await self.storage.start())
+
+    @extension_api_method(
+        method_id="storage.commit_transaction",
+        namespace="storage",
+        name="Commit storage transaction",
+        host_name="storage_commit_transaction",
+        sdk_name="commitTransaction",
+        description="Commit all writes in the active storage transaction.",
+        required_permission="ext.storage.transaction",
+    )
+    async def storage_commit_transaction(
+        self, request: StorageTransaction
+    ) -> StorageTransactionResponse:
+        await self.storage.finish(commit=True)
+        return StorageTransactionResponse()
+
+    @extension_api_method(
+        method_id="storage.rollback_transaction",
+        namespace="storage",
+        name="Roll back storage transaction",
+        host_name="storage_rollback_transaction",
+        sdk_name="rollbackTransaction",
+        description="Discard all writes in the active storage transaction.",
+        required_permission="ext.storage.transaction",
+    )
+    async def storage_rollback_transaction(
+        self, request: StorageTransaction
+    ) -> StorageTransactionResponse:
+        await self.storage.finish(commit=False)
+        return StorageTransactionResponse()
+
+    @extension_api_method(
         method_id="storage.get",
         namespace="storage",
         name="Get storage row",
@@ -170,6 +218,7 @@ class ExtensionHostAPI:
             request.table,
             request.id,
             self._require_owner_id(),
+            conn=self.storage.conn,
         )
         return StorageGetResponse(data_json=json.dumps(row) if row else None)
 
@@ -187,7 +236,9 @@ class ExtensionHostAPI:
         self, request: StorageGetRequest
     ) -> StorageGetResponse:
         public_fields = self._public_storage_policy(request.table)["public_fields"]
-        row = await storage_get_public_row(self.extension_id, request.table, request.id)
+        row = await storage_get_public_row(
+            self.extension_id, request.table, request.id, conn=self.storage.conn
+        )
         if not row:
             return StorageGetResponse()
         public_row = {
@@ -218,23 +269,33 @@ class ExtensionHostAPI:
         self._validate_public_append_data(policy, data)
 
         source_id_field = policy["source_id_field"]
-        current_rows = await storage_count_rows(
-            self.extension_id,
-            request.table,
-            {source_id_field: request.source_id},
-            owner_id=owner_id,
-        )
-        if current_rows >= policy["max_rows_per_source"]:
-            raise PermissionError(
-                f"Public storage append limit reached for '{request.table}'."
+        async with self.storage.write(owner_id):
+            if not self.storage.active:
+                # The source may have been deleted or reassigned while waiting.
+                current_owner = await storage_get_row_owner_id(
+                    self.extension_id, policy["source_table"], request.source_id
+                )
+                if current_owner != owner_id:
+                    raise PermissionError("Public storage append source changed.")
+            current_rows = await storage_count_rows(
+                self.extension_id,
+                request.table,
+                {source_id_field: request.source_id},
+                owner_id=owner_id,
+                conn=self.storage.conn,
             )
+            if current_rows >= policy["max_rows_per_source"]:
+                raise PermissionError(
+                    f"Public storage append limit reached for '{request.table}'."
+                )
 
-        row_id = await storage_append_public_row(
-            self.extension_id,
-            request.table,
-            {**data, source_id_field: request.source_id},
-            owner_id,
-        )
+            row_id = await storage_append_public_row(
+                self.extension_id,
+                request.table,
+                {**data, source_id_field: request.source_id},
+                owner_id,
+                conn=self.storage.conn,
+            )
         return StorageAppendPublicResponse(id=row_id)
 
     @extension_api_method(
@@ -248,12 +309,15 @@ class ExtensionHostAPI:
         require_auth=True,
     )
     async def storage_set(self, request: StorageSetRequest) -> StorageSetResponse:
-        await storage_set_row(
-            self.extension_id,
-            request.table,
-            request.data,
-            self._require_owner_id(),
-        )
+        owner_id = self._require_owner_id()
+        async with self.storage.write(owner_id):
+            await storage_set_row(
+                self.extension_id,
+                request.table,
+                request.data,
+                owner_id,
+                conn=self.storage.conn,
+            )
         return StorageSetResponse()
 
     @extension_api_method(
@@ -280,6 +344,7 @@ class ExtensionHostAPI:
             descending=request.descending,
             limit=request.limit,
             offset=request.offset,
+            conn=self.storage.conn,
         )
         return StoragePaginatedResponse(
             rows_json=json.dumps(page["data"]),
@@ -320,6 +385,7 @@ class ExtensionHostAPI:
             descending=request.descending,
             limit=request.limit,
             offset=request.offset,
+            conn=self.storage.conn,
         )
         return StoragePaginatedResponse(
             rows_json=json.dumps(
@@ -348,12 +414,15 @@ class ExtensionHostAPI:
     async def storage_delete(
         self, request: StorageDeleteRequest
     ) -> StorageDeleteResponse:
-        await storage_delete_row(
-            self.extension_id,
-            request.table,
-            request.id,
-            self._require_owner_id(),
-        )
+        owner_id = self._require_owner_id()
+        async with self.storage.write(owner_id):
+            await storage_delete_row(
+                self.extension_id,
+                request.table,
+                request.id,
+                owner_id,
+                conn=self.storage.conn,
+            )
         return StorageDeleteResponse()
 
     @extension_api_method(
@@ -1191,6 +1260,7 @@ class ExtensionHostAPI:
                 self.extension_id,
                 policy["source_table"],
                 source_id,
+                conn=self.storage.conn,
             )
             if not owner_id:
                 source_not_found = True

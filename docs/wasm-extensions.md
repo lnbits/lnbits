@@ -79,7 +79,7 @@ the security or runtime compatibility of the released binaries. See the
 4. Choose explicit Vue render functions or templates compiled during the build.
    Runtime template compilation violates the iframe's CSP.
 5. Budget storage calls, HTTP calls, response sizes, and execution time. Work that
-   requires SQL transactions, an arbitrary server process, or a missing host API
+   requires raw SQL, an arbitrary server process, or a missing host API
    needs a different extension design or a core change explicitly approved under
    the [rule above](#core-changes-require-explicit-user-approval).
 
@@ -481,6 +481,7 @@ closes its outbound WebSockets.
 | Capability                                     | Permission / restriction                                                                     |
 | ---------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | Private storage reads and writes               | `ext.storage.read`, `ext.storage.write`; requires an owner                                   |
+| Atomic extension storage updates               | `ext.storage.transaction` plus the storage permissions for each call                         |
 | Public reads and public append                 | `ext.storage.read_public`, `ext.storage.append_public`; explicit table/field/source policies |
 | List wallets / read balance                    | `wallet.list`, `wallet.balance.read`; accessible user wallets                                |
 | Refresh payment status                         | `wallet.payments.refresh`; user's wallet with permission to view payments                    |
@@ -534,7 +535,7 @@ Tables are described in `storage/schema.json`. Numbered JSON migration files
 support `create_table`, `add_field`, and `create_index`. Field types include
 strings, integers, numbers, booleans, datetimes, and lists. Complex objects can
 be serialized into declared string fields. There is no guest SQL interface,
-join API, multi-call transaction, or compare-and-set operation.
+join API, or compare-and-set operation. Use an explicit transaction for atomic updates.
 
 Core adds the reserved `__lnbits_owner_id__` column and scopes private operations
 to the invocation owner. Do not declare or supply that field. Each table's `id`
@@ -546,8 +547,8 @@ through an owner-scoped query.
 Private storage supports get, upsert, delete, and pagination. Pages are limited
 to 1,000 rows, with equality filters, search, and one sort key. A page limit of
 zero returns the scoped total without loading record payloads; the same read
-permission and owner/public-source restrictions apply. Pagination is not
-a transactionally consistent snapshot. Large scans must fit the invocation's
+permission and owner/public-source restrictions apply. Separate page requests outside a transaction
+can see different committed states. Large scans must fit the invocation's
 storage-call and response budgets.
 
 Public reads require explicit `public_fields`. Public pagination additionally
@@ -569,8 +570,7 @@ Multiple invocations can run concurrently. Reading a version or processing flag
 and then writing a row is not an atomic lock. Separate writes can partially
 complete, and an HTTP timeout does not undo a payment or a stored row. Use
 durable operation IDs, immutable receipts where suitable, bounded retries, and
-reconciliation. If correctness requires an atomic primitive the host lacks,
-resolve that requirement before shipping; guest globals cannot supply it.
+reconciliation. Use a storage transaction when multiple writes need to commit together.
 
 To keep a full read, check, update operation in order, set `"sync": true` on its
 export in `config.json`:
@@ -590,6 +590,222 @@ or undo partial work after a crash.
 
 Sources: [storage implementation and migrations](../lnbits/core/wasm_ext/storage/crud.py),
 [storage policies](../lnbits/core/wasm_ext/api/host.py).
+
+### Optional storage transactions
+
+Use a transaction for a short read, check, and update that must succeed or fail
+together. For example, two callers may present the same withdrawal token. If
+both check the token before acquiring the lock, both can decide to pay. Start
+the transaction **before** reading the claim.
+
+Request the medium-risk permission in `config.json` alongside the permissions
+for the actual operations. Administrators can approve or revoke each separately.
+
+```json
+{
+  "permissions": [
+    {"id": "ext.storage.transaction"},
+    {"id": "ext.storage.read"},
+    {"id": "ext.storage.write"}
+  ]
+}
+```
+
+The transaction grant alone gives no access to rows. Authenticated requests,
+payment events, schedules, authorized WebSocket callbacks and public routes
+with a resolved `ownerContext` can start a transaction if they have an owner.
+Ownerless public requests and WebSocket admission handshakes cannot start one.
+The usual table, owner, public field and source policies apply on every call.
+A public append in a transaction must target the transaction's owner.
+
+#### Guest interface
+
+Here is a storage subset of `lnbits:extension/host`. Import the methods you
+need. Older compiled components keep using their original request records.
+To opt in, add `tx-id: option<string>` to each storage request record you use
+and rebuild. Bindings may use different local names for these records.
+
+```wit
+package lnbits:extension;
+
+interface host {
+    record transaction { tx-id: string }
+    record outcome { ok: bool }
+    record lookup { table: string, id: string, tx-id: option<string> }
+    record row { data-json: option<string> }
+    record write { table: string, data-json: string, tx-id: option<string> }
+    record append {
+        table: string, source-id: string, data-json: string, tx-id: option<string>
+    }
+    record appended { id: string }
+    record query {
+        table: string, filters-json: string, search: option<string>,
+        search-fields-json: string, sort-by: option<string>, descending: bool,
+        limit: u32, offset: u32, tx-id: option<string>
+    }
+    record public-query {
+        table: string, source-id: string, filters-json: string, search: option<string>,
+        search-fields-json: string, sort-by: option<string>, descending: bool,
+        limit: u32, offset: u32, tx-id: option<string>
+    }
+    record page { rows-json: string, total: u64 }
+
+    storage-start-transaction: func() -> transaction;
+    storage-commit-transaction: func(request: transaction) -> outcome;
+    storage-rollback-transaction: func(request: transaction) -> outcome;
+    storage-get: func(request: lookup) -> row;
+    storage-set: func(request: write) -> outcome;
+    storage-delete: func(request: lookup) -> outcome;
+    storage-get-paginated: func(request: query) -> page;
+    storage-get-public: func(request: lookup) -> row;
+    storage-get-public-paginated: func(request: public-query) -> page;
+    storage-append-public: func(request: append) -> appended;
+}
+```
+
+The host returns a fresh UUID string. Pass it on **every** storage call until
+commit or rollback. The UUID is valid only for this invocation. Omit it outside
+a transaction. A successful finish invalidates it immediately. You can start
+another transaction afterwards, subject to the same host, storage and execution
+budgets. Starting, committing and rolling back each consume one host call and
+one storage call. Nested transactions are rejected.
+
+The host rolls back unfinished work on return, trap, cancellation, timeout,
+stop or deactivation. A failed transactional storage call, including an invalid
+or missing ID, also aborts the transaction. Host errors can trap the guest.
+Cleanup needs no guest calls or remaining budget. Only storage, logging, time,
+random IDs and local cryptographic operations (including Nostr and local
+Lightning invoice helpers) are available during a transaction. Finish before
+calling HTTP, a wallet, onchain services, notifications, a scheduler, WebSockets,
+currency rates or another extension.
+
+#### Contention and limits
+
+Both SQLite and PostgreSQL use a process-local writer lock per extension and
+storage owner. A competing transaction or individual write waits up to the
+configured lock timeout. Other invocations can read committed rows while a
+transaction is open. The transaction sees its own changes on the same connection.
+Different owners and extensions have independent locks. SQLite still serializes
+database writers and can reject a read-to-write upgrade. A SQLite commit that
+would have to wait for another reader fails immediately. PostgreSQL row locks
+can also delay writes. If a database conflict aborts the operation, retry the
+whole decision with fresh reads and a bounded retry policy.
+
+The storage lock is released on commit or rollback. A `"sync": true` export
+retains its separate invocation lock until its thread exits. An unsynchronized
+export can still run concurrently. Neither lock coordinates multiple servers.
+
+Set these defaults globally or per installed extension in **Wasm Limit Config**.
+
+| Setting                                    |  Default | Scope                                    |
+| ------------------------------------------ | -------: | ---------------------------------------- |
+| `wasm_runtime_transaction_timeout_ms`      |   500 ms | 1–3,000 ms from acquiring the owner lock |
+| `wasm_runtime_transaction_lock_timeout_ms` | 1,000 ms | Positive wait per acquisition            |
+| Active transactions                        |        1 | Fixed per invocation                     |
+
+Neither timeout accepts zero. Waiting for the owner lock uses a separate budget.
+After acquisition the monotonic deadline includes connection setup, database
+waits and guest computation. Calls do not extend it. An earlier invocation
+deadline wins. The host enforces expiration even if the guest stops making calls.
+
+#### Rust example — claim a single-use withdrawal
+
+With the WIT above, `wit-bindgen` imports take borrowed records. This example
+assumes the caller has checked the bearer token and that `claim_id` identifies
+its row. Validate the amount, payment destination and current authorization
+against the stored row before accepting the claim.
+
+```rust
+use bindings::lnbits::extension::host;
+use serde_json::Value;
+
+fn claim(claim_id: &str, attempt_id: &str) -> Result<bool, serde_json::Error> {
+    let tx = host::storage_start_transaction();
+    let row = host::storage_get(&host::Lookup {
+        table: "withdrawals".into(),
+        id: claim_id.into(),
+        tx_id: Some(tx.tx_id.clone()),
+    });
+    let mut claim: Value = serde_json::from_str(row.data_json.as_deref().unwrap_or("null"))?;
+    if claim["state"] != "available" {
+        host::storage_rollback_transaction(&tx);
+        return Ok(false);
+    }
+    claim["state"] = "claimed".into();
+    claim["attempt_id"] = attempt_id.into();
+    host::storage_set(&host::Write {
+        table: "withdrawals".into(),
+        data_json: claim.to_string(),
+        tx_id: Some(tx.tx_id.clone()),
+    });
+    host::storage_commit_transaction(&tx);
+    Ok(true)
+}
+```
+
+**Rolling back storage cannot reverse a Lightning payment or any external
+side effect.** Only initiate payment after `claim` returns `Ok(true)`. Use a
+durable attempt ID and persist the payment hash with the claim when available.
+The following pseudocode separates payment from the claim.
+
+```text
+if claim(claim_id, attempt_id) succeeded and returned true:
+    try to pay the validated invoice
+    on confirmed success: mark this attempt paid in a new transaction
+    on definitive failure: record this attempt as failed for review
+    on timeout or unknown result: leave claimed and reconcile by payment hash
+```
+
+Reconcile interrupted attempts too. A crash can happen between the payment
+and recording its outcome. Never automatically reopen an uncertain claim.
+
+#### TypeScript example — inventory and history
+
+These examples use the generated SDK's `storage` namespace. Raw JavaScript WIT
+bindings use `storageStartTransaction()`, `storageSet({table, dataJson, txId})`
+and `storageCommitTransaction({txId})`. Serialize rows for those raw bindings.
+
+```ts
+const tx = await storage.startTransaction()
+const {dataJson} = await storage.get({table: 'items', id: sku, ...tx})
+const item = dataJson && JSON.parse(dataJson)
+if (!item || item.stock < 1) {
+  await storage.rollbackTransaction(tx)
+  return
+}
+item.stock -= 1
+await storage.set({table: 'items', data: item, ...tx})
+await storage.set({
+  table: 'history',
+  data: {id: operationId, sku, delta: -1, remaining: item.stock},
+  ...tx
+})
+await storage.commitTransaction(tx)
+```
+
+#### JavaScript example — a Nostr event and its tags
+
+Verify the event and prepare the rows before acquiring the lock. Use distinct
+row IDs across owners. Keep the tag count within the remaining call budget.
+
+```js
+const eventKey = ownerPrefix + event.id
+const rows = event.tags.map((tag, index) => ({
+  id: eventKey + '-' + index,
+  event_id: eventKey,
+  tag: JSON.stringify(tag)
+}))
+const tx = await storage.startTransaction()
+await storage.set({
+  table: 'events',
+  data: {id: eventKey, event_json: JSON.stringify(event)},
+  ...tx
+})
+for (const data of rows) {
+  await storage.set({table: 'tags', data, ...tx})
+}
+await storage.commitTransaction(tx)
+```
 
 ## Payments, events, and notifications
 
@@ -848,7 +1064,8 @@ extension overrides. Design bounded work even when a deployment relaxes limits.
 The HTTP helper's fallback constants differ from the runtime's effective
 defaults; the host passes the runtime values. A guest execution deadline is not
 a universal wall-clock guarantee for stopping native threads or already-started
-host I/O. Timeouts and cancellation do not provide transaction rollback.
+host I/O. Unfinished [storage transactions](#optional-storage-transactions) have
+their own enforced deadline and automatic rollback.
 
 Sources: [default settings](../lnbits/settings.py),
 [limit resolution and monitoring](../lnbits/core/services/extensions.py),
@@ -914,7 +1131,7 @@ Sources: [installer and archive validation](../lnbits/core/models/extensions.py)
 | Install under `lnbits/extensions`                                   | Use the separate WASM directory and normal approval/registration flow               |
 | Put runtime limits in extension config                              | Limits come from core settings and installed-extension overrides                    |
 | Every user can save the same settings row ID                        | IDs are table-wide; generate distinct IDs                                           |
-| A version field or `redeeming` flag provides a lock                 | Storage has no compare-and-set or multi-call transaction                            |
+| A version field or `redeeming` flag provides a lock                 | Read and update the row inside the same explicit storage transaction                |
 | A shared scheduled job can read every user's private rows           | It has a separate extension storage owner; cross-owner reads need public policies   |
 | HTTP always has a 10-second / 256 KiB limit                         | Runtime defaults passed by core are 5 seconds / 1 MiB                               |
 

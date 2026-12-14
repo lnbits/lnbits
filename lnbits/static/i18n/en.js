@@ -744,6 +744,18 @@ window.localisation.en = {
   extension_permission_ext_storage_read_public_source_required:
     'required to read',
   extension_permission_ext_storage_write: 'Write extension storage',
+  extension_permission_ext_storage_transaction:
+    'Use extension storage transactions',
+  wasm_storage_transactions: 'Storage transactions',
+  wasm_transaction_timeout: 'Transaction timeout (ms)',
+  wasm_transaction_timeout_hint: 'Set a fixed deadline from 1 to 3,000 ms.',
+  wasm_transaction_timeout_details:
+    'The deadline starts when the owner lock is acquired. LNbits rolls back unfinished changes at this deadline or the invocation deadline, whichever comes first.',
+  wasm_transaction_lock_timeout: 'Storage lock timeout (ms)',
+  wasm_transaction_lock_timeout_hint:
+    'Set a positive wait time in milliseconds.',
+  wasm_transaction_lock_timeout_details:
+    'Transactions and individual writes wait this long for another writer with the same extension and owner. Reads can still access committed data.',
   extension_permission_ext_storage_read_write: 'Read & Write extension storage',
   extension_permission_extension_api_request: 'Use other extensions',
   extension_permission_extension_api_request_extensions: 'Allowed extensions',

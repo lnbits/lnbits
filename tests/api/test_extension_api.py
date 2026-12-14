@@ -534,6 +534,8 @@ async def test_extension_api_wasm_runtime_limits_and_catalog_use_installed_metad
                 limits={
                     "wasm_runtime_max_execution_ms": "2345",
                     "wasm_runtime_max_fuel": 0,
+                    "wasm_runtime_transaction_timeout_ms": "750",
+                    "wasm_runtime_transaction_lock_timeout_ms": 1500,
                 }
             ),
         )
@@ -561,6 +563,8 @@ async def test_extension_api_wasm_runtime_limits_and_catalog_use_installed_metad
     assert updated_info.wasm_runtime_limits == {
         "wasm_runtime_max_execution_ms": 2345,
         "wasm_runtime_max_fuel": 0,
+        "wasm_runtime_transaction_timeout_ms": 750,
+        "wasm_runtime_transaction_lock_timeout_ms": 1500,
     }
     assert stored is not None
     assert stored.wasm_runtime_limits == updated_info.wasm_runtime_limits
@@ -582,6 +586,7 @@ async def test_extension_api_admin_updates_wasm_extension_permission_limits(
     original_extensions_path = settings.lnbits_extensions_path
     original_wasm_extensions_path = settings.lnbits_wasm_extensions_path
     manifest_permissions = [
+        {"id": "ext.storage.transaction"},
         {
             "id": "ext.storage.append_public",
             "description": "Append public messages.",
@@ -594,7 +599,7 @@ async def test_extension_api_admin_updates_wasm_extension_permission_limits(
                     "max_rows_per_source": 100,
                 }
             ],
-        }
+        },
     ]
     installed_permissions = [
         ExtensionPermission.model_validate(permission)
