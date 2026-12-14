@@ -718,13 +718,21 @@ database. After submission, the host waits up to one second for confirmation.
 An earlier invocation deadline, cancellation or extension stop ends the wait
 sooner. None of these can reliably undo a submitted commit.
 
+The same confirmation rules apply to ordinary `storage.set`, `storage.delete`
+and `storage.append_public` calls without a transaction permission. Once the
+database confirms a write, the host can return success while the connection
+closes. The owner lock stays held until cleanup finishes, including when
+transaction setup fails.
+
 If the host cannot confirm the commit, it reports an unknown outcome and
 never retries the commit. The connection and owner lock stay with the pending
 operation until the driver finishes and cleanup runs. If the driver stalls,
 other writes for that owner can continue to time out even after the invocation
 ends. Reads can still return the previous value while a commit is pending.
 Before retrying, acquire a new transaction for the same owner and check the
-stored operation ID. Treat a lost response the same way.
+stored operation ID. Treat a lost response the same way. Retrying
+`storage.append_public` can create a duplicate because each call generates
+a new row ID.
 
 #### Rust example — claim a single-use withdrawal
 

@@ -273,7 +273,10 @@ class ExtensionHostAPI:
             if not self.storage.active:
                 # The source may have been deleted or reassigned while waiting.
                 current_owner = await storage_get_row_owner_id(
-                    self.extension_id, policy["source_table"], request.source_id
+                    self.extension_id,
+                    policy["source_table"],
+                    request.source_id,
+                    conn=self.storage.conn,
                 )
                 if current_owner != owner_id:
                     raise PermissionError("Public storage append source changed.")
@@ -295,6 +298,7 @@ class ExtensionHostAPI:
                 {**data, source_id_field: request.source_id},
                 owner_id,
                 conn=self.storage.conn,
+                require_change=self.storage.active is not None,
             )
         return StorageAppendPublicResponse(id=row_id)
 
@@ -317,6 +321,7 @@ class ExtensionHostAPI:
                 request.data,
                 owner_id,
                 conn=self.storage.conn,
+                require_change=self.storage.active is not None,
             )
         return StorageSetResponse()
 
@@ -422,6 +427,7 @@ class ExtensionHostAPI:
                 request.id,
                 owner_id,
                 conn=self.storage.conn,
+                require_change=self.storage.active is not None,
             )
         return StorageDeleteResponse()
 

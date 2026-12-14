@@ -92,6 +92,8 @@ async def storage_set_row(
     data: dict[str, Any],
     owner_id: str,
     conn: Connection | None = None,
+    *,
+    require_change: bool = True,
 ) -> None:
     table_schema = _load_table_schema(ext_id, table)
     clean_data = _data_to_db(table_schema, data, require_id=True)
@@ -127,7 +129,7 @@ async def storage_set_row(
 
     async with storage_connection(database) as connection:
         result = await connection.execute(query, clean_data)
-        if conn is not None and result.rowcount == 0:
+        if conn is not None and require_change and result.rowcount == 0:
             raise ValueError("Transactional storage write affected no rows.")
 
 
@@ -137,9 +139,18 @@ async def storage_append_public_row(
     data: dict[str, Any],
     owner_id: str,
     conn: Connection | None = None,
+    *,
+    require_change: bool = True,
 ) -> str:
     row_id = uuid4().hex
-    await storage_set_row(ext_id, table, {**data, "id": row_id}, owner_id, conn)
+    await storage_set_row(
+        ext_id,
+        table,
+        {**data, "id": row_id},
+        owner_id,
+        conn,
+        require_change=require_change,
+    )
     return row_id
 
 
@@ -265,6 +276,8 @@ async def storage_delete_row(
     row_id: str,
     owner_id: str,
     conn: Connection | None = None,
+    *,
+    require_change: bool = True,
 ) -> None:
     _load_table_schema(ext_id, table)
     query = f"""
@@ -273,7 +286,7 @@ async def storage_delete_row(
     """  # noqa: S608
     async with storage_connection(conn or Database(f"ext_{ext_id}")) as connection:
         result = await connection.execute(query, {"id": row_id, "owner_id": owner_id})
-        if conn is not None and result.rowcount == 0:
+        if conn is not None and require_change and result.rowcount == 0:
             raise ValueError("Transactional storage write affected no rows.")
 
 

@@ -374,20 +374,23 @@ async def test_host_api_public_append_uses_source_owner_and_allowed_fields(
 
     assert response.id == "message-1"
     assert owner_mock.await_count == 2
-    owner_mock.assert_awaited_with("demoext", "threads", "thread-1")
+    conn = count_mock.await_args_list[0].kwargs["conn"]
+    assert conn is not None
+    owner_mock.assert_awaited_with("demoext", "threads", "thread-1", conn=conn)
     count_mock.assert_awaited_once_with(
         "demoext",
         "messages",
         {"thread_id": "thread-1"},
         owner_id="owner-1",
-        conn=None,
+        conn=conn,
     )
     append_mock.assert_awaited_once_with(
         "demoext",
         "messages",
         {"name": "Alice", "message": "Hello", "thread_id": "thread-1"},
         "owner-1",
-        conn=None,
+        conn=conn,
+        require_change=False,
     )
 
 
