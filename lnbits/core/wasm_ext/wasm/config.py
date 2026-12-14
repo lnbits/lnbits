@@ -64,6 +64,7 @@ class WasmAPIRouteConfig(_StrictWasmModel):
     auth: Literal["public", "user", "admin"]
     path_params: dict[str, StrictStr] = Field(default_factory=dict)
     owner_context: WasmRouteOwnerContext | None = Field(None, alias="ownerContext")
+    response_mode: Literal["json", "http"] = "json"
     openapi: StrictStr | None = None
 
     @model_validator(mode="after")

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, Response
 
 from lnbits.core.models import Account
 from lnbits.core.services.extensions import get_wasm_runtime_limits_for_extension
@@ -17,6 +18,7 @@ from ..wasm.config import WasmAPIRouteConfig
 from ..wasm.invoke import invoke_wasm_extension_export
 from ..wasm.loader import WasmExtension
 from .open_api import wasm_extension_api_openapi_metadata, wasm_extension_api_tag
+from .response import wasm_http_response
 from .security import require_wasm_extension_admin
 
 _WASM_EXTENSION_API_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
@@ -76,6 +78,7 @@ def _add_wasm_extension_api_route(
     auth = route_registration.auth
     route_name = route_registration.route_name
     route_config = route_registration.route_config
+    http_response = route_config.response_mode == "http"
     openapi = wasm_extension_api_openapi_metadata(extension, route_config, method)
 
     if not _prepare_wasm_extension_api_route(app, route_path, method, route_name):
@@ -85,7 +88,7 @@ def _add_wasm_extension_api_route(
         request: Request,
         account: Account | None = None,
         access_token: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> dict[str, Any] | Response:
         try:
             limits = await get_wasm_runtime_limits_for_extension(extension.id)
             payload = await _read_api_payload(
@@ -96,7 +99,7 @@ def _add_wasm_extension_api_route(
             context, owner_id = await _wasm_route_context(
                 extension, route_config, payload
             )
-            return await invoke_wasm_extension_export(
+            result = await invoke_wasm_extension_export(
                 extension.id,
                 export_name,
                 payload.data,
@@ -119,15 +122,18 @@ def _add_wasm_extension_api_route(
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except (TypeError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return wasm_http_response(result) if http_response else result
 
     async def invoke_private_wasm_extension_export(
         request: Request,
         access_token: Annotated[str | None, Depends(check_access_token)],
         account: Account = Depends(check_account_exists),
-    ) -> dict[str, Any]:
+    ) -> dict[str, Any] | Response:
         return await invoke_wasm_api_request(request, account, access_token)
 
-    async def invoke_without_account_token(request: Request) -> dict[str, Any]:
+    async def invoke_without_account_token(
+        request: Request,
+    ) -> dict[str, Any] | Response:
         return await invoke_wasm_api_request(request)
 
     app.add_api_route(
@@ -138,6 +144,8 @@ def _add_wasm_extension_api_route(
             else invoke_without_account_token
         ),
         methods=[method],
+        response_class=Response if http_response else JSONResponse,
+        response_model=None if http_response else dict[str, Any],
         dependencies=(
             [Depends(require_wasm_extension_admin(extension.id))]
             if auth == "admin"

@@ -368,11 +368,16 @@ and PATCH accept a JSON object. Configure `path_params` explicitly when names
 matter, and validate the merged payload inside the guest. Do not assume that an
 identifier came exclusively from the path.
 
-Guests receive structured JSON, not a FastAPI request with arbitrary headers,
-raw body, uploaded files, or control over response headers and status. A webhook
-scheme that needs signatures over raw bytes or a special header may need a host
-change. Returning `{ "ok": false, "error": "..." }` is an extension convention
-and can still produce HTTP 200; handle business errors and transport errors.
+Guests receive structured JSON. Webhooks that require raw bytes, uploaded files,
+or signature headers need additional host support.
+
+Routes return the export result as JSON with HTTP 200 by default. To control the
+HTTP response, set `"response_mode": "http"` on the API route and return an object
+such as `{"status":202,"headers":{"Retry-After":"30"},"body":{"state":"queued"}}`.
+Use a status from 200 to 599. Headers and body are optional. Omit the body for
+204, 205 and 304. Supported media types are `application/json` (default),
+`application/*+json`, and `text/plain` for strings. See the
+[supported response headers](../lnbits/core/wasm_ext/routes/response.py).
 
 Sources: [API routing](../lnbits/core/wasm_ext/routes/api.py),
 [UI routing](../lnbits/core/wasm_ext/routes/ui.py),
