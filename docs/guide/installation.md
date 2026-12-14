@@ -558,6 +558,14 @@ Connection strings from hosted PostgreSQL providers often end in `?sslmode=requi
 LNBITS_DATABASE_URL="postgres://<user>:<password>@db.prisma.io:5432/postgres?ssl=require"
 ```
 
+> [!NOTE]
+> `ssl=require` encrypts the traffic, but it does not check the server's hostname, and it skips certificate validation unless a trusted CA file is configured (through `PGSSLROOTCERT`, or `~/.postgresql/root.crt`). To also verify the server's identity, use `ssl=verify-full` and point `PGSSLROOTCERT` at your provider's CA certificate file:
+>
+> ```sh
+> export PGSSLROOTCERT="/path/to/ca.crt"
+> LNBITS_DATABASE_URL="postgres://<user>:<password>@<host>:5432/<database>?ssl=verify-full"
+> ```
+
 # Using LNbits
 
 Visit **[http://localhost:5000/](http://localhost:5000/)** (or `0.0.0.0:5000`).
