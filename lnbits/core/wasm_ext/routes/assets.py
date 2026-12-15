@@ -16,6 +16,10 @@ from ..wasm.loader import WasmExtension
 WASM_EXTENSION_CORE_ASSET_PREFIX = "_lnbits"
 WASM_EXTENSION_CORE_STATIC_ASSETS = {
     "bundle.min.css": ("static/bundle.min.css", "text/css; charset=utf-8"),
+    "camera-preview.js": (
+        "static/js/wasm-camera-preview.js",
+        "text/javascript; charset=utf-8",
+    ),
     "material-icons-v50.woff2": (
         "static/fonts/material-icons-v50.woff2",
         "font/woff2",

@@ -74,10 +74,7 @@ window.WasmExtensionComponent = {
       class="wasm-extension-page relative-position"
       :class="{'wasm-hide-header': g.hideWasmHeader}"
     >
-      <wasm-camera-preview
-        v-if="cameraPreview && frameLoads"
-        :key="'preview-' + frameLoads"
-      ></wasm-camera-preview>
+      <wasm-camera-preview v-if="cameraPreviewReady" ref="preview"></wasm-camera-preview>
       <q-inner-loading :showing="loading && !frameUrl">
         <q-spinner-dots size="40px"></q-spinner-dots>
       </q-inner-loading>
@@ -90,7 +87,7 @@ window.WasmExtensionComponent = {
         :key="frameUrl"
         class="wasm-extension-frame"
         :class="{'relative-position': cameraPreview}"
-        @load="frameLoads++"
+        @load="onFrameLoad"
         :src="frameUrl"
         :title="extensionName || 'Extension'"
         sandbox="allow-scripts allow-pointer-lock"
@@ -327,6 +324,12 @@ window.WasmExtensionComponent = {
       websocketSubscriptions: new Map()
     }
   },
+  computed: {
+    cameraPreviewReady() {
+      // Error documents also fire load. Only the first load can use this token.
+      return this.cameraPreview && this.frameLoads === 1 && !!this.bridgePort
+    }
+  },
   created() {
     this.handleWindowMessage = event => this.onWindowMessage(event)
     window.addEventListener('message', this.handleWindowMessage)
@@ -342,6 +345,7 @@ window.WasmExtensionComponent = {
   },
   beforeUnmount() {
     this.loadId++
+    this.cameraPreview = false
     this.g.hideWasmHeader = false
   },
   unmounted() {
@@ -478,6 +482,7 @@ window.WasmExtensionComponent = {
       const loadId = ++this.loadId
       this.loading = true
       this.error = ''
+      this.cameraPreview = false
       this.frameLoads = 0
       this.frameUrl = ''
       this.bridge = this.emptyBridge()
@@ -535,6 +540,14 @@ window.WasmExtensionComponent = {
         if (loadId === this.loadId) {
           this.loading = false
         }
+      }
+    },
+    onFrameLoad(event) {
+      if (!this.frameUrl || event.target !== this.$refs.frame) return
+      this.frameLoads++
+      if (this.cameraPreview && this.frameLoads > 1) {
+        this.$refs.preview?.stop()
+        this.closeBridgePort()
       }
     },
     extensionFrameWindow() {
@@ -1832,7 +1845,8 @@ window.WasmExtensionComponent = {
       }
     },
     onWindowMessage(event) {
-      if (event.source !== this.extensionFrameWindow()) return
+      if (!this.frameUrl || event.source !== this.extensionFrameWindow()) return
+      if (this.cameraPreview && this.frameLoads > 1) return
       const message = event.data
       if (!message || message.type !== 'lnbits-extension:connect') return
 

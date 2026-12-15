@@ -43,6 +43,7 @@ from lnbits.core.wasm_ext.routes.ui import (
 from lnbits.core.wasm_ext.wasm.config import parse_wasm_extension_config
 from lnbits.core.wasm_ext.wasm.loader import WasmExtension
 from lnbits.decorators import check_access_token, check_account_exists
+from lnbits.exceptions import register_exception_handlers
 
 
 @pytest.mark.parametrize(
@@ -229,6 +230,7 @@ def test_wasm_camera_preview_requires_route_and_grant(tmp_path, mocker, grant, e
     ]
     (tmp_path / "index.html").write_text("<html></html>")
     app = FastAPI()
+    register_exception_handlers(app)
     register_wasm_extension_ui_routes(app, _wasm_extension(tmp_path, ui_routes=routes))
     app.dependency_overrides[check_access_token] = lambda: None
     mocker.patch("lnbits.core.wasm_ext.routes.ui.optional_user_id", return_value=None)
@@ -249,6 +251,9 @@ def test_wasm_camera_preview_requires_route_and_grant(tmp_path, mocker, grant, e
             frame = client.get(config["frameUrl"])
             assert frame.status_code == 200
             assert "camera=(), microphone=()" in frame.headers["Permissions-Policy"]
+            reused = client.get(config["frameUrl"], headers={"accept": "text/html"})
+            assert reused.status_code == 404
+            assert reused.headers["content-type"] == "application/json"
 
 
 def test_wasm_ui_route_matching_and_bridge_public_api_filtering(tmp_path: Path):
@@ -843,6 +848,9 @@ async def test_wasm_api_route_owner_context_uses_configured_storage_row(
 
 
 def test_wasm_static_core_assets_and_html_like_text_assets_are_guarded(tmp_path: Path):
+    preview = _wasm_extension_core_asset_response("_lnbits/camera-preview.js")
+    assert preview.headers["Content-Type"].startswith("text/javascript")
+    assert preview.headers["X-Content-Type-Options"] == "nosniff"
     response = _wasm_extension_core_asset_response("_lnbits/material-icons.css")
     assert response.headers["X-Content-Type-Options"] == "nosniff"
     assert response.headers["Cache-Control"] == "no-store"

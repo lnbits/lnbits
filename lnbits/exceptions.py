@@ -184,7 +184,8 @@ async def not_found_response(request: Request, exc: HTTPException) -> Response:
     if not request.url.path.endswith("routes.json"):
         logger.error(f"404: {request.url.path} {exc.status_code}: {exc.detail}")
 
-    if not _is_browser_request(request):
+    # The full error page runs core scripts that cannot run in the frame sandbox.
+    if request.url.path.startswith("/ext-frame/") or not _is_browser_request(request):
         return JSONResponse(
             status_code=exc.status_code,
             content={"detail": exc.detail},
