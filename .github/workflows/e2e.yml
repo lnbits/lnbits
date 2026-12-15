@@ -30,6 +30,9 @@ jobs:
           npm: true
       - name: Install Playwright browser
         run: npm exec playwright install chromium
+      - name: Check the WASM print sandbox in Chromium
+        if: strategy.job-index == 0
+        run: node --test tests/unit/wasm-print-browser.test.cjs
       - name: Run ${{ matrix.name }} e2e tests
         run: npm run test:e2e -- "${{ matrix.spec }}"
       - name: Upload Playwright report
