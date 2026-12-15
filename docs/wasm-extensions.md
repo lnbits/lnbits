@@ -536,7 +536,7 @@ remain in the parent. Supported actions include:
 | `context`, `api`                                                 | Obtain UI context and call this extension's registered API routes                                  |
 | `ui.notify`                                                      | Display a browser notification/toast; separate from delivery to a user's notification channels     |
 | `ui.download_csv`                                                | Download a bounded CSV table after parent confirmation; validate filenames and escape formulas     |
-| `ui.print_document`                                              | Print text, tables and QR labels after parent confirmation                                         |
+| `ui.print_document`                                              | Print sanitized, self-contained HTML after parent confirmation                                     |
 | `navigation.replace`, `navigation.open_new_tab`                  | Parent-mediated navigation; opening an external tab requires confirmation                          |
 | `storage.session.get`, `storage.session.set`                     | Transient session state                                                                            |
 | `ui.scan_qr`                                                     | Parent camera UI, with `ui.camera.scan_qr` and user approval                                       |
@@ -544,31 +544,32 @@ remain in the parent. Supported actions include:
 | `payment.subscribe`, `payment.unsubscribe`                       | Payment updates for hashes accepted by the parent, including hashes returned by approved API calls |
 | `websocket.subscribe`, `websocket.unsubscribe`, `websocket.send` | Parent-managed extension channels                                                                  |
 
-To print QR labels, send a `ui.print_document` request with a document `title`
-and an array of `labels`. Each label can include a title above the code and a
-caption below it. The parent generates the codes locally after confirmation.
-It treats the QR value as data and never opens it as a URL.
+### Printing
+
+Send a self-contained HTML fragment. The extension owns the layout and
+generates any QR codes. Escape dynamic values as text, for example by setting
+`textContent` on a detached element and reading its `outerHTML`. The host asks
+for confirmation on each request. Cancellation returns `{cancelled: true}`.
 
 ```json
 {
   "type": "lnbits-extension:request",
-  "id": "menu-1",
+  "id": "receipt-1",
   "action": "ui.print_document",
-  "title": "Product labels",
-  "labels": [
-    {
-      "title": "Coffee",
-      "qr": "https://example.com/coffee",
-      "caption": "2,000 sats"
-    }
-  ]
+  "html": "<h1>Receipt</h1><p style='text-align: right'>2,000 sats</p>"
 }
 ```
 
-Send 1–50 labels per request. Each `qr` must be a nonblank string of at most
-1,024 UTF-8 bytes. Titles and captions are plain text up to 200 characters.
-You can include `lines` and a table (`columns` and `rows`) before the labels.
-Existing invoice requests without `labels` still require all three fields.
+- Send at most 1 MiB of UTF-8 HTML. The old structured invoice and QR label
+  fields are no longer supported. CSV export is unchanged.
+- Use ordinary text, headings, lists, tables and up to 50 images. Embed images
+  as base64 `data:image/png` or `data:image/jpeg` URLs. For QR codes, export a
+  canvas as PNG. External images and inline SVG are unsupported.
+- Use inline styles for dimensions, positioning, spacing, borders, colors,
+  typography, alignment and page breaks such as `break-inside: avoid`.
+  The host sanitizes the markup, filters CSS properties and prints in a
+  sandboxed frame without scripts, forms, navigation or network access.
+  Stylesheets, external fonts and URL-based CSS are unsupported.
 
 Persistent receipts can use `storage.local.get`, `storage.local.set` and
 `storage.local.remove` with the `ui.storage.local` permission. Keys are limited

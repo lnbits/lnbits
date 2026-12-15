@@ -1554,47 +1554,125 @@ window.WasmExtensionComponent = {
           .join('\r\n')
       }
     },
-    printLabels(labels) {
-      if (!Array.isArray(labels) || !labels.length || labels.length > 50)
-        throw new Error('Invalid QR label count.')
-      const encoder = new TextEncoder()
-      const result = []
-      for (const label of labels) {
-        const {title = '', qr, caption = ''} = label || {}
-        if (
-          typeof title !== 'string' ||
-          title.length > 200 ||
-          typeof caption !== 'string' ||
-          caption.length > 200 ||
-          typeof qr !== 'string' ||
-          qr.length > 1024 ||
-          !qr.trim() ||
-          qr.isWellFormed?.() === false ||
-          encoder.encode(qr).length > 1024
-        )
-          throw new Error('Invalid QR label.')
-        result.push({title, qr, caption})
-      }
-      return result
-    },
-    printDocument(message) {
-      const labels =
-        message.labels === undefined
-          ? undefined
-          : this.printLabels(message.labels)
-      const {title, lines = labels ? [] : undefined} = message
+    printDocument({html}) {
       if (
-        typeof title !== 'string' ||
-        title.length > 200 ||
-        !Array.isArray(lines) ||
-        lines.length > 50 ||
-        !lines.every(line => typeof line === 'string' && line.length <= 2000)
-      ) {
-        throw new Error('Invalid print document.')
+        typeof html !== 'string' ||
+        html.length > 1048576 ||
+        !html.trim() ||
+        new TextEncoder().encode(html).length > 1048576
+      )
+        throw new Error('Invalid print document. Expected up to 1 MiB of HTML.')
+      return html
+    },
+    sanitizePrintHtml(html) {
+      // Parse in an inert template so even unfiltered image URLs cannot load.
+      const template = document.createElement('template')
+      template.innerHTML = html
+      if (!DOMPurify.isSupported) throw new Error('Printing is unavailable.')
+      const content = DOMPurify.sanitize(template.content, {
+        RETURN_DOM_FRAGMENT: true,
+        ALLOWED_TAGS: [
+          'div',
+          'span',
+          'p',
+          'br',
+          'hr',
+          'h1',
+          'h2',
+          'h3',
+          'h4',
+          'h5',
+          'h6',
+          'b',
+          'strong',
+          'i',
+          'em',
+          'small',
+          'pre',
+          'code',
+          'ul',
+          'ol',
+          'li',
+          'table',
+          'caption',
+          'thead',
+          'tbody',
+          'tfoot',
+          'tr',
+          'th',
+          'td',
+          'img'
+        ],
+        ALLOWED_ATTR: [
+          'style',
+          'colspan',
+          'rowspan',
+          'alt',
+          'src',
+          'width',
+          'height'
+        ],
+        ALLOW_DATA_ATTR: false,
+        ALLOW_ARIA_ATTR: false
+      })
+      // DOMPurify filters markup, not CSS. Keep only layout and text properties
+      // from the browser's parsed declarations, never URL-bearing properties.
+      const allowed = new Set([
+        'display',
+        'position',
+        'top',
+        'right',
+        'bottom',
+        'left',
+        'width',
+        'height',
+        'min-width',
+        'min-height',
+        'max-width',
+        'max-height',
+        'border-collapse',
+        'background-color',
+        'color',
+        'font-family',
+        'font-size',
+        'font-weight',
+        'font-style',
+        'line-height',
+        'text-align',
+        'vertical-align',
+        'white-space',
+        'overflow-wrap',
+        'break-before',
+        'break-after',
+        'break-inside'
+      ])
+      for (const {style} of content.querySelectorAll('[style]')) {
+        for (const name of Array.from(style)) {
+          if (allowed.has(name)) continue
+          if (/^(?:margin|padding)-(?:top|right|bottom|left)$/.test(name))
+            continue
+          if (
+            /^border-(?:top|right|bottom|left)-(?:color|width|style)$/.test(
+              name
+            )
+          )
+            continue
+          style.removeProperty(name)
+        }
       }
-      if (labels && message.columns === undefined && message.rows === undefined)
-        return {title, lines, labels}
-      return {...this.exportTable(message), title, lines, labels}
+      const images = content.querySelectorAll('img')
+      if (images.length > 50) throw new Error('Too many print images.')
+      for (const image of images) {
+        if (
+          !/^data:image\/(?:png|jpeg);base64,[a-z0-9+/]+={0,2}$/i.test(
+            image.getAttribute('src')
+          )
+        )
+          throw new Error('Expected an embedded PNG or JPEG print image.')
+      }
+      if (!images.length && !content.textContent.trim())
+        throw new Error('Empty print document.')
+      return content
     },
     async confirmDocumentAction(label) {
       if (this.documentActionPending)
@@ -1635,63 +1713,33 @@ window.WasmExtensionComponent = {
       return {ok: true}
     },
     async printExtensionDocument(message) {
-      const data = this.printDocument(message)
-      const prompt = data.labels
-        ? `Print QR labels (${data.labels.length})?`
-        : 'Print invoice?'
-      if (!(await this.confirmDocumentAction(prompt))) return {cancelled: true}
-      const frame = document.createElement('iframe')
-      // Only the parent creates markup. QR payloads are never opened or fetched.
-      frame.setAttribute('sandbox', 'allow-same-origin allow-modals')
-      frame.setAttribute(
-        'title',
-        data.labels ? 'QR label print preview' : 'Invoice print preview'
+      const html = this.printDocument(message)
+      const loadId = this.loadId
+      if (
+        !(await this.confirmDocumentAction('Print document?')) ||
+        loadId !== this.loadId
       )
-      frame.style.position = 'fixed'
-      frame.style.width = '1px'
-      frame.style.height = '1px'
-      frame.style.opacity = '0'
+        return {cancelled: true}
+      const content = this.sanitizePrintHtml(html)
+      const frame = document.createElement('iframe')
+      frame.setAttribute('sandbox', 'allow-same-origin allow-modals')
+      frame.setAttribute('title', 'Extension print preview')
+      frame.style.cssText =
+        'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none'
       document.body.appendChild(frame)
       try {
         const doc = frame.contentDocument
-        doc.title = data.title
-        const add = (tag, text, parent = doc.body) => {
-          const element = doc.createElement(tag)
-          element.textContent = text
-          parent.appendChild(element)
-          return element
-        }
-        if (data.columns || data.lines.length) add('h1', data.title)
-        data.lines.forEach(line => add('p', line))
-        if (data.columns) {
-          const table = add('table', '')
-          const header = add('tr', '', table)
-          data.columns.forEach(value => add('th', value, header))
-          data.rows.forEach(row => {
-            const tr = add('tr', '', table)
-            row.forEach(value => add('td', value, tr))
-          })
-        }
-        if (data.labels) {
-          const sheet = add('div', '')
-          sheet.style.cssText = 'text-align: center; font: 12pt sans-serif'
-          for (const {title, qr, caption} of data.labels) {
-            const label = add('div', '', sheet)
-            label.style.cssText =
-              'display: inline-block; vertical-align: top; width: 56mm; margin: 3mm 1mm; break-inside: avoid; overflow-wrap: anywhere'
-            add('div', title, label)
-            Vue.render(
-              Vue.h(QrcodeVue.QrcodeSvg, {
-                value: qr,
-                size: 192,
-                margin: 4,
-                level: 'M'
-              }),
-              add('div', '', label)
-            )
-            add('div', caption, label)
-          }
-        }
+        const policy = doc.createElement('meta')
+        policy.httpEquiv = 'Content-Security-Policy'
+        policy.content =
+          "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+        doc.head.appendChild(policy)
+        doc.title =
+          content.querySelector('h1')?.textContent.slice(0, 200) ||
+          this.bridge.extensionId
+        doc.body.appendChild(content)
+        await Promise.all(Array.from(doc.images, image => image.decode()))
+        if (loadId !== this.loadId) return {cancelled: true}
         frame.contentWindow.focus()
         frame.contentWindow.print()
       } finally {
