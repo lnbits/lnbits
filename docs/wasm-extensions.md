@@ -568,6 +568,30 @@ Sources: [host methods and authorization](../lnbits/core/wasm_ext/api/host.py),
 [method permissions](../lnbits/core/wasm_ext/api/registry.py),
 [route owner resolution](../lnbits/core/wasm_ext/routes/api.py).
 
+### Wallet calls by execution context
+
+| Host method              | Authenticated route    | Public route with `ownerContext` | User schedule          |
+| ------------------------ | ---------------------- | -------------------------------- | ---------------------- |
+| `wallet.invoice_status`  | Bound incoming invoice | Bound incoming invoice           | Bound incoming invoice |
+| `wallet.refresh_payment` | User's wallet          | Unavailable                      | User's wallet          |
+| `wallet.pay_invoice`     | Interactive payment    | Background payment               | Background payment     |
+
+- `wallet.invoice_status` requires the permission of the same name. The incoming
+  invoice must match the [extension, owner, wallet and source binding](#payments-events-and-notifications).
+- `wallet.refresh_payment` requires `wallet.payments.refresh` and a user who can
+  view payments in that wallet. It can refresh an existing incoming or outgoing
+  payment. An extension-wide schedule has no user.
+- Interactive payments require `wallet.pay_invoice`. Background payments require
+  `wallet.pay_invoice_background` and an enabled grant for that wallet. In both
+  cases the wallet must belong to the resolved owner.
+
+For example, a public withdrawal callback can record the wallet, invoice hash
+and amount before submitting a payout. The wallet owner can set up a
+[user schedule](#scheduled-work) with `scheduler.user` during an authenticated
+request. That job can pass the hash as `checking_id` to `wallet.refresh_payment`
+and check the recorded payment against the withdrawal. A timeout or missing
+record leaves the outcome uncertain. Do not retry the payout on that basis.
+
 ## Storage and concurrency
 
 Tables are described in `storage/schema.json`. Numbered JSON migration files
