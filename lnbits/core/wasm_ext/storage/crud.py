@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 import json
+import math
 import re
+import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from loguru import logger
+from sqlalchemy import event
 
 from lnbits.core.crud import update_migration_version
 from lnbits.core.db import db as core_db
@@ -26,14 +31,17 @@ async def storage_get_row(
     table: str,
     row_id: str,
     owner_id: str,
+    conn: Connection | None = None,
 ) -> dict[str, Any] | None:
     table_schema = _load_table_schema(ext_id, table)
     query = f"""
         SELECT * FROM {_table_ref_for_schema(ext_id, table)}
         WHERE id = :id AND {OWNER_ID_FIELD} = :owner_id
     """  # noqa: S608
-    async with Database(f"ext_{ext_id}").connect() as conn:
-        row = await conn.fetchone(query, {"id": row_id, "owner_id": owner_id})
+    async with storage_connection(conn or Database(f"ext_{ext_id}")) as conn:
+        row: dict | None = await conn.fetchone(
+            query, {"id": row_id, "owner_id": owner_id}
+        )
     return _row_from_db(table_schema, row) if row else None
 
 
@@ -43,14 +51,15 @@ async def storage_get_public_row(
     row_id: str,
     *,
     include_owner: bool = False,
+    conn: Connection | None = None,
 ) -> dict[str, Any] | None:
     table_schema = _load_table_schema(ext_id, table)
     query = f"""
         SELECT * FROM {_table_ref_for_schema(ext_id, table)}
         WHERE id = :id
     """  # noqa: S608
-    async with Database(f"ext_{ext_id}").connect() as conn:
-        row = await conn.fetchone(query, {"id": row_id})
+    async with storage_connection(conn or Database(f"ext_{ext_id}")) as conn:
+        row: dict | None = await conn.fetchone(query, {"id": row_id})
     if not row:
         return None
     result = _row_from_db(table_schema, row)
@@ -63,14 +72,15 @@ async def storage_get_row_owner_id(
     ext_id: str,
     table: str,
     row_id: str,
+    conn: Connection | None = None,
 ) -> str | None:
     _load_table_schema(ext_id, table)
     query = f"""
         SELECT {OWNER_ID_FIELD} FROM {_table_ref_for_schema(ext_id, table)}
         WHERE id = :id
     """  # noqa: S608
-    async with Database(f"ext_{ext_id}").connect() as conn:
-        row = await conn.fetchone(query, {"id": row_id})
+    async with storage_connection(conn or Database(f"ext_{ext_id}")) as conn:
+        row: dict | None = await conn.fetchone(query, {"id": row_id})
 
     owner_id = row[OWNER_ID_FIELD] if row else None
     return owner_id if isinstance(owner_id, str) and owner_id else None
@@ -81,11 +91,14 @@ async def storage_set_row(
     table: str,
     data: dict[str, Any],
     owner_id: str,
+    conn: Connection | None = None,
+    *,
+    require_change: bool = True,
 ) -> None:
     table_schema = _load_table_schema(ext_id, table)
     clean_data = _data_to_db(table_schema, data, require_id=True)
     columns = list(clean_data.keys())
-    database = Database(f"ext_{ext_id}")
+    database = conn or Database(f"ext_{ext_id}")
     fields = _fields_by_name(table_schema)
     placeholders = [
         _value_placeholder(database, fields[column], column) for column in columns
@@ -114,8 +127,10 @@ async def storage_set_row(
         ON CONFLICT (id) {conflict_sql}
     """  # noqa: S608
 
-    async with database.connect() as conn:
-        await conn.execute(query, clean_data)
+    async with storage_connection(database) as connection:
+        result = await connection.execute(query, clean_data)
+        if conn is not None and require_change and result.rowcount == 0:
+            raise ValueError("Transactional storage write affected no rows.")
 
 
 async def storage_append_public_row(
@@ -123,9 +138,19 @@ async def storage_append_public_row(
     table: str,
     data: dict[str, Any],
     owner_id: str,
+    conn: Connection | None = None,
+    *,
+    require_change: bool = True,
 ) -> str:
     row_id = uuid4().hex
-    await storage_set_row(ext_id, table, {**data, "id": row_id}, owner_id)
+    await storage_set_row(
+        ext_id,
+        table,
+        {**data, "id": row_id},
+        owner_id,
+        conn,
+        require_change=require_change,
+    )
     return row_id
 
 
@@ -135,9 +160,10 @@ async def storage_count_rows(
     filters: dict[str, Any],
     *,
     owner_id: str,
+    conn: Connection | None = None,
 ) -> int:
     table_schema = _load_table_schema(ext_id, table)
-    database = Database(f"ext_{ext_id}")
+    database = conn or Database(f"ext_{ext_id}")
     where_sql, values = _where_sql(database, table_schema, filters, None, [])
     where_sql = _append_owner_where_sql(where_sql)
     values[OWNER_ID_FIELD] = owner_id
@@ -146,8 +172,8 @@ async def storage_count_rows(
         SELECT COUNT(*) AS count FROM {_table_ref_for_schema(ext_id, table)}
         {where_sql}
     """  # noqa: S608
-    async with database.connect() as conn:
-        row = await conn.fetchone(query, values)
+    async with storage_connection(database) as conn:
+        row: dict | None = await conn.fetchone(query, values)
     return int(row["count"]) if row else 0
 
 
@@ -163,9 +189,10 @@ async def storage_get_paginated_rows(
     descending: bool,
     limit: int,
     offset: int,
+    conn: Connection | None = None,
 ) -> dict[str, Any]:
     table_schema = _load_table_schema(ext_id, table)
-    database = Database(f"ext_{ext_id}")
+    database = conn or Database(f"ext_{ext_id}")
     where_sql, values = _where_sql(
         database, table_schema, filters, search, search_fields
     )
@@ -188,9 +215,9 @@ async def storage_get_paginated_rows(
         {where_sql}
     """  # noqa: S608
 
-    async with database.connect() as conn:
-        rows = await conn.fetchall(rows_query, values)
-        count_row = await conn.fetchone(count_query, count_values)
+    async with storage_connection(database) as conn:
+        rows: list[dict] = await conn.fetchall(rows_query, values)
+        count_row: dict | None = await conn.fetchone(count_query, count_values)
 
     return {
         "data": [_row_from_db(table_schema, row) for row in rows],
@@ -209,9 +236,10 @@ async def storage_get_public_paginated_rows(
     descending: bool,
     limit: int,
     offset: int,
+    conn: Connection | None = None,
 ) -> dict[str, Any]:
     table_schema = _load_table_schema(ext_id, table)
-    database = Database(f"ext_{ext_id}")
+    database = conn or Database(f"ext_{ext_id}")
     where_sql, values = _where_sql(
         database, table_schema, filters, search, search_fields
     )
@@ -232,9 +260,9 @@ async def storage_get_public_paginated_rows(
         {where_sql}
     """  # noqa: S608
 
-    async with database.connect() as conn:
-        rows = await conn.fetchall(rows_query, values)
-        count_row = await conn.fetchone(count_query, count_values)
+    async with storage_connection(database) as conn:
+        rows: list[dict] = await conn.fetchall(rows_query, values)
+        count_row: dict | None = await conn.fetchone(count_query, count_values)
 
     return {
         "data": [_row_from_db(table_schema, row) for row in rows],
@@ -247,14 +275,85 @@ async def storage_delete_row(
     table: str,
     row_id: str,
     owner_id: str,
+    conn: Connection | None = None,
+    *,
+    require_change: bool = True,
 ) -> None:
     _load_table_schema(ext_id, table)
     query = f"""
         DELETE FROM {_table_ref_for_schema(ext_id, table)}
         WHERE id = :id AND {OWNER_ID_FIELD} = :owner_id
     """  # noqa: S608
-    async with Database(f"ext_{ext_id}").connect() as conn:
-        await conn.execute(query, {"id": row_id, "owner_id": owner_id})
+    async with storage_connection(conn or Database(f"ext_{ext_id}")) as connection:
+        result = await connection.execute(query, {"id": row_id, "owner_id": owner_id})
+        if conn is not None and require_change and result.rowcount == 0:
+            raise ValueError("Transactional storage write affected no rows.")
+
+
+@asynccontextmanager
+async def storage_connection(
+    database: Database | Connection,
+) -> AsyncIterator[Connection]:
+    if isinstance(database, Connection):
+        yield database
+        return
+    database.engine.sync_engine.hide_parameters = True
+    try:
+        async with database.connect() as connection:
+            yield connection
+    finally:
+        # Each storage connection has a dedicated, short-lived engine.
+        await database.engine.dispose()
+
+
+def configure_transaction_database(
+    database: Database, deadline: float, confirmation_seconds: float
+) -> None:
+    # A single host call can issue multiple queries (e.g. pagination).
+    @event.listens_for(database.engine.sync_engine, "before_cursor_execute")
+    def check_deadline(*_args):
+        _remaining_ms(deadline)
+
+    if database.type == POSTGRES:
+        # Bound asyncpg's wait for a response even if the server-side
+        # statement timeout cannot reach the client. Only this engine uses it.
+        @event.listens_for(database.engine.sync_engine, "do_connect")
+        def configure_postgres(_dialect, _record, _args, params):
+            params["command_timeout"] = (
+                _remaining_ms(deadline) / 1000 + confirmation_seconds
+            )
+
+    if database.type != SQLITE:
+        return
+
+    # Bound ATTACH as well as subsequent lock waits. SQLite's worker thread
+    # continues executing a query even if the awaiting coroutine is cancelled.
+    @event.listens_for(database.engine.sync_engine, "connect")
+    def configure_sqlite(connection, _record):
+        connection.execute(f"PRAGMA busy_timeout = {_remaining_ms(deadline)}")
+        connection.run_async(
+            lambda driver: driver.set_progress_handler(
+                lambda: int(time.monotonic() >= deadline), 1000
+            )
+        )
+
+
+async def prepare_transaction_operation(
+    conn: Connection, deadline: float, *, committing: bool = False
+) -> None:
+    remaining = _remaining_ms(deadline)
+    if conn.type == SQLITE:
+        # Fail fast on reader contention once COMMIT is in the SQLite worker.
+        wait = 0 if committing else remaining
+        await conn.conn.exec_driver_sql(f"PRAGMA busy_timeout = {wait}")
+    elif conn.type == POSTGRES:
+        await conn.conn.exec_driver_sql(f"SET LOCAL statement_timeout = {remaining}")
+
+
+async def begin_storage_transaction(conn: Connection) -> None:
+    if conn.type == SQLITE:
+        # The sqlite3 driver's implicit BEGIN skips SELECT statements.
+        await conn.conn.exec_driver_sql("BEGIN")
 
 
 async def migrate_wasm_extension_database(
@@ -725,3 +824,10 @@ async def _update_wasm_migration_version(
     else:
         async with core_db.connect() as conn:
             await update_migration_version(conn, ext_id, version)
+
+
+def _remaining_ms(deadline: float) -> int:
+    remaining = math.ceil((deadline - time.monotonic()) * 1000)
+    if remaining <= 0:
+        raise TimeoutError("WASM storage transaction timed out.")
+    return remaining

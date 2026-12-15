@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from functools import wraps
 from typing import Any, TypeVar, cast, get_type_hints
 
@@ -57,12 +58,18 @@ def extension_api_method(
         @wraps(function)
         async def wrapper(self: Any, request: _RequestModel) -> _ResponseModel:
             api = getattr(self, "api", self)
-            if require_auth and not api.has_authenticated_context():
-                raise PermissionError(
-                    f"Extension API method '{method_id}' requires authentication."
-                )
-            api.require_permission(required_permission)
-            return await function(self, request)
+            scope = (
+                api.storage.operation(method_id, getattr(request, "tx_id", None))
+                if namespace == "storage"
+                else nullcontext()
+            )
+            async with scope:
+                if require_auth and not api.has_authenticated_context():
+                    raise PermissionError(
+                        f"Extension API method '{method_id}' requires authentication."
+                    )
+                api.require_permission(required_permission)
+                return await function(self, request)
 
         setattr(wrapper, _EXTENSION_API_METHOD_ATTR, export)
         return wrapper

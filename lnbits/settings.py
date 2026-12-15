@@ -108,7 +108,7 @@ class ExtensionsSettings(LNbitsSettings):
 
 
 class WasmRuntimeLimits(LNbitsSettings):
-    # 0 disables the limit. Installed WASM extensions may override these defaults.
+    # 0 disables limits except transaction deadlines. Extensions can override defaults.
     wasm_runtime_max_memory_bytes: int = Field(default=64 * 1024 * 1024, ge=0)
     wasm_runtime_max_execution_ms: int = Field(default=5_000, ge=0)
     wasm_runtime_max_fuel: int = Field(default=100_000_000, ge=0)
@@ -131,6 +131,9 @@ class WasmRuntimeLimits(LNbitsSettings):
     wasm_runtime_max_http_calls: int = Field(default=20, ge=0)
     wasm_runtime_max_storage_calls: int = Field(default=100, ge=0)
     wasm_runtime_max_wallet_calls: int = Field(default=20, ge=0)
+
+    wasm_runtime_transaction_timeout_ms: int = Field(default=500, ge=1, le=3_000)
+    wasm_runtime_transaction_lock_timeout_ms: int = Field(default=1_000, ge=1)
 
     wasm_runtime_http_timeout_ms: int = Field(default=5_000, ge=0)
     wasm_runtime_max_http_response_bytes: int = Field(default=1024 * 1024, ge=0)

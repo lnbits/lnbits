@@ -60,7 +60,16 @@ class SendUserNotificationResponse(BaseModel):
     queued: bool = True
 
 
+class StorageTransaction(BaseModel):
+    tx_id: str
+
+
+class StorageTransactionResponse(BaseModel):
+    ok: bool = True
+
+
 class StorageGetRequest(BaseModel):
+    tx_id: str | None = None
     table: str = Field(..., min_length=1, max_length=128)
     id: str = Field(..., min_length=1, max_length=512)
 
@@ -70,6 +79,7 @@ class StorageGetResponse(BaseModel):
 
 
 class StorageSetRequest(BaseModel):
+    tx_id: str | None = None
     table: str = Field(..., min_length=1, max_length=128)
     data: dict[str, Any] = Field(default_factory=dict)
 
@@ -87,6 +97,7 @@ class StorageSetResponse(BaseModel):
 
 
 class StorageAppendPublicRequest(BaseModel):
+    tx_id: str | None = None
     table: str = Field(..., min_length=1, max_length=128)
     source_id: str = Field(..., min_length=1, max_length=512)
     data: dict[str, Any] = Field(default_factory=dict)
@@ -105,6 +116,7 @@ class StorageAppendPublicResponse(BaseModel):
 
 
 class StoragePaginatedRequest(BaseModel):
+    tx_id: str | None = None
     table: str = Field(..., min_length=1, max_length=128)
     filters: dict[str, Any] = Field(default_factory=dict)
     search: str | None = Field(None, max_length=256)
@@ -189,6 +201,7 @@ class WebsocketPublishResponse(BaseModel):
 
 
 class StorageDeleteRequest(BaseModel):
+    tx_id: str | None = None
     table: str = Field(..., min_length=1, max_length=128)
     id: str = Field(..., min_length=1, max_length=512)
 

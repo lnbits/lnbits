@@ -43,6 +43,7 @@ from lnbits.core.services.scheduler import scheduler
 from lnbits.core.wasm_ext.api.inbound_websockets import inbound_websockets
 from lnbits.core.wasm_ext.api.outbound_websockets import outbound_websockets
 from lnbits.core.wasm_ext.api.permissions import validate_wasm_extension_permissions
+from lnbits.core.wasm_ext.storage.transactions import StorageSession
 from lnbits.core.wasm_ext.wasm.component import warm_wasm_extension
 from lnbits.core.wasm_ext.wasm.loader import is_wasm_extension_id, load_wasm_extension
 from lnbits.core.wasm_ext.wasm.scheduler import ensure_wasm_extension_schedules
@@ -71,6 +72,7 @@ class WasmInvocationHandle:
     engine: Any | None = None
     store: Any | None = None
     runtime_limits: dict[str, int] | None = None
+    storage: StorageSession | None = None
     stop_requested: bool = False
     stop_reason: str | None = None
 
@@ -151,6 +153,16 @@ def _validate_wasm_runtime_limit_value(
             "must be an integer",
             exc=exc,
         )
+    return _validate_wasm_runtime_limit_range(field, value, strict)
+
+
+def _validate_wasm_runtime_limit_range(
+    field: str, value: int, strict: bool
+) -> int | None:
+    if field == "wasm_runtime_transaction_timeout_ms" and not 1 <= value <= 3_000:
+        return _invalid_wasm_runtime_limit(field, strict, "must be between 1 and 3000")
+    if field == "wasm_runtime_transaction_lock_timeout_ms" and value < 1:
+        return _invalid_wasm_runtime_limit(field, strict, "must be positive")
     if value < 0:
         return _invalid_wasm_runtime_limit(field, strict, "cannot be negative")
     return value
@@ -378,6 +390,15 @@ async def start_wasm_invocation(
     return invocation
 
 
+def attach_wasm_invocation_storage(invocation_id: str, storage: StorageSession) -> None:
+    with _wasm_invocation_lock:
+        handle = _wasm_invocation_handles.get(invocation_id)
+        if handle:
+            if handle.stop_requested:
+                raise PermissionError("WASM invocation was stopped.")
+            handle.storage = storage
+
+
 def attach_wasm_invocation_runtime(
     invocation_id: str,
     *,
@@ -433,6 +454,8 @@ async def stop_wasm_invocation(
             handle.invocation.stop_reason = reason
             interrupted = _interrupt_wasm_invocation(handle)
 
+    if handle and handle.storage:
+        await handle.storage.close()
     invocation = await get_wasm_invocation(invocation_id)
     if invocation and invocation.status == "running":
         invocation.stop_reason = reason
@@ -451,10 +474,16 @@ async def stop_wasm_extension_invocations(
             invocation_id
             for invocation_id, handle in _wasm_invocation_handles.items()
             if handle.invocation.extension_id == extension_id
+            and not handle.stop_requested
         ]
 
-    for invocation_id in invocation_ids:
-        await stop_wasm_invocation(invocation_id, reason=reason)
+    # Signal all owners before waiting for a slow database operation to drain.
+    await asyncio.gather(
+        *(
+            stop_wasm_invocation(invocation_id, reason=reason)
+            for invocation_id in invocation_ids
+        )
+    )
 
     return len(invocation_ids)
 
@@ -710,10 +739,14 @@ async def stop_extension_background_work(ext_id: str) -> bool:
     Stop background work for extension (like asyncio.Tasks, WebSockets, etc).
     Extension must expose a `myextension_stop()` function if it is starting tasks.
     """
+    is_wasm = is_wasm_extension_id(ext_id)
+    if is_wasm:
+        # Upgrades and uninstalls can stop work without deactivating first.
+        await stop_wasm_extension_invocations(ext_id, reason="Extension stopped.")
     await inbound_websockets.stop(ext_id)
     await outbound_websockets.stop(ext_id)
     await scheduler.stop_namespace(f"extension:{ext_id}")
-    if is_wasm_extension_id(ext_id):
+    if is_wasm:
         return True
 
     ext = Extension(code=ext_id, is_valid=True)

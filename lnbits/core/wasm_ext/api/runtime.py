@@ -5,7 +5,7 @@ import re
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from .host import ExtensionHostAPI
 from .models import ExtensionAPIMethod
@@ -33,8 +33,23 @@ class ExtensionAPIHost:
         method = self._require_method(host_name)
         from lnbits.core.services.extensions import record_wasm_invocation_host_call
 
-        record_wasm_invocation_host_call(self.api.invocation_id, method.method_id)
-        request = self._request_model(method, payload)
+        storage = self.api.storage
+        try:
+            record_wasm_invocation_host_call(self.api.invocation_id, method.method_id)
+            if storage.active and not (
+                method.method_id.startswith(("storage.", "nostr.", "utils.lightning."))
+                or method.method_id in {"system.now", "system.log", "system.random_id"}
+            ):
+                raise PermissionError(
+                    f"'{method.method_id}' is prohibited during a storage transaction."
+                )
+            request = self._request_model(method, payload)
+        except Exception as exc:
+            await storage.abort("host call rejected")
+            if method.namespace == "storage" and isinstance(exc, ValidationError):
+                # Pydantic embeds input values in its error descriptions.
+                raise ValueError("Invalid storage request.") from None
+            raise
         handler = _resolve_attr_path(self.api, method.python_name)
         response = handler(request)
         if inspect.isawaitable(response):

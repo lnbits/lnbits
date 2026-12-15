@@ -177,6 +177,26 @@ window.app.component('lnbits-admin-wasm-limit-config', {
           ]
         },
         {
+          title: this.$t('wasm_storage_transactions'),
+          fields: [
+            {
+              name: 'wasm_runtime_transaction_timeout_ms',
+              min: 1,
+              max: 3000,
+              label: this.$t('wasm_transaction_timeout'),
+              description: this.$t('wasm_transaction_timeout_hint'),
+              details: this.$t('wasm_transaction_timeout_details')
+            },
+            {
+              name: 'wasm_runtime_transaction_lock_timeout_ms',
+              min: 1,
+              label: this.$t('wasm_transaction_lock_timeout'),
+              description: this.$t('wasm_transaction_lock_timeout_hint'),
+              details: this.$t('wasm_transaction_lock_timeout_details')
+            }
+          ]
+        },
+        {
           title: 'HTTP',
           fields: [
             {
@@ -223,7 +243,7 @@ window.app.component('lnbits-admin-wasm-limit-config', {
       if (this.isExtensionLimitRoute) {
         return 'Customize limits for one installed WASM extension.'
       }
-      return 'These values are global defaults. Use 0 to disable a global limit.'
+      return 'These values are global defaults. Use 0 to disable a limit except for storage transaction settings.'
     },
     wasmRuntimeLimitExtensionOptions() {
       return this.wasmRuntimeLimitExtensions.map(extension => ({
@@ -327,6 +347,9 @@ window.app.component('lnbits-admin-wasm-limit-config', {
             numericValue < 0
           ) {
             throw new Error(`${field.label} must be a non-negative integer.`)
+          }
+          if (numericValue < field.min || numericValue > field.max) {
+            throw new Error(field.description)
           }
           limits[field.name] = numericValue
         })

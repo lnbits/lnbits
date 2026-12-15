@@ -4,7 +4,6 @@ import asyncio
 import json
 from collections.abc import Callable, Mapping
 from typing import Any
-from weakref import WeakValueDictionary
 
 from wasmtime import Store, WasiConfig, component
 
@@ -16,15 +15,13 @@ from lnbits.settings import settings
 
 from ..api.host import ExtensionHostAPI
 from ..api.runtime import ExtensionAPIHost
+from ..storage.transactions import owner_lock
 from .component import _wasm_component, _wasm_engine
 from .host import add_extension_host_imports
 from .loader import WasmExtension
 
 _WASM_EPOCH_DEADLINE_TICKS = 1_000_000_000
 _WASM_UNLIMITED_FUEL = 2**63 - 1
-_invocation_locks: WeakValueDictionary[
-    tuple[asyncio.AbstractEventLoop, str, str | None], asyncio.Lock
-] = WeakValueDictionary()
 
 
 async def invoke_wasm_extension_export(
@@ -49,6 +46,7 @@ async def invoke_wasm_extension_export(
     on_admitted: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     from lnbits.core.services.extensions import (
+        attach_wasm_invocation_storage,
         finish_wasm_invocation,
         get_wasm_invocation_stop_reason,
         resolve_wasm_runtime_limits,
@@ -105,18 +103,9 @@ async def invoke_wasm_extension_export(
             invocation_id=invocation.id,
             runtime_limits=limits,
         )
-        event_loop = asyncio.get_running_loop()
+        attach_wasm_invocation_storage(invocation.id, api.storage)
         thread_task = asyncio.create_task(
-            asyncio.to_thread(
-                _invoke_wasm_extension_export_sync,
-                extension,
-                export_name,
-                payload,
-                api,
-                event_loop,
-                invocation.id,
-                limits,
-            )
+            _run_wasm_export(extension, export_name, payload, api, invocation.id)
         )
     except BaseException:
         _release_invocation_lock(lock)
@@ -207,6 +196,29 @@ async def invoke_wasm_extension_export(
                 stop_reason=get_wasm_invocation_stop_reason(invocation.id),
             )
         raise
+
+
+async def _run_wasm_export(
+    extension: WasmExtension,
+    export_name: str,
+    payload: Mapping[str, Any],
+    api: ExtensionHostAPI,
+    invocation_id: str,
+) -> dict[str, Any]:
+    # Cleanup belongs to the shielded task, even if the request has gone away.
+    try:
+        return await asyncio.to_thread(
+            _invoke_wasm_extension_export_sync,
+            extension,
+            export_name,
+            payload,
+            api,
+            asyncio.get_running_loop(),
+            invocation_id,
+            api.runtime_limits,
+        )
+    finally:
+        await api.storage.close()
 
 
 def _invoke_wasm_extension_export_sync(
@@ -347,12 +359,7 @@ def _invocation_lock(
         export.name == export_name and export.sync for export in extension.exports
     ):
         return None
-    key = (asyncio.get_running_loop(), extension.id, owner_id)
-    lock = _invocation_locks.get(key)
-    if lock is None:
-        lock = asyncio.Lock()
-        _invocation_locks[key] = lock
-    return lock
+    return owner_lock(extension.id, owner_id, sync_export=True)
 
 
 async def _acquire_invocation_lock(

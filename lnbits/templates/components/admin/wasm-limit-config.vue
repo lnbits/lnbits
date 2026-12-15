@@ -83,7 +83,8 @@
                   filled
                   dense
                   type="number"
-                  min="0"
+                  :min="field.min ?? 0"
+                  :max="field.max"
                   v-model.number="formData[field.name]"
                   :label="field.label"
                   :hint="field.description"
@@ -123,7 +124,7 @@
           </div>
           <div class="text-caption text-grey-7">
             Empty values inherit the global defaults. A saved 0 disables that
-            limit for the selected extension.
+            limit except for storage transaction settings.
           </div>
         </div>
         <div v-if="selectedWasmRuntimeLimitExtension" class="col-12 col-md-7">
@@ -181,7 +182,8 @@
                   filled
                   dense
                   type="number"
-                  min="0"
+                  :min="field.min ?? 0"
+                  :max="field.max"
                   v-model="wasmExtensionLimitDraft[field.name]"
                   :label="field.label"
                   :hint="wasmExtensionLimitHint(field)"

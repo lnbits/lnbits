@@ -129,6 +129,7 @@
         'wallet.balance.read',
         'wallet.create_invoice_public',
         'ext.storage.append_public',
+        'ext.storage.transaction',
         'ext.storage.read_public'
       ].includes(permission.id)
     ) {
@@ -162,6 +163,7 @@
       'websocket.subscribe',
       'ext.storage.read',
       'ext.storage.write',
+      'ext.storage.transaction',
       'ext.storage.read_public',
       'ext.storage.append_public',
       'wallet.create_invoice_public',

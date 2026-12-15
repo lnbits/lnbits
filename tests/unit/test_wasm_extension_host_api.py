@@ -51,7 +51,7 @@ async def test_host_api_filters_public_storage_fields(mocker: MockerFixture):
         "id": "tip-1",
         "title": "Tip jar",
     }
-    storage_mock.assert_awaited_once_with("demoext", "tips", "tip-1")
+    storage_mock.assert_awaited_once_with("demoext", "tips", "tip-1", conn=None)
 
 
 @pytest.mark.anyio
@@ -118,6 +118,7 @@ async def test_host_api_filters_public_paginated_storage_rows(
         descending=False,
         limit=25,
         offset=0,
+        conn=None,
     )
 
 
@@ -326,6 +327,7 @@ async def test_host_api_storage_requires_owner_context_and_uses_user_hash(
         "notes",
         "1",
         sha256s("user-1"),
+        conn=None,
     )
 
 
@@ -371,18 +373,24 @@ async def test_host_api_public_append_uses_source_owner_and_allowed_fields(
     )
 
     assert response.id == "message-1"
-    owner_mock.assert_awaited_once_with("demoext", "threads", "thread-1")
+    assert owner_mock.await_count == 2
+    conn = count_mock.await_args_list[0].kwargs["conn"]
+    assert conn is not None
+    owner_mock.assert_awaited_with("demoext", "threads", "thread-1", conn=conn)
     count_mock.assert_awaited_once_with(
         "demoext",
         "messages",
         {"thread_id": "thread-1"},
         owner_id="owner-1",
+        conn=conn,
     )
     append_mock.assert_awaited_once_with(
         "demoext",
         "messages",
         {"name": "Alice", "message": "Hello", "thread_id": "thread-1"},
         "owner-1",
+        conn=conn,
+        require_change=False,
     )
 
 
