@@ -17,6 +17,7 @@ from lnbits.settings import settings
 from ..wasm.config import WasmAPIRouteConfig
 from ..wasm.invoke import invoke_wasm_extension_export
 from ..wasm.loader import WasmExtension
+from .manifest import register_web_manifest_routes
 from .open_api import wasm_extension_api_openapi_metadata, wasm_extension_api_tag
 from .response import wasm_http_response
 from .security import require_wasm_extension_admin
@@ -135,6 +136,10 @@ def _add_wasm_extension_api_route(
         request: Request,
     ) -> dict[str, Any] | Response:
         return await invoke_wasm_api_request(request)
+
+    register_web_manifest_routes(
+        app, extension.config, route_config, invoke_without_account_token
+    )
 
     app.add_api_route(
         route_path,
@@ -375,6 +380,8 @@ def _is_wasm_extension_api_route(route: Any, ext_id: str) -> bool:
     if not isinstance(route_path, str):
         return False
 
+    if route_method == "GET" and route_path.startswith(f"/ext-manifest/{ext_id}/"):
+        return named_route_path == route_path
     route_prefix = f"/api/v1/ext/{ext_id}"
     if route_path != route_prefix and not route_path.startswith(f"{route_prefix}/"):
         return False
