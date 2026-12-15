@@ -548,9 +548,9 @@ window.WasmExtensionComponent = {
           data.cameraPreview === true && window.self === window.top
         this.g.hideWasmHeader =
           this.bridge.public === true && data.hideHeader === true
-        this.updateWebManifest(
+        this.bridge.webManifest =
           this.bridge.public === true && data.webManifest === true
-        )
+        this.updateWebManifest(this.bridge.webManifest)
         this.extensionName = data.extension?.name || extId
         this.frameUrl = data.frameUrl
       } catch (error) {
@@ -743,7 +743,8 @@ window.WasmExtensionComponent = {
         JSON.stringify([
           this.bridge.extensionId,
           this.g?.user?.id || null,
-          this.$route.path
+          this.$route.path,
+          this.bridge.webManifest
         ])
       const initialScope = scope()
       const namespace = JSON.stringify([
@@ -767,7 +768,11 @@ window.WasmExtensionComponent = {
         Array.from(new Uint8Array(digest), b =>
           b.toString(16).padStart(2, '0')
         ).join('')
-      const entryKey = JSON.stringify([this.$route.path, key])
+      // Share receipts across launch URLs but keep the exact path in the guard above.
+      const path = this.bridge.webManifest
+        ? this.$route.path.replace(/\/$/, '')
+        : this.$route.path
+      const entryKey = JSON.stringify([path, key])
       const now = Date.now()
       const ttl = 180 * 24 * 60 * 60 * 1000
       const bytes = value => new TextEncoder().encode(value).length

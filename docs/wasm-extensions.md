@@ -507,6 +507,8 @@ board `42` the guest could return the following object.
 Both `/ext/taskboard/42` and `/ext/taskboard/42/` serve the page directly and
 link to `/ext-manifest/taskboard/42`. Core keeps `/ext/taskboard/42` as the app
 `id` and uses `/ext/taskboard/42/` for `start_url`, `scope` and any shortcut URL.
+Both URLs use the original path without the trailing slash for `storage.local`
+so previously saved receipts remain accessible in the same browser storage.
 Browsers match scope by URL prefix. The trailing slash keeps boards such as
 `420` and `42-other` outside board `42`'s scope.
 

@@ -32,15 +32,89 @@ function harness() {
   instance.bridge.permissions = ['ui.storage.local']
   const call = (action, value, key = 'receipt') =>
     instance.localBridgeStorage({action: 'storage.local.' + action, key, value})
+  const openPage = async (path, {webManifest = true, isPublic = true} = {}) => {
+    const extensionId = path.split('/')[2]
+    instance.$route = {path, params: {extId: extensionId}}
+    instance.updateWebManifest = () => {}
+    context.fetch = async () => ({
+      ok: true,
+      text: async () =>
+        JSON.stringify({
+          webManifest,
+          bridge: {
+            extensionId,
+            public: isPublic,
+            permissions: ['ui.storage.local']
+          }
+        })
+    })
+    await instance.loadFrameConfig()
+  }
   return {
     instance,
     stored,
     call,
+    openPage,
     advance: delta => {
       now += delta
     }
   }
 }
+
+test('a public web app reads and removes existing receipts from its launch URL', async () => {
+  const {openPage, call, stored} = harness()
+  await openPage('/ext/demo/42', {webManifest: false})
+  await call('set', 'existing')
+  const before = [...stored.values()]
+  await openPage('/ext/demo/42/')
+  assert.equal((await call('get')).value, 'existing')
+  assert.deepEqual([...stored.values()], before)
+  await call('remove')
+  await openPage('/ext/demo/42')
+  assert.equal((await call('get')).value, '')
+})
+
+test('receipts written at launch are available only to the same resource, extension and account', async () => {
+  const {openPage, call, instance} = harness()
+  await openPage('/ext/demo/42/')
+  await call('set', 'installed')
+  await openPage('/ext/demo/420')
+  assert.equal((await call('get')).value, '')
+  await openPage('/ext/demo/42')
+  instance.g.user.id = 'bob'
+  assert.equal((await call('get')).value, '')
+  instance.g.user.id = 'alice'
+  instance.bridge.extensionId = 'other'
+  assert.equal((await call('get')).value, '')
+  instance.bridge.extensionId = 'demo'
+  assert.equal((await call('get')).value, 'installed')
+  await call('remove')
+  await openPage('/ext/demo/42/')
+  assert.equal((await call('get')).value, '')
+})
+
+test('only public manifest pages share receipts across trailing slashes', async () => {
+  const {openPage, call} = harness()
+  await openPage('/ext/demo/42')
+  await call('set', 'browser')
+  await openPage('/ext/demo/42/')
+  assert.equal((await call('get')).value, 'browser')
+  for (const config of [{webManifest: false}, {isPublic: false}]) {
+    await openPage('/ext/demo/42/', config)
+    assert.equal((await call('get')).value, '')
+    await openPage('/ext/demo/42', config)
+    assert.equal((await call('get')).value, 'browser')
+  }
+})
+
+test('navigation between manifest URLs still cancels an in-flight write', async () => {
+  const {openPage, call, instance, stored} = harness()
+  await openPage('/ext/demo/42')
+  const pending = call('set', 'stale')
+  instance.$route.path = '/ext/demo/42/'
+  await assert.rejects(pending, /context changed/)
+  assert.equal(stored.size, 0)
+})
 
 test('remembered receipts are isolated by page, extension and account, including anonymous visitors', async () => {
   const {instance, stored, call} = harness()
