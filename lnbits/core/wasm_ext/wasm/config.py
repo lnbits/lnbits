@@ -52,6 +52,7 @@ class WasmUIRouteConfig(_StrictWasmModel):
     path_params: dict[str, StrictStr] = Field(default_factory=dict)
     hide_header: StrictBool = False
     camera_preview: StrictBool = False
+    web_manifest: StrictStr | None = None
 
     @model_validator(mode="after")
     def validate_hide_header(self):
@@ -110,6 +111,36 @@ class WasmExtensionConfig(_StrictWasmModel):
     schedules: list[SchedulePolicy] = Field(default_factory=list, max_length=100)
 
     @model_validator(mode="after")
+    def validate_web_manifests(self):
+        for ui in self.ui_routes:
+            if ui.web_manifest is None:
+                continue
+            if ui.auth != "public" or not ui.path.startswith(f"/{self.id}/"):
+                raise ValueError(
+                    "web_manifest requires a public UI route under the extension ID."
+                )
+            routes = [
+                r
+                for r in self.api_routes
+                if r.method == "GET" and r.path == ui.web_manifest
+            ]
+            if (
+                len(routes) != 1
+                or routes[0].auth != "public"
+                or routes[0].response_mode != "json"
+                or not any(
+                    e.name == routes[0].export and e.visibility == "public"
+                    for e in self.wasm.exports
+                )
+            ):
+                raise ValueError("web_manifest must reference a public JSON GET route.")
+            if _manifest_params(ui.path) != _manifest_params(ui.web_manifest):
+                raise ValueError(
+                    "web_manifest must use the UI route's path parameters."
+                )
+        return self
+
+    @model_validator(mode="after")
     def validate_event_handlers(self):
         event_exports = {e.name for e in self.wasm.exports if e.visibility == "event"}
         permissions = {p.id for p in self.permissions}
@@ -164,3 +195,17 @@ def validate_wasm_extension_config_id(
             f"but config declares '{config_id}'."
         )
     return config_id
+
+
+def _manifest_params(path: str) -> set[str]:
+    # Only ordinary single-segment parameters can be shared by the two routes.
+    params: set[str] = set()
+    if not path.startswith("/"):
+        raise ValueError("Invalid web_manifest route path.")
+    for part in path[1:].split("/"):
+        match = re.fullmatch(r"\{([a-zA-Z_][a-zA-Z_0-9]*)\}", part)
+        if match and match[1] not in params:
+            params.add(match[1])
+        elif part in {".", ".."} or not re.fullmatch(r"[a-zA-Z0-9_.~-]+", part):
+            raise ValueError("Invalid web_manifest route segment.")
+    return params

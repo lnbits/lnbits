@@ -44,6 +44,7 @@ def wasm_extension_wrapper_response(
     auth: str,
     user_json: str | None,
     hide_header: bool = False,
+    web_manifest: str | None = None,
 ) -> Any:
     public = auth == "public"
     response = template_renderer().TemplateResponse(
@@ -53,6 +54,7 @@ def wasm_extension_wrapper_response(
             "extension": extension,
             "public": public,
             "hide_header": public and hide_header,
+            "web_manifest": web_manifest if public else None,
             "user": user_json,
         },
     )

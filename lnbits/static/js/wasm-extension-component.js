@@ -347,6 +347,7 @@ window.WasmExtensionComponent = {
     this.loadId++
     this.cameraPreview = false
     this.g.hideWasmHeader = false
+    this.updateWebManifest(false)
   },
   unmounted() {
     this.themeObserver?.disconnect()
@@ -477,9 +478,27 @@ window.WasmExtensionComponent = {
         return {}
       }
     },
+    updateWebManifest(enabled) {
+      const current = document.head.querySelector(
+        'link[rel="manifest"][href^="/ext-manifest/"]'
+      )
+      const path = window.location.pathname
+      const href =
+        enabled && path.startsWith(`/ext/${this.$route.params.extId}/`)
+          ? path.replace('/ext/', '/ext-manifest/').replace(/\/$/, '')
+          : null
+      if (current?.getAttribute('href') === href) return
+      current?.remove()
+      if (!href) return
+      const link = document.createElement('link')
+      link.rel = 'manifest'
+      link.href = href
+      document.head.appendChild(link)
+    },
     async loadFrameConfig() {
       const extId = String(this.$route.params.extId || '')
       const loadId = ++this.loadId
+      if (loadId > 1) this.updateWebManifest(false)
       this.loading = true
       this.error = ''
       this.cameraPreview = false
@@ -529,11 +548,15 @@ window.WasmExtensionComponent = {
           data.cameraPreview === true && window.self === window.top
         this.g.hideWasmHeader =
           this.bridge.public === true && data.hideHeader === true
+        this.bridge.webManifest =
+          this.bridge.public === true && data.webManifest === true
+        this.updateWebManifest(this.bridge.webManifest)
         this.extensionName = data.extension?.name || extId
         this.frameUrl = data.frameUrl
       } catch (error) {
         if (loadId !== this.loadId) return
         this.g.hideWasmHeader = false
+        this.updateWebManifest(false)
         console.error('[lnbits wasm extension] Failed to load frame.', error)
         this.error = error instanceof Error ? error.message : String(error)
       } finally {
@@ -720,7 +743,8 @@ window.WasmExtensionComponent = {
         JSON.stringify([
           this.bridge.extensionId,
           this.g?.user?.id || null,
-          this.$route.path
+          this.$route.path,
+          this.bridge.webManifest
         ])
       const initialScope = scope()
       const namespace = JSON.stringify([
@@ -744,7 +768,11 @@ window.WasmExtensionComponent = {
         Array.from(new Uint8Array(digest), b =>
           b.toString(16).padStart(2, '0')
         ).join('')
-      const entryKey = JSON.stringify([this.$route.path, key])
+      // Share receipts across launch URLs but keep the exact path in the guard above.
+      const path = this.bridge.webManifest
+        ? this.$route.path.replace(/\/$/, '')
+        : this.$route.path
+      const entryKey = JSON.stringify([path, key])
       const now = Date.now()
       const ttl = 180 * 24 * 60 * 60 * 1000
       const bytes = value => new TextEncoder().encode(value).length

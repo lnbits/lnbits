@@ -459,6 +459,73 @@ Core exposes a small asset proxy at `/ext-assets/<id>/_lnbits/`: Vue, Quasar,
 QR-code JavaScript, bundled/Quasar CSS, and Material Icons CSS/font. Use its
 allowlist rather than referencing arbitrary `/static/` paths.
 
+### Install a public page as a web app
+
+Set `web_manifest` on a public UI route to the configured path of a public
+GET API route in the same extension. For example, each board can supply its
+own name and icon.
+
+```json
+{
+  "ui_routes": [
+    {
+      "path": "/taskboard/{board_id}",
+      "entrypoint": "ui/public.html",
+      "auth": "public",
+      "web_manifest": "/manifest/{board_id}"
+    }
+  ],
+  "api_routes": [
+    {
+      "method": "GET",
+      "path": "/manifest/{board_id}",
+      "export": "board-manifest",
+      "auth": "public"
+    }
+  ]
+}
+```
+
+The UI path must be under `/<extension-id>/`. Both paths use the same named
+parameters, each occupying a whole segment. The API route must use a public
+export and the default JSON response mode. Its `path_params` and `ownerContext`
+still apply. Return only public metadata from the export. For example, for
+board `42` the guest could return the following object.
+
+```json
+{
+  "name": "Development board",
+  "short_name": "Development",
+  "theme_color": "#1F2234",
+  "icons": [
+    {"src": "/ext-assets/taskboard/assets/icon-192.png", "sizes": "192x192"},
+    {"src": "/ext-assets/taskboard/assets/icon-512.png", "sizes": "512x512"}
+  ]
+}
+```
+
+Both `/ext/taskboard/42` and `/ext/taskboard/42/` serve the page directly and
+link to `/ext-manifest/taskboard/42`. Core keeps `/ext/taskboard/42` as the app
+`id` and uses `/ext/taskboard/42/` for `start_url`, `scope` and any shortcut URL.
+Both URLs use the original path without the trailing slash for `storage.local`
+so previously saved receipts remain accessible in the same browser storage.
+Browsers match scope by URL prefix. The trailing slash keeps boards such as
+`420` and `42-other` outside board `42`'s scope.
+
+The first matching `ui_routes` entry determines the manifest, regardless of
+`api_routes` order. If that entry omits `web_manifest`, the manifest endpoint
+returns 404 even when a later route matches. Core calls the selected handler
+without account credentials and serves a filtered manifest. The manifest
+endpoint rejects query parameters. The ordinary API endpoint keeps its original
+JSON response.
+
+Supply a name and one to eight packaged images under `/ext-assets/<id>/`.
+Each icon needs a single size such as `192x192`. Core derives its type from
+the file extension. Optional fields include `short_name`, `description`,
+six-digit hex `theme_color` and `background_color`, `display` (defaults to
+`standalone`), and a single entry in `shortcuts` with a name. See the
+[manifest validation rules](../lnbits/core/wasm_ext/routes/manifest.py).
+
 ### Parent bridge
 
 The bridge uses a message channel to the LNbits wrapper. Account credentials

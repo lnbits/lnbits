@@ -39,6 +39,7 @@ from lnbits.core.wasm_ext.routes.ui import (
     _wasm_extension_bridge_api_routes,
     _wasm_extension_entrypoint,
     register_wasm_extension_ui_routes,
+    unregister_wasm_extension_ui_routes,
 )
 from lnbits.core.wasm_ext.wasm.config import parse_wasm_extension_config
 from lnbits.core.wasm_ext.wasm.loader import WasmExtension
@@ -254,6 +255,288 @@ def test_wasm_camera_preview_requires_route_and_grant(tmp_path, mocker, grant, e
             reused = client.get(config["frameUrl"], headers={"accept": "text/html"})
             assert reused.status_code == 404
             assert reused.headers["content-type"] == "application/json"
+
+
+@pytest.mark.parametrize(
+    ("ui_changes", "api_changes"),
+    [
+        ({"auth": "user"}, {}),
+        ({"auth": "admin"}, {}),
+        ({"path": "/other/{item_id}"}, {}),
+        ({"web_manifest": "https://example.com/manifest"}, {}),
+        ({"web_manifest": "/missing/{item_id}"}, {}),
+        ({"web_manifest": True}, {}),
+        ({"path": "/demoext/{other_id}"}, {}),
+        ({"path": "/demoext/../{item_id}"}, {}),
+        ({"path": "/demoext/{item_id:path}"}, {}),
+        ({}, {"method": "POST"}),
+        ({}, {"auth": "user"}),
+        ({}, {"auth": "admin"}),
+        ({}, {"export": "private_render"}),
+        ({}, {"export": "on_invoice_paid"}),
+        ({}, {"response_mode": "http"}),
+    ],
+)
+def test_wasm_manifest_requires_a_matching_public_get(
+    tmp_path, ui_changes, api_changes
+):
+    ui = {
+        "path": "/demoext/{item_id}",
+        "entrypoint": "index.html",
+        "auth": "public",
+        "web_manifest": "/manifest/{item_id}",
+    }
+    api = {
+        "path": "/manifest/{item_id}",
+        "method": "GET",
+        "auth": "public",
+        "export": "render",
+    }
+    with pytest.raises(ValueError, match="web_manifest"):
+        _wasm_extension(
+            tmp_path, ui_routes=[ui | ui_changes], api_routes=[api | api_changes]
+        )
+
+
+@pytest.fixture
+def manifest_app(tmp_path, mocker):
+    ui = {"entrypoint": "index.html", "auth": "public"}
+    metadata = "/manifest/{shop_id}/{tag}"
+    extension = _wasm_extension(
+        tmp_path,
+        ui_routes=[
+            {**ui, "path": "/demoext/{shop_id}/{tag}", "web_manifest": metadata},
+            {**ui, "path": "/demoext/about"},
+        ],
+        api_routes=[
+            {
+                "path": metadata,
+                "method": "GET",
+                "auth": "public",
+                "export": "render",
+                "path_params": {"shop_id": "shop"},
+                "ownerContext": {"table": "shops", "idParam": "shop"},
+            }
+        ],
+    )
+    (tmp_path / "index.html").write_text("<html></html>")
+    app = FastAPI()
+    register_wasm_extension_ui_routes(app, extension)
+    register_wasm_extension_api_routes(app, extension)
+    mocker.patch(
+        "lnbits.core.wasm_ext.routes.api.get_wasm_runtime_limits_for_extension",
+        return_value={"wasm_runtime_max_request_bytes": 1024},
+    )
+    mocker.patch(
+        "lnbits.core.wasm_ext.routes.api.storage_get_row_owner_id", return_value="owner"
+    )
+    invoke = mocker.patch(
+        "lnbits.core.wasm_ext.routes.api.invoke_wasm_extension_export"
+    )
+    return app, invoke
+
+
+def test_wasm_frame_config_only_enables_manifests_on_opted_in_routes(
+    manifest_app, mocker
+):
+    app, _ = manifest_app
+    app.dependency_overrides[check_access_token] = lambda: None
+    mocker.patch("lnbits.core.wasm_ext.routes.ui.optional_user_id", return_value=None)
+    mocker.patch(
+        "lnbits.core.wasm_ext.routes.ui._wasm_extension_granted_permission_ids",
+        return_value=set(),
+    )
+    with TestClient(app) as client:
+        for path, enabled in [
+            ("/ext/demoext/42/coffee", True),
+            ("/ext/demoext/42/coffee/", True),
+            ("/ext/demoext/about", False),
+        ]:
+            response = client.post(
+                "/api/v1/ext/demoext/_ui/frame",
+                json={"path": path, "query": {"web_manifest": "https://example.com"}},
+            )
+            assert response.status_code == 200
+            assert response.json()["webManifest"] is enabled
+
+
+def test_wasm_manifest_rejects_bad_paths_and_invalid_metadata(manifest_app):
+    app, invoke = manifest_app
+    with TestClient(app) as client:
+        for prefix in ("ext", "ext-manifest"):
+            for tag in ("%2E%2E", "%5Cother"):
+                assert client.get(f"/{prefix}/demoext/42/{tag}").status_code == 400
+        invoke.assert_not_awaited()
+        invoke.return_value = {"name": "Shop", "icons": [], "secret": "private"}
+        response = client.get("/ext-manifest/demoext/42/sale")
+        assert response.status_code == 500
+        assert "private" not in response.text
+
+
+def test_wasm_manifest_scope_separates_resources_with_shared_prefixes(manifest_app):
+    app, invoke = manifest_app
+    invoke.return_value = {
+        "name": "Shop reviews",
+        "icons": [{"src": "/ext-assets/demoext/icon.png", "sizes": "192x192"}],
+        "shortcuts": [{"name": "Reviews"}],
+    }
+    with TestClient(app, follow_redirects=False) as client:
+        for tag in ("42", "420", "421", "42-other"):
+            page = f"/ext/demoext/shop/{tag}"
+            manifest = f"/ext-manifest/demoext/shop/{tag}"
+            data = client.get(manifest).json()
+            assert data["id"] == page
+            assert data["start_url"] == data["scope"] == f"{page}/"
+            assert data["shortcuts"][0]["url"] == data["start_url"]
+            for path in (page, data["start_url"]):
+                response = client.get(path)
+                assert response.status_code == 200
+                assert f'rel="manifest" href="{manifest}"' in response.text
+        scope = client.get("/ext-manifest/demoext/shop/42").json()["scope"]
+        for sibling in ("420", "421", "42-other"):
+            assert not f"/ext/demoext/shop/{sibling}/".startswith(scope)
+        unregister_wasm_extension_ui_routes(app, "demoext")
+        assert client.get("/ext/demoext/shop/42/").status_code == 404
+
+
+@pytest.mark.parametrize("featured_first", [False, True])
+@pytest.mark.parametrize("featured_manifest", [False, True])
+def test_wasm_manifest_follows_ui_precedence(
+    tmp_path, mocker, featured_first, featured_manifest
+):
+    ui = {"entrypoint": "index.html", "auth": "public"}
+    featured = {**ui, "path": "/demoext/featured"}
+    if featured_manifest:
+        featured["web_manifest"] = "/manifest-featured"
+    api = {"method": "GET", "auth": "public"}
+    sources = [
+        {**api, "path": "/manifest/{id}", "export": "render"},
+        {**api, "path": "/manifest-featured", "export": "featured"},
+    ]
+    extension = _wasm_extension(
+        tmp_path,
+        ui_routes=[
+            featured,
+            {**ui, "path": "/demoext/manage", "auth": "user"},
+            {**ui, "path": "/demoext/{id}", "web_manifest": "/manifest/{id}"},
+        ],
+        api_routes=sources[::-1] if featured_first else sources,
+        extra_exports=[{"name": "featured", "visibility": "public"}],
+    )
+    (tmp_path / "index.html").write_text("<html></html>")
+    app = FastAPI()
+    register_wasm_extension_ui_routes(app, extension)
+    register_wasm_extension_api_routes(app, extension)
+    mocker.patch(
+        "lnbits.core.wasm_ext.routes.api.get_wasm_runtime_limits_for_extension",
+        return_value={"wasm_runtime_max_request_bytes": 1024},
+    )
+    invoke = mocker.patch(
+        "lnbits.core.wasm_ext.routes.api.invoke_wasm_extension_export",
+        return_value={
+            "name": "Demo",
+            "icons": [{"src": "/ext-assets/demoext/icon.png", "sizes": "192x192"}],
+        },
+    )
+    path = "/ext-manifest/demoext/featured"
+    with TestClient(app) as client:
+        assert client.get("/ext-manifest/demoext/manage").status_code == 404
+        invoke.assert_not_awaited()
+        for page_path in ("/ext/demoext/featured", "/ext/demoext/featured/"):
+            page = client.get(page_path)
+            assert page.status_code == 200
+            assert ('rel="manifest"' in page.text) is featured_manifest
+        response = client.get(path)
+        if featured_manifest:
+            assert response.status_code == 200
+            assert invoke.await_args.args == ("demoext", "featured", {})
+        else:
+            assert response.status_code == 404
+            invoke.assert_not_awaited()
+        assert client.get("/ext-manifest/demoext/42").status_code == 200
+        assert invoke.await_args.args == ("demoext", "render", {"id": "42"})
+        assert client.get("/api/v1/ext/demoext/manifest/featured").status_code == 200
+        assert invoke.await_args.args == ("demoext", "render", {"id": "featured"})
+
+        register_wasm_extension_api_routes(app, _wasm_extension(tmp_path))
+        assert _matching_routes(app, path, "GET") == []
+        assert _matching_routes(app, "/ext-manifest/demoext/manage", "GET") == []
+        assert client.get(path).status_code == 404
+        assert client.get("/ext-manifest/demoext/42").status_code == 404
+
+
+def test_wasm_public_manifest_is_bound_to_the_page(manifest_app):
+    app, invoke = manifest_app
+    icon = "/ext-assets/demoext/assets/shop.png"
+    invoke.return_value = {
+        "name": "Shop reviews",
+        "icons": [{"src": icon, "sizes": "512x512", "type": "text/html"}],
+        "theme_color": "#123456",
+        "start_url": "/admin",
+        "scope": "/",
+        "id": "/wallet",
+        "shortcuts": [{"name": "Shop", "url": "https://example.com"}],
+        "share_target": {"action": "/admin"},
+    }
+    with TestClient(app) as client:
+        for tag in ("coffee", "Tea%20%26%20cake"):
+            page = f"/ext/demoext/42/{tag}"
+            manifest = f"/ext-manifest/demoext/42/{tag}"
+            wrapper = client.get(page, params={"shop": "other", "secret": "private"})
+            assert f'rel="manifest" href="{manifest}"' in wrapper.text
+            response = client.get(manifest)
+            assert response.status_code == 200
+            assert response.headers["content-type"] == "application/manifest+json"
+            assert response.headers["x-content-type-options"] == "nosniff"
+            assert response.headers["cache-control"] == "no-store"
+            data = response.json()
+            assert data["id"] == page
+            assert data["start_url"] == data["scope"] == f"{page}/"
+            assert data["shortcuts"] == [{"name": "Shop", "url": f"{page}/"}]
+            assert data["display"] == "standalone"
+            assert data["theme_color"] == "#123456"
+            assert data["icons"][0]["src"] == icon
+            assert data["icons"][0]["type"] == "image/png"
+            assert "share_target" not in data
+        assert invoke.await_args.args == (
+            "demoext",
+            "render",
+            {"shop": "42", "tag": "Tea & cake"},
+        )
+        assert invoke.await_args.kwargs["owner_id"] == "owner"
+        assert invoke.await_args.kwargs["user"] is None
+        assert invoke.await_args.kwargs["access_token"] is None
+        assert client.get(manifest, params={"shop": "other"}).status_code == 400
+        assert invoke.await_count == 2
+        about = client.get("/ext/demoext/about?web_manifest=/other")
+        assert 'rel="manifest"' not in about.text
+        assert (
+            client.get("/api/v1/ext/demoext/manifest/42/coffee").json()
+            == invoke.return_value
+        )
+        assert unregister_wasm_extension_api_routes(app, "demoext")
+        assert client.get(manifest).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "https://example.com/icon.png",
+        "//example.com/icon.png",
+        "/ext-assets/other/icon.png",
+        "/ext-assets/demoext/../other/icon.png",
+        "/ext-assets/demoext/%2e%2e/icon.png",
+        "/ext-assets/demoext/a\\..\\icon.png",
+        "/ext-assets/demoext/icon.svg",
+        "/ext-assets/demoext/icon.png?secret=x",
+    ],
+)
+def test_wasm_manifest_rejects_unsafe_icons(manifest_app, src):
+    app, invoke = manifest_app
+    invoke.return_value = {"name": "Shop", "icons": [{"src": src, "sizes": "512x512"}]}
+    response = TestClient(app).get("/ext-manifest/demoext/42/coffee")
+    assert response.status_code == 500
+    assert src not in response.text
 
 
 def test_wasm_ui_route_matching_and_bridge_public_api_filtering(tmp_path: Path):

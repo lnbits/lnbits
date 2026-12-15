@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import UUID4
 
 from lnbits.core.crud import get_installed_extension, get_user_from_account
@@ -27,6 +27,7 @@ from .api import (
     _wasm_extension_api_path,
     _wasm_extension_route_auth,
 )
+from .manifest import web_manifest_path
 from .security import (
     consume_wasm_extension_frame_token,
     require_wasm_extension_admin,
@@ -52,6 +53,7 @@ def register_wasm_extension_ui_routes(app: FastAPI, extension: WasmExtension) ->
             route_path,
             auth,
             hide_header=route_config.hide_header,
+            web_manifest=route_config.web_manifest,
         )
 
 
@@ -109,6 +111,7 @@ def _add_wasm_extension_frame_config_route(
             granted_permission_ids,
             hide_header=ui_route["hide_header"],
             camera_preview=ui_route["camera_preview"],
+            web_manifest=ui_route["web_manifest"],
         )
 
     app.add_api_route(
@@ -126,6 +129,7 @@ def _add_wasm_extension_wrapper_route(
     route_path: str,
     auth: str,
     hide_header: bool,
+    web_manifest: str | None,
 ) -> None:
     if _has_route(app, route_path, "GET"):
         return
@@ -148,12 +152,21 @@ def _add_wasm_extension_wrapper_route(
         )
 
     async def serve_public_wasm_extension_page(request: Request) -> Any:
+        path = request.scope["path"]
+        if web_manifest and path.endswith("/"):
+            # A more specific page without a manifest still owns its URL.
+            matched = _match_wasm_extension_ui_route(extension, path)
+            if matched["web_manifest"] != web_manifest:
+                return RedirectResponse(
+                    request.url.replace(path=path.removesuffix("/"))
+                )
         return wasm_extension_wrapper_response(
             request,
             extension,
             auth,
             None,
             hide_header=hide_header,
+            web_manifest=web_manifest_path(request) if web_manifest else None,
         )
 
     app.add_api_route(
@@ -167,6 +180,14 @@ def _add_wasm_extension_wrapper_route(
         name=f"{extension.id}:{route_path}",
         include_in_schema=False,
     )
+    if web_manifest and auth == "public":
+        app.add_api_route(
+            f"{route_path}/",
+            serve_public_wasm_extension_page,
+            methods=["GET"],
+            name=f"{extension.id}:{route_path}/",
+            include_in_schema=False,
+        )
 
 
 def _add_wasm_extension_frame_route(
@@ -258,6 +279,7 @@ def _match_wasm_extension_ui_route(
             "auth": _wasm_extension_route_auth(extension, route_config.auth),
             "hide_header": route_config.hide_header,
             "camera_preview": route_config.camera_preview,
+            "web_manifest": route_config.web_manifest,
             "path_params": route_config.path_params,
             "route_params": route_params,
         }
@@ -301,6 +323,7 @@ def _wasm_extension_frame_config(
     permissions: set[str],
     hide_header: bool,
     camera_preview: bool,
+    web_manifest: str | None,
 ) -> dict[str, Any]:
     public = auth == "public"
     return {
@@ -311,6 +334,7 @@ def _wasm_extension_frame_config(
         "frameUrl": wasm_extension_frame_url(extension, frame_path, user_id),
         "hideHeader": public and hide_header,
         "cameraPreview": camera_preview and "ui.camera.preview" in permissions,
+        "webManifest": public and web_manifest is not None,
         "bridge": {
             "extensionId": extension.id,
             "public": public,

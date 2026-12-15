@@ -17,6 +17,7 @@ from lnbits.settings import settings
 from ..wasm.config import WasmAPIRouteConfig
 from ..wasm.invoke import invoke_wasm_extension_export
 from ..wasm.loader import WasmExtension
+from .manifest import ManifestSource, register_web_manifest_routes
 from .open_api import wasm_extension_api_openapi_metadata, wasm_extension_api_tag
 from .response import wasm_http_response
 from .security import require_wasm_extension_admin
@@ -52,9 +53,13 @@ def register_wasm_extension_api_routes(app: FastAPI, extension: WasmExtension) -
     ]
 
     openapi_schema_changed = _remove_wasm_extension_api_routes(app, extension.id)
+    manifest_sources: dict[str, ManifestSource] = {}
     for route_registration in route_registrations:
-        if _add_wasm_extension_api_route(app, extension, route_registration):
+        if _add_wasm_extension_api_route(
+            app, extension, route_registration, manifest_sources
+        ):
             openapi_schema_changed = True
+    register_web_manifest_routes(app, extension.config, manifest_sources)
     if openapi_schema_changed:
         app.openapi_schema = None
 
@@ -70,6 +75,7 @@ def _add_wasm_extension_api_route(
     app: FastAPI,
     extension: WasmExtension,
     route_registration: WasmAPIRouteRegistration,
+    manifest_sources: dict[str, ManifestSource],
 ) -> bool:
     method = route_registration.method
     route_path = route_registration.route_path
@@ -135,6 +141,9 @@ def _add_wasm_extension_api_route(
         request: Request,
     ) -> dict[str, Any] | Response:
         return await invoke_wasm_api_request(request)
+
+    if method == "GET" and auth == "public":
+        manifest_sources[route_config.path] = invoke_without_account_token
 
     app.add_api_route(
         route_path,
@@ -375,6 +384,8 @@ def _is_wasm_extension_api_route(route: Any, ext_id: str) -> bool:
     if not isinstance(route_path, str):
         return False
 
+    if route_method == "GET" and route_path.startswith(f"/ext-manifest/{ext_id}/"):
+        return named_route_path == route_path
     route_prefix = f"/api/v1/ext/{ext_id}"
     if route_path != route_prefix and not route_path.startswith(f"{route_prefix}/"):
         return False

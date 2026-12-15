@@ -14,6 +14,24 @@ function harness(fetch) {
   }
   const classes = new Set(['gradient-bg'])
   const document = {
+    head: {
+      querySelector() {
+        return this.manifest
+      },
+      appendChild(link) {
+        this.manifest = link
+      }
+    },
+    createElement() {
+      return {
+        getAttribute(name) {
+          return this[name]
+        },
+        remove() {
+          delete document.head.manifest
+        }
+      }
+    },
     body: {
       dataset: {theme: 'bitcoin'},
       classList: {contains: key => classes.has(key)}
@@ -23,6 +41,7 @@ function harness(fetch) {
   let callback,
     disconnected = false
   const window = {
+    location: {pathname: '/ext/demo'},
     getComputedStyle: () => ({getPropertyValue: name => colors[name] || ''}),
     removeEventListener() {}
   }
@@ -68,9 +87,38 @@ function harness(fetch) {
     observed,
     document,
     mutate: () => callback(),
+    location: window.location,
     disconnected: () => disconnected
   }
 }
+
+test('only the current public page keeps its own manifest link', async () => {
+  let config = {bridge: {public: true}, webManifest: true}
+  const {instance, component, document, location} = harness(async () => ({
+    ok: true,
+    text: async () => JSON.stringify(config)
+  }))
+  instance.g = {}
+  instance.$route = {params: {extId: 'demo'}}
+  for (const [board, suffix] of [
+    ['42', ''],
+    ['420', '/']
+  ]) {
+    location.pathname = instance.$route.path = `/ext/demo/${board}${suffix}`
+    const loading = instance.loadFrameConfig()
+    assert.equal(document.head.manifest, undefined)
+    await loading
+    assert.equal(document.head.manifest.rel, 'manifest')
+    assert.equal(document.head.manifest.href, `/ext-manifest/demo/${board}`)
+  }
+  config = {bridge: {public: false}, webManifest: true}
+  await instance.loadFrameConfig()
+  assert.equal(document.head.manifest, undefined)
+  config = {bridge: {public: true}, webManifest: true}
+  await instance.loadFrameConfig()
+  component.beforeUnmount.call(instance)
+  assert.equal(document.head.manifest, undefined)
+})
 
 test('only the active public route can hide the LNbits header', async () => {
   let config

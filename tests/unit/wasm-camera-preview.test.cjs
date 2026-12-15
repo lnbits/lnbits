@@ -5,14 +5,15 @@ const vm = require('node:vm')
 const {MessageChannel} = require('node:worker_threads')
 
 function frameHarness() {
-  const window = {}
+  const window = {location: {pathname: '/ext/demo'}}
+  const document = {head: {querySelector: () => null}}
   const fetch = async () => ({
     ok: true,
     text: async () => JSON.stringify({cameraPreview: true, frameUrl: '/next'})
   })
   vm.runInNewContext(
     readFileSync('lnbits/static/js/wasm-extension-component.js', 'utf8'),
-    {window, fetch}
+    {window, document, fetch}
   )
   const component = window.WasmExtensionComponent
   const frame = {contentWindow: {}}
