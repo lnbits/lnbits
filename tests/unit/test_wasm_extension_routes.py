@@ -9,8 +9,9 @@ import pytest
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 
-from lnbits.core.models.extensions import UserExtension
+from lnbits.core.models.extensions import ExtensionPermission, UserExtension
 from lnbits.core.models.users import Account
+from lnbits.core.wasm_ext.api.permissions import validate_extension_permissions
 from lnbits.core.wasm_ext.routes.api import (
     WasmRequestBodyTooLargeError,
     WasmRoutePayload,
@@ -214,6 +215,40 @@ def test_wasm_header_visibility_is_scoped_to_the_public_route(tmp_path, mocker):
             )
             assert frame.status_code == 200
             assert frame.json()["hideHeader"] is hidden
+
+
+@pytest.mark.parametrize(
+    ("grant", "enabled"),
+    [(None, False), ("ui.camera.scan_qr", False), ("ui.camera.preview", True)],
+)
+def test_wasm_camera_preview_requires_route_and_grant(tmp_path, mocker, grant, enabled):
+    route = {"entrypoint": "index.html", "auth": "public"}
+    routes = [
+        {**route, "path": "/demo/live", "camera_preview": True},
+        {**route, "path": "/demo/info"},
+    ]
+    (tmp_path / "index.html").write_text("<html></html>")
+    app = FastAPI()
+    register_wasm_extension_ui_routes(app, _wasm_extension(tmp_path, ui_routes=routes))
+    app.dependency_overrides[check_access_token] = lambda: None
+    mocker.patch("lnbits.core.wasm_ext.routes.ui.optional_user_id", return_value=None)
+    permissions = [ExtensionPermission(id=grant)] if grant else []
+    mocker.patch(
+        "lnbits.core.wasm_ext.routes.ui.get_installed_extension",
+        return_value=mocker.Mock(
+            permissions=validate_extension_permissions("demoext", permissions)
+        ),
+    )
+    with TestClient(app) as client:
+        for path, preview in [("/ext/demo/live", enabled), ("/ext/demo/info", False)]:
+            config = client.post(
+                "/api/v1/ext/demoext/_ui/frame",
+                json={"path": path, "query": {"camera_preview": True}},
+            ).json()
+            assert config["cameraPreview"] is preview
+            frame = client.get(config["frameUrl"])
+            assert frame.status_code == 200
+            assert "camera=(), microphone=()" in frame.headers["Permissions-Policy"]
 
 
 def test_wasm_ui_route_matching_and_bridge_public_api_filtering(tmp_path: Path):

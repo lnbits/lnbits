@@ -146,6 +146,9 @@ window.localisation.en = {
   paste_request: 'Paste Request',
   create_invoice: 'Create Invoice',
   camera_tooltip: 'Use camera to scan an invoice/QR',
+  camera_preview_start: 'Start camera',
+  camera_preview_stop: 'Stop camera',
+  camera_preview_error: 'Could not start the camera preview.',
   export_csv: 'Export to CSV',
   export_csv_details: 'Export to CSV with details',
   chart_tooltip: 'Show chart',
@@ -776,6 +779,8 @@ window.localisation.en = {
   extension_permission_notifications_send_user_notification:
     'Send you notifications by email, Nostr or Telegram',
   extension_permission_utils_basic: 'Use basic LNbits utilities',
+  extension_permission_ui_camera_preview:
+    'Offer a local camera preview behind the extension, controlled by the viewer',
   extension_permission_ui_camera_scan_qr: 'Scan QR codes',
   extension_permission_websocket: 'Use extension websockets',
   extension_permission_websocket_publish_limits: 'Publish limits',

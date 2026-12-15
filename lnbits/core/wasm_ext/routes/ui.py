@@ -108,6 +108,7 @@ def _add_wasm_extension_frame_config_route(
             user_id,
             granted_permission_ids,
             hide_header=ui_route["hide_header"],
+            camera_preview=ui_route["camera_preview"],
         )
 
     app.add_api_route(
@@ -256,6 +257,7 @@ def _match_wasm_extension_ui_route(
             "frame_path": f"/ext-frame/{extension.id}/{route_index}",
             "auth": _wasm_extension_route_auth(extension, route_config.auth),
             "hide_header": route_config.hide_header,
+            "camera_preview": route_config.camera_preview,
             "path_params": route_config.path_params,
             "route_params": route_params,
         }
@@ -298,6 +300,7 @@ def _wasm_extension_frame_config(
     user_id: str | None,
     permissions: set[str],
     hide_header: bool,
+    camera_preview: bool,
 ) -> dict[str, Any]:
     public = auth == "public"
     return {
@@ -307,6 +310,7 @@ def _wasm_extension_frame_config(
         },
         "frameUrl": wasm_extension_frame_url(extension, frame_path, user_id),
         "hideHeader": public and hide_header,
+        "cameraPreview": camera_preview and "ui.camera.preview" in permissions,
         "bridge": {
             "extensionId": extension.id,
             "public": public,

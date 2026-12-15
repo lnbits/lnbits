@@ -1,9 +1,83 @@
 window.WasmExtensionComponent = {
+  components: {
+    WasmCameraPreview: {
+      template: `
+        <video ref="video" muted playsinline disablepictureinpicture
+          class="absolute-full fit no-pointer-events" style="object-fit: cover"
+        ></video>
+        <q-btn
+          class="absolute-top-right q-ma-sm" style="z-index: 1"
+          unelevated no-caps
+          :color="session ? 'negative' : 'primary'"
+          :icon="session ? 'videocam_off' : 'videocam'"
+          :label="$t(playing ? 'camera_preview_stop' : session ? 'cancel' : 'camera_preview_start')"
+          @click="session ? stop() : start()"
+        ></q-btn>
+      `,
+      data() {
+        return {session: null, playing: false}
+      },
+      mounted() {
+        window.addEventListener('pagehide', this.stop)
+        document.addEventListener('fullscreenchange', this.stop)
+      },
+      beforeUnmount() {
+        window.removeEventListener('pagehide', this.stop)
+        document.removeEventListener('fullscreenchange', this.stop)
+        this.stop()
+      },
+      methods: {
+        async start() {
+          const session = Symbol()
+          this.session = session
+          try {
+            const stream = await navigator.mediaDevices.getUserMedia({
+              video: true,
+              audio: false
+            })
+            // The browser prompt can outlive the page or a cancelled request.
+            if (session !== this.session) {
+              stream.getTracks().forEach(track => track.stop())
+              return
+            }
+            const video = this.$refs.video
+            video.srcObject = stream
+            for (const track of stream.getTracks()) track.onended = this.stop
+            await video.play()
+            if (session === this.session) this.playing = true
+          } catch {
+            if (session !== this.session) return
+            this.stop()
+            this.$q.notify({
+              type: 'negative',
+              message: this.$t('camera_preview_error')
+            })
+          }
+        },
+        stop() {
+          this.session = null
+          this.playing = false
+          const video = this.$refs.video
+          const stream = video.srcObject
+          if (!stream) return
+          for (const track of stream.getTracks()) {
+            track.onended = null
+            track.stop()
+          }
+          video.srcObject = null
+        }
+      }
+    }
+  },
   template: `
     <div
       class="wasm-extension-page relative-position"
       :class="{'wasm-hide-header': g.hideWasmHeader}"
     >
+      <wasm-camera-preview
+        v-if="cameraPreview && frameLoads"
+        :key="'preview-' + frameLoads"
+      ></wasm-camera-preview>
       <q-inner-loading :showing="loading && !frameUrl">
         <q-spinner-dots size="40px"></q-spinner-dots>
       </q-inner-loading>
@@ -15,6 +89,8 @@ window.WasmExtensionComponent = {
         ref="frame"
         :key="frameUrl"
         class="wasm-extension-frame"
+        :class="{'relative-position': cameraPreview}"
+        @load="frameLoads++"
         :src="frameUrl"
         :title="extensionName || 'Extension'"
         sandbox="allow-scripts allow-pointer-lock"
@@ -195,6 +271,7 @@ window.WasmExtensionComponent = {
       bridgePort: null,
       themeObserver: null,
       lastTheme: '',
+      cameraPreview: false,
       cameraPrompt: {
         extensionName: '',
         reject: null,
@@ -241,6 +318,7 @@ window.WasmExtensionComponent = {
       },
       error: '',
       extensionName: '',
+      frameLoads: 0,
       frameUrl: '',
       handleWindowMessage: null,
       loading: false,
@@ -400,6 +478,7 @@ window.WasmExtensionComponent = {
       const loadId = ++this.loadId
       this.loading = true
       this.error = ''
+      this.frameLoads = 0
       this.frameUrl = ''
       this.bridge = this.emptyBridge()
       this.allowedPaymentHashes.clear()
@@ -441,6 +520,8 @@ window.WasmExtensionComponent = {
         if (loadId !== this.loadId) return
 
         this.bridge = data.bridge || this.emptyBridge()
+        this.cameraPreview =
+          data.cameraPreview === true && window.self === window.top
         this.g.hideWasmHeader =
           this.bridge.public === true && data.hideHeader === true
         this.extensionName = data.extension?.name || extId
