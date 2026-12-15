@@ -34,12 +34,12 @@ async def send_extension_http_request(
     policies: list[Any],
     request: HttpRequest,
     *,
+    allow_any_https: bool = False,
     timeout_ms: int | None = None,
     max_response_bytes: int | None = None,
 ) -> HttpResponse:
-    allowed_origins = _allowed_origins(policies)
-    origin = _request_origin(request.url)
-    if origin not in allowed_origins:
+    origin = _request_origin(request.url, require_public=allow_any_https)
+    if not allow_any_https and origin not in _allowed_origins(policies):
         raise PermissionError(
             f"Extension '{extension_id}' is not allowed to request '{origin}'."
         )
@@ -90,7 +90,9 @@ def _allowed_origins(policies: list[Any]) -> set[str]:
     return origins
 
 
-def _request_origin(url: str, *, origin_only: bool = False) -> str:
+def _request_origin(
+    url: str, *, origin_only: bool = False, require_public: bool = False
+) -> str:
     parsed = urlsplit(url)
     if parsed.scheme != "https":
         raise PermissionError("HTTP requests require https URLs.")
@@ -103,16 +105,15 @@ def _request_origin(url: str, *, origin_only: bool = False) -> str:
     if ":" in hostname:
         hostname = f"[{hostname}]"
     port = _url_port(parsed)
+    if (origin_only or require_public) and (
+        port == 0 or "%" in hostname or not is_public_host(parsed.hostname)
+    ):
+        raise PermissionError("HTTP request target is not allowed.")
     if origin_only:
         # Compare with the raw input so even empty query/fragment delimiters
         # and characters stripped by urlsplit cannot be silently discarded.
         authority = hostname if port is None else f"{hostname}:{port}"
-        if (
-            port == 0
-            or "%" in hostname
-            or not is_public_host(parsed.hostname)
-            or url.lower().removesuffix("/") != f"https://{authority}"
-        ):
+        if url.lower().removesuffix("/") != f"https://{authority}":
             raise PermissionError("Expected a public HTTPS origin.")
     if port is None or port == 443:
         return f"https://{hostname}"

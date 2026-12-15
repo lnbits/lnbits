@@ -107,6 +107,15 @@ def validate_wasm_extension_permissions(
     effective_permissions: list[ExtensionPermission] = []
     for permission_id, granted_permission in granted_by_id.items():
         requested_permission = requested_by_id[permission_id]
+        if (
+            granted_permission.allow_any_https
+            and not allow_admin_policy_overrides
+            and not any(
+                p.id == permission_id and p.allow_any_https
+                for p in ext_info.permissions
+            )
+        ):
+            raise ValueError("Access to any HTTPS destination requires admin approval.")
         if not _permission_grant_is_subset(
             requested_permission,
             granted_permission,
@@ -118,7 +127,10 @@ def validate_wasm_extension_permissions(
             )
         effective_permissions.append(
             requested_permission.model_copy(
-                update={"policies": granted_permission.policies}
+                update={
+                    "policies": granted_permission.policies,
+                    "allow_any_https": granted_permission.allow_any_https,
+                }
             )
         )
 

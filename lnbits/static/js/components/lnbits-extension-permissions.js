@@ -108,6 +108,12 @@
         : mediumRisk(translateFn)
     }
     if (
+      permission.id === 'http.request' &&
+      permission.allow_any_https === true
+    ) {
+      return highRisk(translateFn, 'extension_permission_http_any_warning')
+    }
+    if (
       ['http.request', 'websocket.connect', 'websocket.listen'].includes(
         permission.id
       )
@@ -356,6 +362,7 @@
     }
 
     if (permission.id === 'http.request') {
+      item.allowAnyHttps = permission.allow_any_https === true
       item.httpHosts = httpRequestPermissionHosts(permission)
     }
 
@@ -507,9 +514,21 @@
       }
     },
     methods: {
+      setAllowAnyHttps(enabled) {
+        if (!this.editableHttpHosts || !this.httpPermission) return
+        this.httpPermission.allow_any_https = enabled === true
+      },
+      canEditHttpHostList(permission) {
+        return (
+          this.editableHttpHosts &&
+          !!permission &&
+          permission === this.httpPermission &&
+          !permission.allow_any_https
+        )
+      },
       addHttpHost() {
         const permission = this.httpPermission
-        if (!this.editableHttpHosts || !permission) return
+        if (!this.canEditHttpHostList(permission)) return
         const hosts = httpRequestPermissionHosts(permission)
         Quasar.Dialog.create({
           title: this.$t('extension_permission_http_add_host'),
@@ -525,6 +544,7 @@
           },
           cancel: true
         }).onOk(value => {
+          if (!this.canEditHttpHostList(permission)) return
           const host = httpsOrigin(value)
           if (!host || hosts.includes(host)) return
           permission.policies = [...(permission.policies || []), {host}]
@@ -532,7 +552,7 @@
       },
       removeHttpHost(host) {
         const permission = this.httpPermission
-        if (!this.editableHttpHosts || !permission) return
+        if (!this.canEditHttpHostList(permission)) return
         permission.policies = permission.policies.filter(
           policy => httpPolicyHost(policy) !== host
         )

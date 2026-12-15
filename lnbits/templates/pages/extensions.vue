@@ -457,6 +457,13 @@
       <q-card-section>
         <div class="text-h6" v-text="$t('extension_permissions_title')"></div>
         <q-banner
+          v-if="permissionGrant.requestsAnyHttps"
+          dense
+          class="bg-orange-1 text-orange-10 q-mt-md"
+        >
+          <span v-text="$t('extension_permission_http_any_requested')"></span>
+        </q-banner>
+        <q-banner
           v-if="permissionGrantHasHighRisk()"
           dense
           class="bg-red-1 text-red-10 q-mt-md"

@@ -1248,9 +1248,15 @@ window.PageExtensions = {
     confirmExtensionPermissions(permissions) {
       return new Promise(resolve => {
         this.selectedRelease = null
+        const draft = this.cloneEditableExtensionPermissions(permissions)
+        const http = draft.find(permission => permission.id === 'http.request')
+        // A manifest can request access, but only the admin can check the box.
+        const requestsAnyHttps = http?.allow_any_https === true
+        if (http) http.allow_any_https = false
         this.permissionGrant = {
           show: true,
-          permissions: this.cloneEditableExtensionPermissions(permissions),
+          permissions: draft,
+          requestsAnyHttps,
           resolve
         }
         this.showManageExtensionDialog = true

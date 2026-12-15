@@ -923,9 +923,11 @@ def _validate_extension_update(ext: InstallableExtension) -> list[ExtensionPermi
         return []
 
     requested = ExtensionPermission.list_from_config(config)
-    granted = {permission.id: permission.policies for permission in ext.permissions}
+    granted = {permission.id: permission for permission in ext.permissions}
     if any(
-        permission.id not in granted or permission.policies != granted[permission.id]
+        permission.id not in granted
+        or permission.policies != granted[permission.id].policies
+        or permission.allow_any_https != granted[permission.id].allow_any_https
         for permission in requested
     ):
         logger.info(f"Skipping extension '{ext.id}': permission approval required.")

@@ -689,24 +689,42 @@ async def test_extension_api_admin_manages_http_origins(
     url = f"/api/v1/extension/{ext_id}/permissions"
     admin = {"Authorization": f"Bearer {superuser_token}"}
 
-    async def update(headers, hosts):
+    async def update(headers, hosts, allow_any=False):
         return await http_client.put(
             url,
             headers=headers,
-            json={"permissions": [{"id": "http.request", "policies": hosts}]},
+            json={
+                "permissions": [
+                    {
+                        "id": "http.request",
+                        "policies": hosts,
+                        "allow_any_https": allow_any,
+                    }
+                ]
+            },
         )
 
     try:
         assert (await update(user_headers_from, [extra])).status_code == 403
+        assert (await update(user_headers_from, [], True)).status_code == 403
         assert (await update(admin, ["https://*.example.com"])).status_code == 400
         stored = await get_installed_extension(ext_id)
         assert stored and stored.permissions == [permission]
-        for hosts in ([declared, extra], [extra], [], [declared]):
-            response = await update(admin, hosts)
+        for hosts, enabled in (
+            ([declared, extra], False),
+            ([declared, extra], True),
+            ([declared, extra], False),
+            ([extra], False),
+            ([], True),
+            ([], False),
+            ([declared], False),
+        ):
+            response = await update(admin, hosts, enabled)
             assert response.status_code == 200
             grant = response.json()["extension_permissions"][0]
             assert grant["description"] == "Call example API."
             assert grant["policies"] == hosts
+            assert grant.get("allow_any_https", False) is enabled
             stored = await get_installed_extension(ext_id)
             assert stored and stored.permissions[0].model_dump() == grant
     finally:

@@ -4,7 +4,7 @@ const {test} = require('node:test')
 const {setImmediate: nextTurn} = require('node:timers/promises')
 const vm = require('node:vm')
 
-function editor(policies, editable = true) {
+function editor(policies, editable = true, allowAny = false) {
   let component, prompt, submit
   const window = {
     app: {component: (_, options) => (component = options)}
@@ -24,7 +24,7 @@ function editor(policies, editable = true) {
     ),
     {window, Quasar, URL}
   )
-  const permission = {id: 'http.request', policies}
+  const permission = {id: 'http.request', policies, allow_any_https: allowAny}
   const instance = {
     permissions: [permission],
     editableHttpHosts: editable,
@@ -34,7 +34,10 @@ function editor(policies, editable = true) {
   instance.httpPermission = component.computed.httpPermission.call(instance)
   return {
     policies: () => Array.from(permission.policies),
+    toggle: enabled => instance.setAllowAnyHttps(enabled),
+    item: () => component.computed.displayItems.call(instance)[0],
     add(value) {
+      prompt = null
       instance.addHttpHost()
       if (!prompt?.isValid(value)) return false
       submit(value)
@@ -45,6 +48,34 @@ function editor(policies, editable = true) {
       Array.from(component.computed.displayItems.call(instance)[0].httpHosts)
   }
 }
+
+test('allow any shows the warning and suspends the list without losing hosts', () => {
+  const saved = [
+    'https://api.example.com/v1',
+    {host: 'https://other.example.com'}
+  ]
+  const ui = editor(saved)
+  assert.equal(ui.item().allowAnyHttps, false)
+  ui.toggle(true)
+  assert.equal(ui.item().allowAnyHttps, true)
+  assert.equal(ui.item().risk.level, 'high')
+  assert.equal(ui.item().risk.warning, 'extension_permission_http_any_warning')
+  assert.equal(ui.add('https://new.example.com'), false)
+  ui.remove('https://api.example.com')
+  ui.toggle(false)
+  assert.equal(ui.item().allowAnyHttps, false)
+  assert.equal(ui.item().risk.level, 'medium')
+  assert.deepEqual(ui.policies(), saved)
+  assert.ok(ui.add('https://new.example.com'))
+})
+
+test('read-only users cannot grant or revoke access to any destination', () => {
+  for (const enabled of [false, true]) {
+    const ui = editor([], false, enabled)
+    ui.toggle(!enabled)
+    assert.equal(ui.item().allowAnyHttps, enabled)
+  }
+})
 
 test('admins can add and remove HTTPS origins, including the last host', () => {
   const ui = editor(['https://api.example.com'])
@@ -200,6 +231,21 @@ function manager() {
     }
   }
 }
+
+test('installing a manifest requesting any HTTPS starts unchecked every time', async () => {
+  const {page} = manager()
+  const manifest = [{id: 'http.request', allow_any_https: true, policies: []}]
+  for (const approve of [false, true]) {
+    const result = page.confirmExtensionPermissions(manifest)
+    assert.equal(page.permissionGrant.requestsAnyHttps, true)
+    const permission = page.permissionGrant.permissions[0]
+    assert.equal(permission.allow_any_https, false)
+    assert.equal(manifest[0].allow_any_https, true)
+    if (approve) permission.allow_any_https = true
+    page.grantExtensionPermissions()
+    assert.equal((await result)[0].allow_any_https, approve)
+  }
+})
 
 function response(host) {
   return {

@@ -975,9 +975,18 @@ Each origin grants access to every path on that host and port for the whole
 extension. For example, enter `https://hooks.example.org:8443` and configure the
 webhook path separately in the extension. Never put tokens in the grant.
 
-An empty host list denies all outbound HTTP requests. Changes apply to new
-invocations and leave the packaged manifest unchanged. Automatic updates still
-require matching policies. Review the host list again when approving an update.
+The host list applies by default. An empty list denies all outbound HTTP requests.
+An admin can check **Allow any public HTTPS destination** to let the extension
+send data to any public HTTPS server, on any port, for all users. The saved hosts
+remain visible but inactive. Unchecking the box restores the list. The network
+restrictions above still apply, including DNS and private address checks.
+
+An extension can request this access with
+`{"id": "http.request", "allow_any_https": true}` in its manifest permissions.
+It can also include `policies` with individual hosts. The installation dialog
+shows the request and leaves the box unchecked. The admin must explicitly
+enable it. Changes apply to new invocations and leave the packaged manifest
+unchanged. Automatic updates require matching hosts and access settings.
 
 `extension.api.request` can call approved target-extension APIs using the logged-in
 account's token. The target must be installed, active, and enabled for that user.

@@ -3,6 +3,8 @@ import socket
 import httpx
 import pytest
 
+from lnbits.core.models.extensions import ExtensionPermission
+from lnbits.core.wasm_ext.api.host import ExtensionHostAPI
 from lnbits.core.wasm_ext.api.models import HttpRequest
 from lnbits.core.wasm_ext.client import http as wasm_http
 
@@ -31,12 +33,55 @@ def test_wasm_http_origin_normalization_and_url_rejections():
 
 
 @pytest.mark.anyio
+async def test_allow_any_https_only_bypasses_the_origin_list(safe_http_mock):
+    resolver, handler = safe_http_mock
+    handler.side_effect = lambda request: httpx.Response(200, text="ok")
+    saved = [{"host": "https://api.example.com"}]
+    grant = ExtensionPermission(id="http.request", policies=saved, allow_any_https=True)
+    request = HttpRequest(
+        method="POST", url="https://other.example.com:8443/path", body="test"
+    )
+    for permission in (grant, grant.model_dump()):
+        host = ExtensionHostAPI("demo", [permission], user_id="alice")
+        assert (await host.http_request(request)).body == "ok"
+        assert handler.call_args.args[0].url.port == 8443
+    assert resolver.await_count == 2
+    grant.allow_any_https = False
+    limited = ExtensionHostAPI("demo", [grant], user_id="alice")
+    with pytest.raises(PermissionError, match="not allowed"):
+        await limited.http_request(request)
+    assert resolver.await_count == 2
+    await limited.http_request(HttpRequest(url=saved[0]["host"], body=None))
+    assert handler.call_count == 3
+
+
+@pytest.mark.anyio
+async def test_allow_any_https_still_rejects_unsafe_urls_before_dns(safe_http_mock):
+    resolver, handler = safe_http_mock
+    for url in (
+        "http://example.com",
+        "https://user:pass@example.com/",
+        "https://localhost/",
+        "https://192.168.1.1",
+        "https://[::1]",
+        "https://example.com:0",
+    ):
+        with pytest.raises(PermissionError):
+            await wasm_http.send_extension_http_request(
+                "demoext", [], HttpRequest(url=url, body=None), allow_any_https=True
+            )
+    resolver.assert_not_awaited()
+    handler.assert_not_called()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("allow_any", [False, True])
 @pytest.mark.parametrize(
     "target_ip",
     ["127.0.0.1", "10.0.0.2", "64:ff9b::127.0.0.1", "64:ff9b::a9fe:a9fe", "8.8.8.8"],
 )
 async def test_wasm_http_rejects_internal_and_self_hosts(
-    safe_http_mock, settings, target_ip
+    safe_http_mock, settings, target_ip, allow_any
 ):
     resolver, handler = safe_http_mock
     settings.lnbits_callback_allow_private_ips = True
@@ -50,7 +95,10 @@ async def test_wasm_http_rejects_internal_and_self_hosts(
     ):
         with pytest.raises(PermissionError, match="target is not allowed"):
             await wasm_http.send_extension_http_request(
-                "demoext", [url], HttpRequest(url=url, body=None)
+                "demoext",
+                [url],
+                HttpRequest(url=url, body=None),
+                allow_any_https=allow_any,
             )
     handler.assert_not_called()
 
@@ -187,8 +235,9 @@ async def test_wasm_http_request_rejects_oversized_bodies_and_responses(safe_htt
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("allow_any", [False, True])
 async def test_wasm_http_preserves_disabled_limits_and_does_not_follow_redirects(
-    safe_http_mock,
+    safe_http_mock, allow_any
 ):
     _, handler = safe_http_mock
     body = b"x" * 1048577
@@ -208,8 +257,9 @@ async def test_wasm_http_preserves_disabled_limits_and_does_not_follow_redirects
     )
     response = await wasm_http.send_extension_http_request(
         "demoext",
-        ["https://api.example.com"],
+        [] if allow_any else ["https://api.example.com"],
         HttpRequest(url="https://api.example.com", body=None),
+        allow_any_https=allow_any,
     )
     assert response.status_code == 302
     handler.assert_called_once()

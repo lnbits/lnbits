@@ -219,13 +219,17 @@ async def test_autoupdate_failure_preserves_archive_and_continues(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("permission_change", ["unchanged", "new", "broader"])
+@pytest.mark.parametrize(
+    "permission_change", ["unchanged", "new", "broader", "request_any", "approved_any"]
+)
 async def test_autoupdate_wasm_requires_approval_for_permission_changes(
     update_context, permission_change
 ):
     ctx = update_context
     permission = ExtensionPermission(
-        id="http.request", policies=[{"host": "https://api.example.com"}]
+        id="http.request",
+        policies=[{"host": "https://api.example.com"}],
+        allow_any_https=permission_change == "approved_any",
     )
     ctx.ext.permissions = [permission]
     ctx.config.update(
@@ -237,10 +241,12 @@ async def test_autoupdate_wasm_requires_approval_for_permission_changes(
         ctx.config["permissions"].append({"id": "wallet.read"})
     elif permission_change == "broader":
         ctx.config["permissions"][0]["policies"].append({"host": "https://new.example"})
+    elif permission_change == "request_any":
+        ctx.config["permissions"][0]["allow_any_https"] = True
 
     await services.auto_update_extensions()
 
-    if permission_change == "unchanged":
+    if permission_change in {"unchanged", "approved_any"}:
         ctx.save.assert_awaited_once()
         assert ctx.save.await_args.args[0].permissions == [permission]
         assert (ctx.ext.wasm_ext_dir / "extension.wasm").is_file()
