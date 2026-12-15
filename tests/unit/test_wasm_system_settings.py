@@ -1,5 +1,4 @@
 import asyncio
-import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -42,29 +41,30 @@ async def test_settings_follow_host_context(
             "demo", [], context=context, user_id=user_id, owner_id=owner_id
         )
     )
-    result = await host.invoke("system.settings")
-    data = json.loads(result["settingsJson"])
+    data = await host.invoke("system.settings")
     expected = settings.to_public().model_dump(by_alias=True)
-    if include_user:
-        expected.update(
-            UserUISettings.from_settings(settings).model_dump(by_alias=True)
-        )
+    expected["userUi"] = (
+        UserUISettings.from_settings(settings).model_dump(by_alias=True)
+        if include_user
+        else None
+    )
     assert data == expected
     assert data["denomination"] == "credits"
     assert data["siteTitle"] == 'Café "Lightning"'
-    assert ("hasHoldinvoice" in data) is include_user
-    assert data.keys().isdisjoint(
-        AdminUISettings.from_settings(settings).model_dump(by_alias=True)
-    )
-    assert "private-fee-wallet" not in result["settingsJson"]
-    assert "private-setup-token" not in result["settingsJson"]
+    admin = AdminUISettings.from_settings(settings).model_dump(by_alias=True)
+    assert data.keys().isdisjoint(admin)
+    assert (data["userUi"] or {}).keys().isdisjoint(admin)
+    assert "private-fee-wallet" not in str(data)
+    assert "private-setup-token" not in str(data)
     assert "hasFirstInstallToken" not in data
 
 
 @pytest.mark.anyio
-async def test_settings_wit_import(settings: Settings):
+@pytest.mark.parametrize("user_id", [None, "alice"])
+async def test_settings_wit_import(settings: Settings, monkeypatch, user_id):
+    monkeypatch.setattr(settings, "lnbits_denomination", "credits")
     loop = asyncio.get_running_loop()
-    host = ExtensionAPIHost(ExtensionHostAPI("demo", []))
+    host = ExtensionAPIHost(ExtensionHostAPI("demo", [], user_id=user_id))
 
     def call_import():
         config = Config()
@@ -77,14 +77,25 @@ async def test_settings_wit_import(settings: Settings):
             engine,
             """(component
               (import "lnbits:extension/host" (instance $host
-                (type $record (record (field "settings-json" string)))
+                (type $ui-def (record (field "has-holdinvoice" bool)))
+                (export "user-ui" (type $ui (eq $ui-def)))
+                (type $record (record
+                  (field "site-title" string)
+                  (field "denomination" (option string))
+                  (field "user-ui" (option $ui))))
                 (export "response" (type $response (eq $record)))
                 (export "settings" (func (result $response)))))
+              (alias export $host "user-ui" (type $ui))
+              (alias export $host "response" (type $response))
+              (export "user-ui" (type $ui))
+              (export "response" (type $response))
               (alias export $host "settings" (func $settings))
               (core module $memory
                 (memory (export "memory") 2)
+                (global $heap (mut i32) (i32.const 32))
                 (func (export "realloc") (param i32 i32 i32 i32) (result i32)
-                  i32.const 8))
+                  global.get $heap
+                  global.get $heap local.get 3 i32.add global.set $heap))
               (core instance $mem (instantiate $memory))
               (alias core export $mem "memory" (core memory $bytes))
               (alias core export $mem "realloc" (core func $realloc))
@@ -96,7 +107,7 @@ async def test_settings_wit_import(settings: Settings):
                   i32.const 0 call $read i32.const 0))
               (core instance $guest (instantiate $adapter
                 (with "host" (instance (export "read" (func $read))))))
-              (func (export "call") (result string)
+              (func (export "call") (result $response)
                 (canon lift (core func $guest "call") (memory $bytes))))""",
         )
         instance = linker.instantiate(store, compiled)
@@ -104,11 +115,16 @@ async def test_settings_wit_import(settings: Settings):
         assert call
         result = call(store)
         call.post_return(store)
-        return json.loads(result)
+        return result
 
-    assert await asyncio.to_thread(call_import) == settings.to_public().model_dump(
-        by_alias=True
-    )
+    result = await asyncio.to_thread(call_import)
+    assert getattr(result, "site-title") == settings.lnbits_site_title
+    assert result.denomination == "credits"
+    user_ui = getattr(result, "user-ui")
+    if user_id:
+        assert getattr(user_ui, "has-holdinvoice") == settings.has_holdinvoice
+    else:
+        assert user_ui is None
 
 
 def test_settings_sdk():
@@ -119,10 +135,11 @@ def test_settings_sdk():
         str(Path(__file__).parents[2] / "tools/codegen/extension_sdk_typescript.py")
     )["generate_typescript_sdk"]
     sdk = generate(method_ids=["system.settings"])
-    assert "settings(): Promise<SystemSettings>" in sdk
+    assert "settings(): Promise<SystemSettingsResponse>" in sdk
     assert "siteTitle: string" in sdk
     assert "userActivationByEmail: boolean" in sdk
-    assert "hasHoldinvoice?: boolean" in sdk
+    assert "userUi?: UserUISettings | null" in sdk
+    assert "hasHoldinvoice: boolean" in sdk
     assert "hasNodemanager" not in sdk
     assert "SystemSettings" not in generate(method_ids=["system.now"])
     # Run the generated factory on Node versions without native TypeScript support.
@@ -136,9 +153,10 @@ def test_settings_sdk():
         [node, "--input-type=module", "-"],
         input=factory + """
         import assert from "node:assert/strict"
-        const data = {siteTitle: "Shop", denomination: "sats", hasHoldinvoice: false}
-        const raw = {settingsJson: JSON.stringify(data)}
-        for (const settings of [() => raw, async () => raw]) {
+        const data = {
+          siteTitle: "Shop", denomination: "sats", userUi: {hasHoldinvoice: false}
+        }
+        for (const settings of [() => data, async () => data]) {
           const sdk = createExtensionSdk({host: {settings}})
           assert.deepEqual(await sdk.system.settings(), data)
         }

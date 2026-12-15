@@ -1117,20 +1117,16 @@ class ExtensionHostAPI:
         name="UI settings",
         host_name="settings",
         sdk_name="settings",
-        description="Read public and context-dependent user UI settings as JSON.",
+        description="Read public and context-dependent user UI settings.",
         require_auth=False,
     )
     async def system_settings(self, request: EmptyRequest) -> SystemSettingsResponse:
         from lnbits.settings import UserUISettings, settings
 
-        data = settings.to_public().model_dump(mode="json", by_alias=True)
+        response = SystemSettingsResponse.from_settings(settings)
         if self.has_authenticated_context():
-            data.update(
-                UserUISettings.from_settings(settings).model_dump(
-                    mode="json", by_alias=True
-                )
-            )
-        return SystemSettingsResponse(settings_json=json.dumps(data, allow_nan=False))
+            response.user_ui = UserUISettings.from_settings(settings)
+        return response
 
     @extension_api_method(
         method_id="system.log",

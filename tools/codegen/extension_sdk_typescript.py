@@ -16,7 +16,7 @@ from lnbits.core.wasm_ext import (
     get_extension_api_method,
     list_extension_api_methods,
 )
-from lnbits.settings import PublicSettings, UserUISettings
+from lnbits.core.wasm_ext.api.models import SystemSettingsResponse
 
 
 def generate_typescript_sdk(
@@ -37,10 +37,6 @@ def generate_typescript_sdk(
 
     for model in models:
         lines.extend(_render_model_type(model))
-        lines.append("")
-
-    if any(method.method_id == "system.settings" for method in methods):
-        lines.extend(_render_settings_type())
         lines.append("")
 
     lines.extend(_render_method_metadata(methods))
@@ -115,17 +111,10 @@ def _render_model_type(model: type[BaseModel]) -> list[str]:
             and field.json_schema_extra.get("format") == "uint64"
         ):
             ts_type = "bigint"
-        lines.append(f"  {_camel(field_name)}{optional}: {ts_type}")
-    lines.append("}")
-    return lines
-
-
-def _render_settings_type() -> list[str]:
-    lines = ["export type SystemSettings = {"]
-    for model, optional in ((PublicSettings, ""), (UserUISettings, "?")):
-        for name, field in model.model_fields.items():
-            key = field.serialization_alias or name
-            lines.append(f"  {key}{optional}: {_python_type_to_ts(field.annotation)}")
+        key = _camel(field_name)
+        if model is SystemSettingsResponse and field.serialization_alias:
+            key = field.serialization_alias
+        lines.append(f"  {key}{optional}: {ts_type}")
     lines.append("}")
     return lines
 
@@ -269,8 +258,6 @@ def _render_sdk_type_node(lines: list[str], node: dict[str, Any], level: int) ->
     for method in node.get("__methods__", []):
         request = _model_name(method.request_model)
         response = _model_name(method.response_model)
-        if method.method_id == "system.settings":
-            response = "SystemSettings"
         if _is_empty_model(method.request_model):
             lines.append(f"{indent}{method.sdk_name}(): Promise<{response}>")
         else:
@@ -300,8 +287,6 @@ def _render_create_sdk_node(lines: list[str], node: dict[str, Any], level: int) 
             default = " = {}" if _has_optional_request(method.request_model) else ""
             signature = f"{method.sdk_name}(input{default})"
             host_call = f"{host_call_target}(input)"
-        if method.method_id == "system.settings":
-            host_call = f"JSON.parse((await {host_call}).settingsJson)"
         lines.extend(
             [
                 f"{indent}async {signature} {{",

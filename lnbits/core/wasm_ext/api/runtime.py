@@ -138,6 +138,8 @@ class ExtensionAPIHost:
     ) -> dict[str, Any]:
         if not isinstance(response, method.response_model):
             response = method.response_model.model_validate(response)
+        if method.method_id == "system.settings":
+            return response.model_dump(by_alias=True)
         payload = response.model_dump()
         if method.method_id in {"http.request", "extension.api.request"} and isinstance(
             payload.get("headers"), Mapping

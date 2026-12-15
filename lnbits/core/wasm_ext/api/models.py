@@ -4,6 +4,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from lnbits.settings import PublicSettings, UserUISettings
+
 
 @dataclass(frozen=True)
 class ExtensionAPIMethodExport:
@@ -593,8 +595,8 @@ class NowResponse(BaseModel):
     timestamp: int
 
 
-class SystemSettingsResponse(BaseModel):
-    settings_json: str
+class SystemSettingsResponse(PublicSettings):
+    user_ui: UserUISettings | None = Field(default=None, alias="userUi")
 
 
 class LogRequest(BaseModel):

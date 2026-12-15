@@ -514,28 +514,38 @@ method contract rather than assuming every utility belongs to `utils.basic`.
 
 ### Reading UI settings
 
-`system.settings` returns a read-only snapshot without a permission grant.
-Import it from `lnbits:extension/host` with this WIT definition.
+`system.settings` returns a read-only record without a permission grant.
+Import it from `lnbits:extension/host` and declare the fields you need.
+For example, this component reads the site title, denomination and whether
+the server supports hold invoices.
 
 ```wit
 interface host {
-    record settings-response { settings-json: string }
+    record user-ui-settings {
+        has-holdinvoice: bool,
+    }
+    record settings-response {
+        site-title: string,
+        denomination: option<string>,
+        user-ui: option<user-ui-settings>,
+    }
     settings: func() -> settings-response;
 }
 ```
 
-The string contains one JSON object with the same camelCase keys as
-`g.settings`. The generated TypeScript SDK parses it for you.
+The generated TypeScript SDK exposes the same fields in camelCase.
 
 ```ts
-const {siteTitle, denomination} = await sdk.system.settings()
+const {siteTitle, denomination, userUi} = await sdk.system.settings()
+const hasHoldinvoice = userUi?.hasHoldinvoice
 ```
 
 All invocations receive [`PublicSettings`](../lnbits/settings.py).
-The host adds `UserUISettings` when `has_authenticated_context()` is true.
+The optional `user-ui` record contains `UserUISettings` when
+`has_authenticated_context()` is true.
 This includes signed-in requests, admin routes, events, schedules, WebSocket
 callbacks and handshakes, and public routes with a resolved `ownerContext`.
-User UI keys are optional in the SDK. Admin-only settings are always omitted.
+Admin-only settings are always omitted.
 
 These settings describe the server. Their presence does not establish who
 called a public route or connected to a socket. Only forward the fields that
