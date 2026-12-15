@@ -100,8 +100,11 @@ test('only the current public page keeps its own manifest link', async () => {
   }))
   instance.g = {}
   instance.$route = {params: {extId: 'demo'}}
-  for (const board of ['first', 'second']) {
-    location.pathname = instance.$route.path = `/ext/demo/${board}`
+  for (const [board, suffix] of [
+    ['42', ''],
+    ['420', '/']
+  ]) {
+    location.pathname = instance.$route.path = `/ext/demo/${board}${suffix}`
     const loading = instance.loadFrameConfig()
     assert.equal(document.head.manifest, undefined)
     await loading

@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import UUID4
 
 from lnbits.core.crud import get_installed_extension, get_user_from_account
@@ -152,6 +152,14 @@ def _add_wasm_extension_wrapper_route(
         )
 
     async def serve_public_wasm_extension_page(request: Request) -> Any:
+        path = request.scope["path"]
+        if web_manifest and path.endswith("/"):
+            # A more specific page without a manifest still owns its URL.
+            matched = _match_wasm_extension_ui_route(extension, path)
+            if matched["web_manifest"] != web_manifest:
+                return RedirectResponse(
+                    request.url.replace(path=path.removesuffix("/"))
+                )
         return wasm_extension_wrapper_response(
             request,
             extension,
@@ -172,6 +180,14 @@ def _add_wasm_extension_wrapper_route(
         name=f"{extension.id}:{route_path}",
         include_in_schema=False,
     )
+    if web_manifest and auth == "public":
+        app.add_api_route(
+            f"{route_path}/",
+            serve_public_wasm_extension_page,
+            methods=["GET"],
+            name=f"{extension.id}:{route_path}/",
+            include_in_schema=False,
+        )
 
 
 def _add_wasm_extension_frame_route(

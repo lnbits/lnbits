@@ -39,6 +39,7 @@ from lnbits.core.wasm_ext.routes.ui import (
     _wasm_extension_bridge_api_routes,
     _wasm_extension_entrypoint,
     register_wasm_extension_ui_routes,
+    unregister_wasm_extension_ui_routes,
 )
 from lnbits.core.wasm_ext.wasm.config import parse_wasm_extension_config
 from lnbits.core.wasm_ext.wasm.loader import WasmExtension
@@ -348,6 +349,7 @@ def test_wasm_frame_config_only_enables_manifests_on_opted_in_routes(
     with TestClient(app) as client:
         for path, enabled in [
             ("/ext/demoext/42/coffee", True),
+            ("/ext/demoext/42/coffee/", True),
             ("/ext/demoext/about", False),
         ]:
             response = client.post(
@@ -369,6 +371,98 @@ def test_wasm_manifest_rejects_bad_paths_and_invalid_metadata(manifest_app):
         response = client.get("/ext-manifest/demoext/42/sale")
         assert response.status_code == 500
         assert "private" not in response.text
+
+
+def test_wasm_manifest_scope_separates_resources_with_shared_prefixes(manifest_app):
+    app, invoke = manifest_app
+    invoke.return_value = {
+        "name": "Shop reviews",
+        "icons": [{"src": "/ext-assets/demoext/icon.png", "sizes": "192x192"}],
+        "shortcuts": [{"name": "Reviews"}],
+    }
+    with TestClient(app, follow_redirects=False) as client:
+        for tag in ("42", "420", "421", "42-other"):
+            page = f"/ext/demoext/shop/{tag}"
+            manifest = f"/ext-manifest/demoext/shop/{tag}"
+            data = client.get(manifest).json()
+            assert data["id"] == page
+            assert data["start_url"] == data["scope"] == f"{page}/"
+            assert data["shortcuts"][0]["url"] == data["start_url"]
+            for path in (page, data["start_url"]):
+                response = client.get(path)
+                assert response.status_code == 200
+                assert f'rel="manifest" href="{manifest}"' in response.text
+        scope = client.get("/ext-manifest/demoext/shop/42").json()["scope"]
+        for sibling in ("420", "421", "42-other"):
+            assert not f"/ext/demoext/shop/{sibling}/".startswith(scope)
+        unregister_wasm_extension_ui_routes(app, "demoext")
+        assert client.get("/ext/demoext/shop/42/").status_code == 404
+
+
+@pytest.mark.parametrize("featured_first", [False, True])
+@pytest.mark.parametrize("featured_manifest", [False, True])
+def test_wasm_manifest_follows_ui_precedence(
+    tmp_path, mocker, featured_first, featured_manifest
+):
+    ui = {"entrypoint": "index.html", "auth": "public"}
+    featured = {**ui, "path": "/demoext/featured"}
+    if featured_manifest:
+        featured["web_manifest"] = "/manifest-featured"
+    api = {"method": "GET", "auth": "public"}
+    sources = [
+        {**api, "path": "/manifest/{id}", "export": "render"},
+        {**api, "path": "/manifest-featured", "export": "featured"},
+    ]
+    extension = _wasm_extension(
+        tmp_path,
+        ui_routes=[
+            featured,
+            {**ui, "path": "/demoext/manage", "auth": "user"},
+            {**ui, "path": "/demoext/{id}", "web_manifest": "/manifest/{id}"},
+        ],
+        api_routes=sources[::-1] if featured_first else sources,
+        extra_exports=[{"name": "featured", "visibility": "public"}],
+    )
+    (tmp_path / "index.html").write_text("<html></html>")
+    app = FastAPI()
+    register_wasm_extension_ui_routes(app, extension)
+    register_wasm_extension_api_routes(app, extension)
+    mocker.patch(
+        "lnbits.core.wasm_ext.routes.api.get_wasm_runtime_limits_for_extension",
+        return_value={"wasm_runtime_max_request_bytes": 1024},
+    )
+    invoke = mocker.patch(
+        "lnbits.core.wasm_ext.routes.api.invoke_wasm_extension_export",
+        return_value={
+            "name": "Demo",
+            "icons": [{"src": "/ext-assets/demoext/icon.png", "sizes": "192x192"}],
+        },
+    )
+    path = "/ext-manifest/demoext/featured"
+    with TestClient(app) as client:
+        assert client.get("/ext-manifest/demoext/manage").status_code == 404
+        invoke.assert_not_awaited()
+        for page_path in ("/ext/demoext/featured", "/ext/demoext/featured/"):
+            page = client.get(page_path)
+            assert page.status_code == 200
+            assert ('rel="manifest"' in page.text) is featured_manifest
+        response = client.get(path)
+        if featured_manifest:
+            assert response.status_code == 200
+            assert invoke.await_args.args == ("demoext", "featured", {})
+        else:
+            assert response.status_code == 404
+            invoke.assert_not_awaited()
+        assert client.get("/ext-manifest/demoext/42").status_code == 200
+        assert invoke.await_args.args == ("demoext", "render", {"id": "42"})
+        assert client.get("/api/v1/ext/demoext/manifest/featured").status_code == 200
+        assert invoke.await_args.args == ("demoext", "render", {"id": "featured"})
+
+        register_wasm_extension_api_routes(app, _wasm_extension(tmp_path))
+        assert _matching_routes(app, path, "GET") == []
+        assert _matching_routes(app, "/ext-manifest/demoext/manage", "GET") == []
+        assert client.get(path).status_code == 404
+        assert client.get("/ext-manifest/demoext/42").status_code == 404
 
 
 def test_wasm_public_manifest_is_bound_to_the_page(manifest_app):
@@ -396,8 +490,9 @@ def test_wasm_public_manifest_is_bound_to_the_page(manifest_app):
             assert response.headers["x-content-type-options"] == "nosniff"
             assert response.headers["cache-control"] == "no-store"
             data = response.json()
-            assert data["id"] == data["start_url"] == data["scope"] == page
-            assert data["shortcuts"] == [{"name": "Shop", "url": page}]
+            assert data["id"] == page
+            assert data["start_url"] == data["scope"] == f"{page}/"
+            assert data["shortcuts"] == [{"name": "Shop", "url": f"{page}/"}]
             assert data["display"] == "standalone"
             assert data["theme_color"] == "#123456"
             assert data["icons"][0]["src"] == icon

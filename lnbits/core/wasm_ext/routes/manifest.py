@@ -6,8 +6,10 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, ValidationError
 
-from ..wasm.config import WasmAPIRouteConfig, WasmExtensionConfig
+from ..wasm.config import WasmExtensionConfig
 from .assets import WASM_EXTENSION_STATIC_MIME_TYPES
+
+ManifestSource = Callable[[Request], Awaitable[dict[str, Any] | Response]]
 
 
 class _ManifestIcon(BaseModel):
@@ -31,19 +33,40 @@ class _WebManifest(_ManifestLabel):
 
 
 def web_manifest_path(request: Request) -> str:
-    return _page_path(request).replace("/ext/", "/ext-manifest/", 1)
+    return _page_path(request).removesuffix("/").replace("/ext/", "/ext-manifest/", 1)
 
 
 def register_web_manifest_routes(
     app: FastAPI,
     config: WasmExtensionConfig,
-    source: WasmAPIRouteConfig,
-    invoke: Callable[[Request], Awaitable[dict[str, Any] | Response]],
+    sources: dict[str, ManifestSource],
 ) -> None:
-    if source.method != "GET" or source.auth != "public":
+    if not any(ui.web_manifest for ui in config.ui_routes):
         return
 
+    # Match the first UI route, including pages that opted out. Otherwise a
+    # later parameterized route could supply a manifest for a different page.
+    for ui in config.ui_routes:
+        ui_path = ui.path.rstrip("/")
+        if not ui_path.startswith(f"/{config.id}/"):
+            continue
+        path = f"/ext-manifest{ui_path}"
+        invoke = sources.get(ui.web_manifest) if ui.web_manifest else None
+        app.add_api_route(
+            path,
+            _manifest_endpoint(config.id, invoke),
+            methods=["GET"],
+            name=f"{config.id}:GET:{path}",
+            include_in_schema=False,
+        )
+
+
+def _manifest_endpoint(
+    ext_id: str, invoke: ManifestSource | None
+) -> Callable[[Request], Awaitable[JSONResponse]]:
     async def serve_web_manifest(request: Request) -> JSONResponse:
+        if invoke is None:
+            raise HTTPException(404, "Not found")
         if request.query_params:
             raise HTTPException(400, "Web manifests only accept path parameters.")
         page = _page_path(request).replace("/ext-manifest/", "/ext/", 1)
@@ -54,28 +77,21 @@ def register_web_manifest_routes(
             raise HTTPException(500, "Invalid WASM web manifest.") from exc
 
         data = manifest.model_dump(exclude_none=True)
-        data.update(id=page, start_url=page, scope=page)
+        # Scope matches URL prefixes. Keep the existing app ID, but end the
+        # launch path at a segment boundary so /42/ cannot cover /420/.
+        launch = f"{page}/"
+        data.update(id=page, start_url=launch, scope=launch)
         for shortcut in data["shortcuts"]:
-            shortcut["url"] = page
+            shortcut["url"] = launch
         for icon in data["icons"]:
-            icon["type"] = _icon_type(config.id, icon["src"])
+            icon["type"] = _icon_type(ext_id, icon["src"])
         return JSONResponse(
             data,
             media_type="application/manifest+json",
             headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
         )
 
-    # Keep arbitrary guest JSON out of the parent document's manifest.
-    for ui in config.ui_routes:
-        if ui.web_manifest == source.path:
-            path = f"/ext-manifest{ui.path}"
-            app.add_api_route(
-                path,
-                serve_web_manifest,
-                methods=["GET"],
-                name=f"{config.id}:GET:{path}",
-                include_in_schema=False,
-            )
+    return serve_web_manifest
 
 
 def _page_path(request: Request) -> str:

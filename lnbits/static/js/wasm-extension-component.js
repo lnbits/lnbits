@@ -485,7 +485,7 @@ window.WasmExtensionComponent = {
       const path = window.location.pathname
       const href =
         enabled && path.startsWith(`/ext/${this.$route.params.extId}/`)
-          ? path.replace('/ext/', '/ext-manifest/')
+          ? path.replace('/ext/', '/ext-manifest/').replace(/\/$/, '')
           : null
       if (current?.getAttribute('href') === href) return
       current?.remove()

@@ -504,11 +504,18 @@ board `42` the guest could return the following object.
 }
 ```
 
-The parent page links to `/ext-manifest/taskboard/42`. Core calls the declared
-handler without account credentials and serves a filtered manifest. It sets
-`id`, `start_url`, `scope` and any shortcut URL to `/ext/taskboard/42`. The
-manifest endpoint rejects query parameters. The ordinary API endpoint keeps
-its original JSON response.
+Both `/ext/taskboard/42` and `/ext/taskboard/42/` serve the page directly and
+link to `/ext-manifest/taskboard/42`. Core keeps `/ext/taskboard/42` as the app
+`id` and uses `/ext/taskboard/42/` for `start_url`, `scope` and any shortcut URL.
+Browsers match scope by URL prefix. The trailing slash keeps boards such as
+`420` and `42-other` outside board `42`'s scope.
+
+The first matching `ui_routes` entry determines the manifest, regardless of
+`api_routes` order. If that entry omits `web_manifest`, the manifest endpoint
+returns 404 even when a later route matches. Core calls the selected handler
+without account credentials and serves a filtered manifest. The manifest
+endpoint rejects query parameters. The ordinary API endpoint keeps its original
+JSON response.
 
 Supply a name and one to eight packaged images under `/ext-assets/<id>/`.
 Each icon needs a single size such as `192x192`. Core derives its type from
