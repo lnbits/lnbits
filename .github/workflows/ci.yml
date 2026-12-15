@@ -83,15 +83,15 @@ jobs:
       python-version: ${{ matrix.python-version }}
       backend-wallet-class: ${{ matrix.backend-wallet-class }}
 
+  bundle:
+    needs: [ lint, test-api, test-wallets, test-unit, migration, openapi, regtest ]
+    uses: ./.github/workflows/bundle.yml
+
   jmeter:
-    needs: [ lint ]
+    needs: [ bundle, wasm-extension-e2e ]
     strategy:
       matrix:
         python-version: ["3.15"]
     uses: ./.github/workflows/jmeter.yml
     with:
       python-version: ${{ matrix.python-version }}
-
-  bundle:
-    needs: [ lint, test-api, test-wallets, test-unit, migration, openapi, regtest, jmeter ]
-    uses: ./.github/workflows/bundle.yml
