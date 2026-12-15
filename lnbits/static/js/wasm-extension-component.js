@@ -1432,20 +1432,47 @@ window.WasmExtensionComponent = {
           .join('\r\n')
       }
     },
-    printDocument(message) {
-      const table = this.exportTable(message)
-      if (
-        typeof message.title !== 'string' ||
-        message.title.length > 200 ||
-        !Array.isArray(message.lines) ||
-        message.lines.length > 50 ||
-        !message.lines.every(
-          line => typeof line === 'string' && line.length <= 2000
+    printLabels(labels) {
+      if (!Array.isArray(labels) || !labels.length || labels.length > 50)
+        throw new Error('Invalid QR label count.')
+      const encoder = new TextEncoder()
+      const result = []
+      for (const label of labels) {
+        const {title = '', qr, caption = ''} = label || {}
+        if (
+          typeof title !== 'string' ||
+          title.length > 200 ||
+          typeof caption !== 'string' ||
+          caption.length > 200 ||
+          typeof qr !== 'string' ||
+          qr.length > 1024 ||
+          !qr.trim() ||
+          qr.isWellFormed?.() === false ||
+          encoder.encode(qr).length > 1024
         )
+          throw new Error('Invalid QR label.')
+        result.push({title, qr, caption})
+      }
+      return result
+    },
+    printDocument(message) {
+      const labels =
+        message.labels === undefined
+          ? undefined
+          : this.printLabels(message.labels)
+      const {title, lines = labels ? [] : undefined} = message
+      if (
+        typeof title !== 'string' ||
+        title.length > 200 ||
+        !Array.isArray(lines) ||
+        lines.length > 50 ||
+        !lines.every(line => typeof line === 'string' && line.length <= 2000)
       ) {
         throw new Error('Invalid print document.')
       }
-      return {...table, title: message.title, lines: message.lines}
+      if (labels && message.columns === undefined && message.rows === undefined)
+        return {title, lines, labels}
+      return {...this.exportTable(message), title, lines, labels}
     },
     async confirmDocumentAction(label) {
       if (this.documentActionPending)
@@ -1487,12 +1514,17 @@ window.WasmExtensionComponent = {
     },
     async printExtensionDocument(message) {
       const data = this.printDocument(message)
-      if (!(await this.confirmDocumentAction('Print invoice?')))
-        return {cancelled: true}
+      const prompt = data.labels
+        ? `Print QR labels (${data.labels.length})?`
+        : 'Print invoice?'
+      if (!(await this.confirmDocumentAction(prompt))) return {cancelled: true}
       const frame = document.createElement('iframe')
-      // No extension HTML, scripts, URLs, or styles are accepted for printing.
+      // Only the parent creates markup. QR payloads are never opened or fetched.
       frame.setAttribute('sandbox', 'allow-same-origin allow-modals')
-      frame.setAttribute('title', 'Invoice print preview')
+      frame.setAttribute(
+        'title',
+        data.labels ? 'QR label print preview' : 'Invoice print preview'
+      )
       frame.style.position = 'fixed'
       frame.style.width = '1px'
       frame.style.height = '1px'
@@ -1507,15 +1539,37 @@ window.WasmExtensionComponent = {
           parent.appendChild(element)
           return element
         }
-        add('h1', data.title)
+        if (data.columns || data.lines.length) add('h1', data.title)
         data.lines.forEach(line => add('p', line))
-        const table = add('table', '')
-        const header = add('tr', '', table)
-        data.columns.forEach(value => add('th', value, header))
-        data.rows.forEach(row => {
-          const tr = add('tr', '', table)
-          row.forEach(value => add('td', value, tr))
-        })
+        if (data.columns) {
+          const table = add('table', '')
+          const header = add('tr', '', table)
+          data.columns.forEach(value => add('th', value, header))
+          data.rows.forEach(row => {
+            const tr = add('tr', '', table)
+            row.forEach(value => add('td', value, tr))
+          })
+        }
+        if (data.labels) {
+          const sheet = add('div', '')
+          sheet.style.cssText = 'text-align: center; font: 12pt sans-serif'
+          for (const {title, qr, caption} of data.labels) {
+            const label = add('div', '', sheet)
+            label.style.cssText =
+              'display: inline-block; vertical-align: top; width: 56mm; margin: 3mm 1mm; break-inside: avoid; overflow-wrap: anywhere'
+            add('div', title, label)
+            Vue.render(
+              Vue.h(QrcodeVue.QrcodeSvg, {
+                value: qr,
+                size: 192,
+                margin: 4,
+                level: 'M'
+              }),
+              add('div', '', label)
+            )
+            add('div', caption, label)
+          }
+        }
         frame.contentWindow.focus()
         frame.contentWindow.print()
       } finally {
