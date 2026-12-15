@@ -28,6 +28,32 @@ def test_extension_template_response_accepts_legacy_calls(tmp_path):
         assert response.headers["X-Extension"] == "demo"
 
 
+def test_extension_settings_follow_authenticated_request_only(tmp_path):
+    name = "settings.vue"
+    (tmp_path / name).write_text("{{ SETTINGS | tojson }}")
+    renderer = template_renderer([str(tmp_path)])
+    request = Request({"type": "http", "path": "/ext", "headers": []})
+    context = {"request": request, "user": '{"admin": true}'}
+    request.state.ui_role = "admin"
+    admin = renderer.TemplateResponse(name, context)
+    assert "extensions" in json.loads(bytes(admin.body))
+    assert "no-store" in admin.headers["cache-control"]
+    assert "SETTINGS" not in context
+
+    public = renderer.TemplateResponse(request, name, {**context, "public": True})
+    assert "version" not in json.loads(bytes(public.body))
+    assert "no-store" in public.headers["cache-control"]
+    request.state.ui_role = "user"
+    user = renderer.TemplateResponse(name=name, context=context)
+    assert "version" in json.loads(bytes(user.body))
+    assert "extensions" not in json.loads(bytes(user.body))
+
+    # A wallet-key request can have a user_id without authenticating an account.
+    wallet = Request({"type": "http", "path": "/ext", "user_id": "wallet-owner"})
+    unprivileged = renderer.TemplateResponse(wallet, name, {"user": context["user"]})
+    assert unprivileged.body == public.body
+
+
 @pytest.mark.parametrize("template", ["base.html", "print.html"])
 @pytest.mark.parametrize(
     "path",

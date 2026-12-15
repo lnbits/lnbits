@@ -387,6 +387,10 @@ async def _check_account_exists(
 
         r.scope["user_id"] = account.id
         await _check_user_access(r, account.id, conn=new_conn)
+        # Wallet keys also set user_id. Only account authentication grants UI settings.
+        r.state.ui_role = (
+            "admin" if account.is_admin and account.has_password else "user"
+        )
 
     return account
 

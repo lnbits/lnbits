@@ -26,11 +26,8 @@ window.PageFirstInstall = {
           password_repeat: this.loginData.passwordRepeat,
           first_install_token: this.loginData.firstInstallToken
         })
-        .then(async () => {
-          const res = await LNbits.api.getAuthUser()
-          this.g.user = LNbits.map.user(res.data)
-          this.g.isPublicPage = false
-          this.$router.push('/admin')
+        .then(() => {
+          window.location.replace('/admin')
         })
         .catch(this.utils.notifyApiError)
     }

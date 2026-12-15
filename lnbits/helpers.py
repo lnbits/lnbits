@@ -21,7 +21,7 @@ from random_username.generate import generate_username  # type: ignore[import-un
 from starlette.templating import Jinja2Templates
 from typing_extensions import override
 
-from lnbits.settings import settings
+from lnbits.settings import ASSET_CACHE_KEY, AdminUISettings, UserUISettings, settings
 from lnbits.utils.crypto import AESCipher
 from lnbits.utils.exchange_rates import currencies
 from lnbits.utils.network import is_global_address
@@ -90,7 +90,7 @@ def url_for(endpoint: str, external: bool | None = False, **params: Any) -> str:
 
 
 def static_url_for(static: str, path: str) -> str:
-    return f"/{static}/{path}?v={settings.server_startup_time}"
+    return f"/{static}/{path}?v={ASSET_CACHE_KEY}"
 
 
 class _ExtensionTemplates(Jinja2Templates):
@@ -104,7 +104,29 @@ class _ExtensionTemplates(Jinja2Templates):
             if "request" not in context:
                 raise ValueError('context must include a "request" key')
             args = (context["request"], *args)
-        return super().TemplateResponse(*args, **kwargs)
+        request = args[0] if args else kwargs["request"]
+        context = args[2] if len(args) > 2 else kwargs.get("context")
+        if not context or not context.get("user"):
+            return super().TemplateResponse(*args, **kwargs)
+
+        # Never derive privileges from a template's user JSON or mutate shared globals.
+        role = getattr(request.state, "ui_role", None)
+        if not context.get("public") and role in ("user", "admin"):
+            ui = settings.to_public().model_dump(by_alias=True)
+            ui.update(UserUISettings.from_settings(settings).model_dump(by_alias=True))
+            if role == "admin":
+                ui.update(
+                    AdminUISettings.from_settings(settings).model_dump(by_alias=True)
+                )
+            context = {**context, "SETTINGS": ui}
+            if len(args) > 2:
+                args = (*args[:2], context, *args[3:])
+            else:
+                kwargs["context"] = context
+
+        response = super().TemplateResponse(*args, **kwargs)
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
 
 
 def template_renderer(additional_folders: list | None = None) -> _ExtensionTemplates:
