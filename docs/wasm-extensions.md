@@ -385,6 +385,22 @@ Sources: [API routing](../lnbits/core/wasm_ext/routes/api.py),
 
 ## Browser UI: build for the actual sandbox
 
+The LNbits header is visible by default. For a public display such as a
+task board, the extension can set `hide_header` on an individual `ui_routes`
+entry in `config.json`. This gives the page the full viewport height.
+
+```json
+{
+  "path": "/taskboard/{board_id}",
+  "entrypoint": "ui/public.html",
+  "auth": "public",
+  "hide_header": true
+}
+```
+
+Only public routes can set `hide_header` to `true`. LNbits rejects that option
+on user and admin routes. Query parameters cannot override the manifest.
+
 The iframe has `sandbox allow-scripts allow-pointer-lock`, without
 `allow-same-origin`, `allow-forms`, or `allow-popups`. Its CSP permits scripts and
 styles only from the extension asset prefix, forbids inline scripts and

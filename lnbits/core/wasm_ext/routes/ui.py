@@ -51,6 +51,7 @@ def register_wasm_extension_ui_routes(app: FastAPI, extension: WasmExtension) ->
             extension,
             route_path,
             auth,
+            hide_header=route_config.hide_header,
         )
 
 
@@ -106,6 +107,7 @@ def _add_wasm_extension_frame_config_route(
             _read_wasm_extension_route_query(body.get("query")),
             user_id,
             granted_permission_ids,
+            hide_header=ui_route["hide_header"],
         )
 
     app.add_api_route(
@@ -122,6 +124,7 @@ def _add_wasm_extension_wrapper_route(
     extension: WasmExtension,
     route_path: str,
     auth: str,
+    hide_header: bool,
 ) -> None:
     if _has_route(app, route_path, "GET"):
         return
@@ -149,6 +152,7 @@ def _add_wasm_extension_wrapper_route(
             extension,
             auth,
             None,
+            hide_header=hide_header,
         )
 
     app.add_api_route(
@@ -251,6 +255,7 @@ def _match_wasm_extension_ui_route(
         return {
             "frame_path": f"/ext-frame/{extension.id}/{route_index}",
             "auth": _wasm_extension_route_auth(extension, route_config.auth),
+            "hide_header": route_config.hide_header,
             "path_params": route_config.path_params,
             "route_params": route_params,
         }
@@ -292,6 +297,7 @@ def _wasm_extension_frame_config(
     query: dict[str, Any],
     user_id: str | None,
     permissions: set[str],
+    hide_header: bool,
 ) -> dict[str, Any]:
     public = auth == "public"
     return {
@@ -300,6 +306,7 @@ def _wasm_extension_frame_config(
             "name": extension.name,
         },
         "frameUrl": wasm_extension_frame_url(extension, frame_path, user_id),
+        "hideHeader": public and hide_header,
         "bridge": {
             "extensionId": extension.id,
             "public": public,

@@ -1,6 +1,9 @@
 window.WasmExtensionComponent = {
   template: `
-    <div class="wasm-extension-page relative-position">
+    <div
+      class="wasm-extension-page relative-position"
+      :class="{'wasm-hide-header': g.hideWasmHeader}"
+    >
       <q-inner-loading :showing="loading && !frameUrl">
         <q-spinner-dots size="40px"></q-spinner-dots>
       </q-inner-loading>
@@ -259,6 +262,10 @@ window.WasmExtensionComponent = {
       })
     }
   },
+  beforeUnmount() {
+    this.loadId++
+    this.g.hideWasmHeader = false
+  },
   unmounted() {
     this.themeObserver?.disconnect()
     window.removeEventListener('message', this.handleWindowMessage)
@@ -434,10 +441,13 @@ window.WasmExtensionComponent = {
         if (loadId !== this.loadId) return
 
         this.bridge = data.bridge || this.emptyBridge()
+        this.g.hideWasmHeader =
+          this.bridge.public === true && data.hideHeader === true
         this.extensionName = data.extension?.name || extId
         this.frameUrl = data.frameUrl
       } catch (error) {
         if (loadId !== this.loadId) return
+        this.g.hideWasmHeader = false
         console.error('[lnbits wasm extension] Failed to load frame.', error)
         this.error = error instanceof Error ? error.message : String(error)
       } finally {

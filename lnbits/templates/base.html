@@ -17,10 +17,14 @@
           format('woff2');
       }
 
+      .wasm-extension-page.wasm-hide-header {
+        --wasm-page-height: 100vh;
+      }
+
       .wasm-extension-page,
       .wasm-extension-frame {
-        height: calc(100vh - 56px);
-        min-height: calc(100vh - 56px);
+        height: var(--wasm-page-height, calc(100vh - 56px));
+        min-height: var(--wasm-page-height, calc(100vh - 56px));
         width: 100%;
       }
 
@@ -55,7 +59,7 @@
         <lnbits-qrcode-scanner :callback="g.scanner"></lnbits-qrcode-scanner>
         {% endblock %}
         <lnbits-theme></lnbits-theme>
-        <lnbits-header></lnbits-header>
+        <lnbits-header v-if="!g.hideWasmHeader"></lnbits-header>
         <lnbits-drawer v-if="g.user && !g.isPublicPage"></lnbits-drawer>
         {% block page_container %}
         <q-page-container>
