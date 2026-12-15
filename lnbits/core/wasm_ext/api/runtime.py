@@ -38,7 +38,13 @@ class ExtensionAPIHost:
             record_wasm_invocation_host_call(self.api.invocation_id, method.method_id)
             if storage.active and not (
                 method.method_id.startswith(("storage.", "nostr.", "utils.lightning."))
-                or method.method_id in {"system.now", "system.log", "system.random_id"}
+                or method.method_id
+                in {
+                    "system.now",
+                    "system.log",
+                    "system.random_id",
+                    "system.settings",
+                }
             ):
                 raise PermissionError(
                     f"'{method.method_id}' is prohibited during a storage transaction."

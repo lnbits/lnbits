@@ -593,6 +593,10 @@ class NowResponse(BaseModel):
     timestamp: int
 
 
+class SystemSettingsResponse(BaseModel):
+    settings_json: str
+
+
 class LogRequest(BaseModel):
     level: Literal["debug", "info", "warning", "error"] = "info"
     message: str = Field(..., min_length=1, max_length=2048)
