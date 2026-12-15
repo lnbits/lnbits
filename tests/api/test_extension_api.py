@@ -274,10 +274,15 @@ async def test_extension_api_download_failure_preserves_installed_wasm(
 
 
 @pytest.mark.anyio
-async def test_extension_api_archive_validation_failure_only_removes_zip(
-    tmp_path,
-    settings,
-    mocker,
+@pytest.mark.parametrize(
+    ("installed", "error"),
+    [
+        (False, ExtensionArchiveValidationError("Invalid extension archive.")),
+        (True, ValueError("Invalid extension permissions.")),
+    ],
+)
+async def test_extension_api_install_failure_only_removes_zip(
+    tmp_path, settings, mocker, installed, error
 ):
     ext_id = f"ext_{uuid4().hex[:8]}"
     release = make_extension_release(ext_id)
@@ -300,10 +305,12 @@ async def test_extension_api_archive_validation_failure_only_removes_zip(
         mocker.AsyncMock(return_value=release),
     )
     mocker.patch(
+        "lnbits.core.views.extension_api.get_installed_extension",
+        return_value=make_installable_extension(ext_id) if installed else None,
+    )
+    mocker.patch(
         "lnbits.core.views.extension_api.install_extension",
-        mocker.AsyncMock(
-            side_effect=ExtensionArchiveValidationError("Invalid extension archive.")
-        ),
+        mocker.AsyncMock(side_effect=error),
     )
 
     try:
@@ -318,7 +325,7 @@ async def test_extension_api_archive_validation_failure_only_removes_zip(
         settings.lnbits_data_folder = original_data_folder
 
     assert exc.value.status_code == 400
-    assert exc.value.detail == "Invalid extension archive."
+    assert exc.value.detail == str(error)
     assert not zip_path.exists()
     clean_python_mock.assert_not_called()
     clean_wasm_mock.assert_not_called()
