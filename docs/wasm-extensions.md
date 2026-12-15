@@ -503,14 +503,8 @@ Host ID generation, current time, and logging do not require a separate
 permission. LNURL helpers have their own wallet requirements; inspect the
 method contract rather than assuming every utility belongs to `utils.basic`.
 
-| Invocation                       | Identity available                                                           | Practical effect                                                                                    |
-| -------------------------------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Authenticated HTTP request       | Logged-in account, owner, account access token                               | User storage and approved interactive wallet/API operations                                         |
-| Ordinary public HTTP request     | No account or owner                                                          | Explicit public capabilities only                                                                   |
-| Public route with `ownerContext` | Owner resolved from a source row; event context, no logged-in account token  | Owner-scoped operations become possible; the guest must authorize the public action                 |
-| Invoice-paid event               | Event wallet; owner may be resolved from the approved source or wallet watch | Approved event work; no browser account token                                                       |
-| User schedule                    | Job's user and storage owner; no browser account token                       | Owner storage, notifications, separately authorized background payments                             |
-| Extension-wide schedule          | Extension storage owner (`extension:<id>`); no user or account token         | Extension-owned storage and approved shared work; no private user storage or selectable user wallet |
+See [host methods by execution context](#host-methods-by-execution-context)
+for the grants and identities required by each method.
 
 ### Reading UI settings
 
@@ -568,22 +562,68 @@ Sources: [host methods and authorization](../lnbits/core/wasm_ext/api/host.py),
 [method permissions](../lnbits/core/wasm_ext/api/registry.py),
 [route owner resolution](../lnbits/core/wasm_ext/routes/api.py).
 
-### Wallet calls by execution context
+### Host methods by execution context
 
-| Host method              | Authenticated route    | Public route with `ownerContext` | User schedule          |
-| ------------------------ | ---------------------- | -------------------------------- | ---------------------- |
-| `wallet.invoice_status`  | Bound incoming invoice | Bound incoming invoice           | Bound incoming invoice |
-| `wallet.refresh_payment` | User's wallet          | Unavailable                      | User's wallet          |
-| `wallet.pay_invoice`     | Interactive payment    | Background payment               | Background payment     |
+Choose a context that supplies the identity the method needs. A grant alone
+cannot supply a user ID, an account token or a storage owner. The tables use
+the method IDs from the [API registry](../lnbits/core/wasm_ext/api/registry.py).
+Each row lists the eligible contexts. **All** includes the handshake. **None**
+in the permission column means the method requires no separate grant. The
+identity and ownership checks still apply.
 
-- `wallet.invoice_status` requires the permission of the same name. The incoming
-  invoice must match the [extension, owner, wallet and source binding](#payments-events-and-notifications).
-- `wallet.refresh_payment` requires `wallet.payments.refresh` and a user who can
-  view payments in that wallet. It can refresh an existing incoming or outgoing
-  payment. An extension-wide schedule has no user.
-- Interactive payments require `wallet.pay_invoice`. Background payments require
-  `wallet.pay_invoice_background` and an enabled grant for that wallet. In both
-  cases the wallet must belong to the resolved owner.
+[Wallets](#wallet-calls-by-execution-context) · [Onchain](#onchain-checkouts) ·
+[Storage](#storage) · [Schedules and notifications](#schedules-and-notifications) ·
+[Network and WebSockets](#network-and-websockets) ·
+[System and utilities](#system-and-utilities) · [Nostr](#nostr)
+
+| Context   | Invocation                                                                                                   | Identity available                                                                                                        |
+| --------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| Public    | Ordinary public HTTP route                                                                                   | No user, owner or account token                                                                                           |
+| User      | Authenticated user route, user schedule or user-owned outbound WebSocket callback                            | User and their storage owner ID. Only the HTTP route can supply an account token.                                         |
+| Event     | Public route with `ownerContext` or invoice-paid event                                                       | Resolved owner ID without a user ID. Only the invoice event supplies an event wallet.                                     |
+| Extension | Admin route, extension-wide schedule, shared outbound WebSocket callback or accepted inbound socket callback | Shared storage owner `extension:<id>` without a user ID or account token                                                  |
+| Handshake | Inbound WebSocket `connect` before acceptance                                                                | Extension storage owner. Only the `ext.storage.read` grant survives, if approved. Permission-free calls remain available. |
+
+**User route** and **Admin route** below mean only those HTTP routes. A public
+route with `ownerContext` counts as **Event** even when a signed-in visitor calls
+it. If its source belongs to `extension:<id>`, it cannot satisfy a wallet owner
+check. See [route dispatch](../lnbits/core/wasm_ext/routes/api.py),
+[payment events](../lnbits/core/wasm_ext/wasm/events.py),
+[scheduled jobs](../lnbits/core/wasm_ext/wasm/scheduler.py) and the
+[inbound](../lnbits/core/wasm_ext/api/inbound_websockets.py) and
+[outbound](../lnbits/core/wasm_ext/api/outbound_websockets.py) socket handlers.
+
+When [host.py](../lnbits/core/wasm_ext/api/host.py) or a dependency changes,
+follow the [maintenance instructions](../AGENTS.md#maintenance). Check method
+IDs and static permissions against `extension_api_contract()`. Trace the
+dispatchers and method bodies for additional checks, especially when
+`required_permission` is empty or `require_auth` is true.
+
+#### Wallet calls by execution context
+
+| Host method                         | Permission                          | Contexts             | Ownership and limits                                                                               |
+| ----------------------------------- | ----------------------------------- | -------------------- | -------------------------------------------------------------------------------------------------- |
+| `wallet.list_user_wallets`          | `wallet.list`                       | User                 | Lists the user's wallets by type or across all types. Excludes deleted wallets.                    |
+| `wallet.balance`                    | `wallet.balance.read`               | User                 | The requested wallet must belong to the user.                                                      |
+| `wallet.create_wallet`              | `wallet.create_and_spend`           | User                 | Requires an enabled extension for this user. Creates a Lightning wallet and a background grant.    |
+| `wallet.get_lightning_address`      | `wallet.create_invoice`             | User                 | Looks up the user's wallet and may save a missing address.                                         |
+| `wallet.create_invoice`             | `wallet.create_invoice`             | User                 | Uses the user's wallet and binds the invoice to the extension and owner.                           |
+| `wallet.create_invoice_public`      | `wallet.create_invoice_public`      | All except Handshake | The approved source row selects the wallet. Its owner must own that wallet.                        |
+| `wallet.list_fiat_providers`        | `wallet.create_fiat_invoice_public` | User                 | Lists providers enabled for this user.                                                             |
+| `wallet.create_fiat_invoice_public` | `wallet.create_fiat_invoice_public` | User, Event          | The owner's approved source selects a receiving wallet and an allowed provider.                    |
+| `wallet.invoice_status`             | `wallet.invoice_status`             | User, Event          | Reads stored incoming status for a matching hash, extension, owner, wallet and source.             |
+| `wallet.refresh_payment`            | `wallet.payments.refresh`           | User                 | Refreshes an existing incoming or outgoing payment. The user's wallet must allow viewing payments. |
+| `wallet.pay_invoice`                | Payment grants below                | User, Event          | Pays from the resolved owner's wallet.                                                             |
+| `wallet.pay_lnurl`                  | Payment grants below                | User, Event          | Same wallet and grant checks, including for `fetch_only`.                                          |
+
+The required grant for `wallet.pay_invoice` and `wallet.pay_lnurl` depends on the caller.
+
+- A user route requires `wallet.pay_invoice`.
+- User schedules, user-owned socket callbacks, public routes with `ownerContext`
+  and invoice-paid events require
+  `wallet.pay_invoice_background` and an enabled per-wallet user grant.
+  [Background payment checks](../lnbits/core/wasm_ext/api/background_payments.py)
+  reject shared wallets and enforce sending rights, amount and destination limits.
 
 For example, a public withdrawal callback can record the wallet, invoice hash
 and amount before submitting a payout. The wallet owner can set up a
@@ -591,6 +631,124 @@ and amount before submitting a payout. The wallet owner can set up a
 request. That job can pass the hash as `checking_id` to `wallet.refresh_payment`
 and check the recorded payment against the withdrawal. A timeout or missing
 record leaves the outcome uncertain. Do not retry the payout on that basis.
+
+#### Onchain checkouts
+
+| Host method                      | Permission                       | Contexts            | Ownership and limits                                                                |
+| -------------------------------- | -------------------------------- | ------------------- | ----------------------------------------------------------------------------------- |
+| `onchain.reserve_address`        | `onchain.receive`                | User                | Reserves a fresh address for the user's receiving wallet.                           |
+| `onchain.reserve_address_public` | `onchain.reserve_address_public` | Public, User, Event | The approved checkout must match the source. Its owner must own the wallet.         |
+| `onchain.payment_status`         | `onchain.payments.read`          | Public, User, Event | Requires the bound checkout token and a recent successful scan, even for the owner. |
+
+[Onchain wallet checks](../lnbits/core/wasm_ext/api/onchain.py) require a
+configured wallet. If the invocation has an owner, it must match the wallet
+owner, including for public reservations and status reads. See
+[core onchain checkouts](#core-onchain-checkouts) for the token binding.
+
+#### Storage
+
+| Host method                    | Permission                  | Contexts               | Ownership and limits                                                     |
+| ------------------------------ | --------------------------- | ---------------------- | ------------------------------------------------------------------------ |
+| `storage.get`                  | `ext.storage.read`          | All except Public      | Reads one row in the current owner's partition.                          |
+| `storage.get_paginated`        | `ext.storage.read`          | All except Public      | Queries rows in the current owner's partition.                           |
+| `storage.set`                  | `ext.storage.write`         | User, Event, Extension | Writes a row for the current owner.                                      |
+| `storage.delete`               | `ext.storage.write`         | User, Event, Extension | Deletes a row for the current owner.                                     |
+| `storage.get_public`           | `ext.storage.read_public`   | All except Handshake   | Returns only the permitted fields of a row in an approved table.         |
+| `storage.get_public_paginated` | `ext.storage.read_public`   | All except Handshake   | Requires a source field policy and scopes the query to the given source. |
+| `storage.append_public`        | `ext.storage.append_public` | All except Handshake   | The approved source determines the owner. Field and row limits apply.    |
+| `storage.start_transaction`    | `ext.storage.transaction`   | User, Event, Extension | Starts one transaction for this owner and invocation.                    |
+| `storage.commit_transaction`   | `ext.storage.transaction`   | User, Event, Extension | Commits the active transaction with its matching ID.                     |
+| `storage.rollback_transaction` | `ext.storage.transaction`   | User, Event, Extension | Rolls back the active transaction with its matching ID.                  |
+
+During a [storage transaction](#optional-storage-transactions), the
+[host runtime](../lnbits/core/wasm_ext/api/runtime.py) permits only `storage.*`,
+`system.*`, `nostr.*` and `utils.lightning.*`. Each call still needs its own
+permission. A public append must target the transaction owner.
+
+#### Schedules and notifications
+
+| Host method                            | Permission                                | Contexts                 | Ownership and limits                                                                   |
+| -------------------------------------- | ----------------------------------------- | ------------------------ | -------------------------------------------------------------------------------------- |
+| `scheduler.set`                        | `scheduler.user` or `scheduler.extension` | User route, Admin route  | Requires the grant for the requested scope and an approved handler, cron and timezone. |
+| `scheduler.list`                       | None                                      | User route, Admin route  | Lists jobs in the authorized scope, even after grant revocation.                       |
+| `scheduler.delete`                     | None                                      | User route, Admin route  | Deletes an idle job in that scope, even after grant revocation.                        |
+| `notifications.send_user_notification` | `notifications.send_user_notification`    | User, invoice-paid event | Uses the saved channels of the user or the event wallet's owner.                       |
+
+[Schedule management](../lnbits/core/wasm_ext/api/scheduler.py) always checks
+the extension and scope. On a user route, an active account can manage its own
+jobs. Only an administrator can also manage shared jobs through that route.
+An admin route can manage shared jobs only. Scheduled callbacks cannot manage
+jobs. See [scheduled work](#scheduled-work) for automatic schedules.
+
+#### Network and WebSockets
+
+| Host method              | Permission              | Contexts               | Ownership and limits                                                                                      |
+| ------------------------ | ----------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------- |
+| `http.request`           | `http.request`          | User, Event, Extension | Approved HTTPS origins or an explicit grant for any public HTTPS destination. Network checks still apply. |
+| `extension.api.request`  | `extension.api.request` | User route             | Requires the user's account token, an enabled target and a policy allowing the target and operation.      |
+| `websocket.publish`      | `websocket.publish`     | All except Handshake   | Publishes to an extension-local channel under the approved rate limit.                                    |
+| `websocket.open`         | `websocket.connect`     | User, Extension        | Opens or reuses a public WSS connection for this user or the extension.                                   |
+| `websocket.send`         | `websocket.connect`     | User, Extension        | Sends on an outbound socket belonging to the same extension and owner.                                    |
+| `websocket.close`        | `websocket.connect`     | User, Extension        | Closes an outbound socket belonging to the same extension and owner.                                      |
+| `websocket.send_client`  | `websocket.listen`      | Extension              | Sends to an accepted client of this extension.                                                            |
+| `websocket.close_client` | `websocket.listen`      | Extension              | Disconnects an accepted client of this extension.                                                         |
+
+`websocket.connect` and `websocket.listen` require an admin-only extension.
+See [networking and live updates](#networking-and-live-updates) for the required
+handlers. The host checks [socket ownership](../lnbits/core/wasm_ext/api/websocket_api.py)
+and [extension API access](../lnbits/core/wasm_ext/client/extensions.py) separately.
+
+#### System and utilities
+
+| Host method                              | Permission           | Contexts               | Scope                                                                                                |
+| ---------------------------------------- | -------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------- |
+| `system.settings`                        | None                 | All                    | Public settings everywhere. [User UI settings](#reading-ui-settings) in every context except Public. |
+| `system.log`                             | None                 | All                    | Bounded message in the extension log.                                                                |
+| `system.now`                             | None                 | All                    | Server Unix timestamp in seconds.                                                                    |
+| `system.random_id`                       | None                 | All                    | Random identifier with a supplied prefix.                                                            |
+| `utils.server.health`                    | `utils.basic`        | All except Handshake   | Server time and uptime.                                                                              |
+| `utils.currencies.list`                  | `utils.basic`        | All except Handshake   | Currencies supported by the server.                                                                  |
+| `utils.currencies.rate`                  | `utils.basic`        | All except Handshake   | Sats per currency unit and BTC price.                                                                |
+| `utils.currencies.convert`               | `utils.basic`        | All except Handshake   | Conversion between sats and supported currencies.                                                    |
+| `utils.currencies.fiat_to_sats`          | `utils.basic`        | All except Handshake   | Fiat amount converted to sats.                                                                       |
+| `utils.currencies.sats_to_fiat`          | `utils.basic`        | All except Handshake   | Sats converted to fiat.                                                                              |
+| `utils.lightning.decode_invoice`         | `utils.basic`        | All except Handshake   | Decoded BOLT11 fields.                                                                               |
+| `utils.lightning.validate_invoice`       | `utils.basic`        | All except Handshake   | Whether a BOLT11 invoice decodes successfully.                                                       |
+| `utils.lightning.invoice_payment_hash`   | `utils.basic`        | All except Handshake   | Invoice payment hash.                                                                                |
+| `utils.lightning.invoice_amount_msat`    | `utils.basic`        | All except Handshake   | Invoice amount in millisatoshis.                                                                     |
+| `utils.lightning.invoice_expiry`         | `utils.basic`        | All except Handshake   | Invoice expiration time.                                                                             |
+| `utils.lightning.invoice_memo`           | `utils.basic`        | All except Handshake   | Invoice memo.                                                                                        |
+| `utils.lightning.verify_preimage`        | `utils.basic`        | All except Handshake   | Checks a supplied preimage against a payment hash.                                                   |
+| `utils.lightning.random_secret_and_hash` | `utils.basic`        | All except Handshake   | Generates a secret and its SHA-256 hash.                                                             |
+| `utils.lnurl.resolve`                    | `wallet.pay_invoice` | User, Event, Extension | Resolves LNURL-pay metadata or a Lightning address without selecting a wallet.                       |
+
+The [utility methods](../lnbits/core/wasm_ext/api/utils.py) have no wallet
+ownership check. Resolving an LNURL requires `wallet.pay_invoice` even when
+the eventual payment needs a background grant.
+
+#### Nostr
+
+All [Nostr methods](../lnbits/core/wasm_ext/api/nostr.py) operate locally with
+extension-supplied inputs. The extension manages the keys. See
+[local Nostr operations](#local-nostr-operations) for SDK inputs and outputs.
+
+| Host method                  | Permission | Contexts | Scope                                                                 |
+| ---------------------------- | ---------- | -------- | --------------------------------------------------------------------- |
+| `nostr.generate_keypair`     | None       | All      | Generates a new key pair.                                             |
+| `nostr.get_public_key`       | None       | All      | Derives the public key from a private key.                            |
+| `nostr.normalize_public_key` | None       | All      | Converts a public key to hex.                                         |
+| `nostr.sign_event`           | None       | All      | Signs with the supplied private key.                                  |
+| `nostr.verify_event`         | None       | All      | Checks the event ID and signature.                                    |
+| `nostr.event_id`             | None       | All      | Computes the canonical event ID.                                      |
+| `nostr.gift_wrap`            | None       | All      | Wraps an unsigned event for a recipient.                              |
+| `nostr.unwrap_gift`          | None       | All      | Unwraps a gift with the recipient's key and authenticates the sender. |
+| `nostr.nip44_encrypt`        | None       | All      | Encrypts for a peer using NIP-44.                                     |
+| `nostr.nip44_decrypt`        | None       | All      | Decrypts and authenticates a NIP-44 payload.                          |
+| `nostr.nip04_encrypt`        | None       | All      | Encrypts for a peer using legacy NIP-04.                              |
+| `nostr.nip04_decrypt`        | None       | All      | Decrypts a legacy NIP-04 payload.                                     |
+| `nostr.build_auth_event`     | None       | All      | Builds an unsigned relay authentication event.                        |
+| `nostr.decode_nip19`         | None       | All      | Decodes a NIP-19 identifier.                                          |
+| `nostr.encode_nip19`         | None       | All      | Encodes a NIP-19 identifier.                                          |
 
 ## Storage and concurrency
 
@@ -1047,10 +1205,10 @@ cron syntax. The relevant WASM rules are:
   these jobs on activation and restores missing jobs on server startup. The first
   run follows the cron expression; activation does not invoke the handler directly.
   Existing matching jobs keep their next run, lease, and administrator pause.
-- `scheduler.user` manages the authenticated user's jobs.
-  `scheduler.extension` manages shared jobs and requires an administrator.
-  Guest management calls require interactive authenticated requests. Automatic
-  schedules are created by core using the approved manifest declaration.
+- Creating or updating jobs requires `scheduler.user` for personal jobs or
+  `scheduler.extension` for shared jobs. See [schedule management by scope](#schedules-and-notifications)
+  for route restrictions and how to list or delete jobs after grant revocation.
+  Core creates automatic schedules from the approved manifest declaration.
 - User jobs are limited per extension, user, and handler by the approved
   `max_jobs_per_user` policy (default 10), including paused jobs. Admins can edit
   this limit without restarting; lowering it blocks new jobs but preserves
