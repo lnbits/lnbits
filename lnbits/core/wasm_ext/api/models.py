@@ -426,6 +426,7 @@ class HttpRequest(BaseModel):
     url: str = Field(..., min_length=1, max_length=2048)
     headers: dict[str, str] = Field(default_factory=dict)
     body: str | None = Field(None, max_length=65536)
+    response_encoding: Literal["text", "base64"] | None = None
 
     @model_validator(mode="before")
     @classmethod

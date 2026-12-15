@@ -6,6 +6,7 @@ import pytest
 from lnbits.core.models.extensions import ExtensionPermission
 from lnbits.core.wasm_ext.api.host import ExtensionHostAPI
 from lnbits.core.wasm_ext.api.models import HttpRequest
+from lnbits.core.wasm_ext.api.runtime import ExtensionAPIHost
 from lnbits.core.wasm_ext.client import http as wasm_http
 
 
@@ -197,6 +198,68 @@ async def test_wasm_http_request_enforces_policies_and_pins_dns(
         )
     resolver.assert_awaited_once()
     handler.assert_called_once()
+
+
+@pytest.mark.anyio
+async def test_wasm_http_base64_preserves_bytes_and_limits(safe_http_mock):
+    _, handler = safe_http_mock
+    origin = "https://api.example.com"
+    grant = ExtensionPermission(id="http.request", policies=[{"host": origin}])
+    host = ExtensionAPIHost(
+        ExtensionHostAPI(
+            "demo",
+            [grant],
+            user_id="alice",
+            runtime_limits={"wasm_runtime_max_http_response_bytes": 4},
+        )
+    )
+    payload = {"url": f"{origin}/file", "response-encoding": "base64"}
+    with pytest.raises(PermissionError, match="not allowed"):
+        await host.invoke(
+            "http-request", {**payload, "url": "https://other.example.com"}
+        )
+    handler.assert_not_called()
+
+    handler.side_effect = lambda request: httpx.Response(
+        200,
+        headers={"content-type": "application/octet-stream", "set-cookie": "private"},
+        content=b"\xfb\xff\x00\x80",
+    )
+    result = await host.invoke("http-request", payload)
+    assert result == {
+        "statusCode": 200,
+        "headers": [("content-type", "application/octet-stream")],
+        "body": "+/8AgA==",
+    }
+
+    handler.side_effect = lambda request: httpx.Response(200, content=b"12345")
+    with pytest.raises(ValueError, match="response is too large"):
+        await host.invoke("http-request", payload)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "options", [{}, {"response_encoding": None}, {"response_encoding": "text"}]
+)
+async def test_wasm_http_text_preserves_response_charset(safe_http_mock, options):
+    _, handler = safe_http_mock
+    handler.side_effect = lambda request: httpx.Response(
+        200,
+        headers={"content-type": "text/plain; charset=iso-8859-1"},
+        content=b"caf\xe9",
+    )
+    origin = "https://api.example.com"
+    result = await wasm_http.send_extension_http_request(
+        "demo", [origin], HttpRequest(url=origin, **options)
+    )
+    assert result.body == "café"
+
+
+def test_wasm_http_rejects_unknown_response_encoding():
+    with pytest.raises(ValueError, match="response_encoding"):
+        HttpRequest.model_validate(
+            {"url": "https://api.example.com", "response_encoding": "hex"}
+        )
 
 
 @pytest.mark.anyio
