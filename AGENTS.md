@@ -16,7 +16,8 @@ This file guides AI coding agents working on LNbits. Keep changes small, verifie
 
 - Keep core lean. Prefer/assess extensions for non-core features.
 - Default to a Rust WASM extension when creating a new LNbits extension. Read the [WASM extension development guide](docs/wasm-extensions.md) before scaffolding.
-- If the WASM host lacks a required capability, tell the user which capability is missing and which part of the request it blocks. Do not switch to a Python extension.
+- Before declaring a WASM host capability missing, check the target core revision's WIT, host implementation, permissions, tests, and existing extension examples. Trace the workflow across routes, events, scheduled jobs, and WebSocket callbacks. Test safe extension-only alternatives. See [host methods by execution context](docs/wasm-extensions.md#host-methods-by-execution-context).
+- In a WASM blocker report, identify the core revision, affected workflow, APIs and contexts checked, and alternatives tried. Cite the relevant code and provide a minimal reproduction or test results. Flag anything unverified and explain the remaining gap before proposing a core change. Do not switch to a Python extension.
 - Preserve compatibility with existing extensions and wallet backends.
 - Follow existing patterns in `lnbits/core`, `lnbits/wallets`, `lnbits/extensions`, and frontend code.
 - Place private functions at the bottom of the file and private methods at the bottom of the class.
@@ -56,6 +57,8 @@ Do not create new end-to-end (e2e) tests, including new scenarios in existing e2
 Do not add dependencies without approval. If approved, update the correct project files and explain why the dependency is necessary.
 
 ## Maintenance
+
+When changing [host.py](lnbits/core/wasm_ext/api/host.py) or any of its dependencies, review this file and the [WASM development guide](docs/wasm-extensions.md). Update affected instructions, method tables, and examples in the same PR, following the rule below for edits to this file. Compare the tables with `extension_api_contract()` and verify permissions, execution contexts, and ownership checks against the implementation and tests.
 
 LNbits maintainers own this file. They should update it when the development workflow, architecture, or verification commands materially change.
 
