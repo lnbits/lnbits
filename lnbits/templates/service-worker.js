@@ -41,7 +41,14 @@ self.addEventListener('fetch', event => {
           // Go to the network first
           return fetch(event.request)
             .then(fetchedResponse => {
-              cache.put(event.request, fetchedResponse.clone()).catch(() => {})
+              const policy = fetchedResponse.headers.get('Cache-Control') || ''
+              if (/\bno-store\b/i.test(policy)) {
+                cache.delete(event.request).catch(() => {})
+              } else {
+                cache
+                  .put(event.request, fetchedResponse.clone())
+                  .catch(() => {})
+              }
 
               return fetchedResponse
             })

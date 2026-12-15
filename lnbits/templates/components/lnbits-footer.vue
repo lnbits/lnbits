@@ -8,8 +8,10 @@
     <q-toolbar class="gt-sm">
       <q-toolbar-title class="text-caption">
         <span v-text="title"></span>
-        <br />
-        <small v-text="version"></small>
+        <template v-if="g.settings.version">
+          <br />
+          <small v-text="version"></small>
+        </template>
       </q-toolbar-title>
       <q-space></q-space>
       <q-btn

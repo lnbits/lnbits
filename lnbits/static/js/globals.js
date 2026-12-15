@@ -12,7 +12,7 @@ window.g = Vue.reactive({
   // vars from server
   settings: SETTINGS,
   currencies: CURRENCIES,
-  extensions: SETTINGS.extensions,
+  extensions: SETTINGS.extensions || [],
   allowedCurrencies: SETTINGS.allowedCurrencies,
   denomination: SETTINGS.denomination,
   isSatsDenomination: SETTINGS.denomination == 'sats',

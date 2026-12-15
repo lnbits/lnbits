@@ -12,6 +12,101 @@ from lnbits.core.models.users import User
 from lnbits.settings import Settings
 
 
+def rendered_settings(html: str) -> dict:
+    data = html.split("const SETTINGS = ", 1)[1]
+    return json.JSONDecoder().raw_decode(data)[0]
+
+
+@pytest.mark.anyio
+async def test_ui_settings_by_role(
+    http_client,
+    settings: Settings,
+    user_headers_from,
+    admin_user: User,
+    superuser_token: str,
+    monkeypatch,
+):
+    monkeypatch.setattr(settings, "lnbits_service_fee_wallet", "private-fee-wallet")
+    monkeypatch.setattr(settings, "lnbits_installed_extensions_ids", {"admin-only-ext"})
+    monkeypatch.setattr(settings, "has_nodemanager", True)
+    monkeypatch.setattr(settings, "has_holdinvoice", True)
+    user_fields = {"hasHoldinvoice", "version", "nostrConfigured", "telegramConfigured"}
+    admin_fields = {
+        "extensions",
+        "hasNodemanager",
+        "showNodemanager",
+        "showAdmin",
+        "showAudit",
+    }
+
+    async def read_page(path, headers=None):
+        response = await http_client.get(path, headers=headers)
+        assert response.status_code == 200
+        data = rendered_settings(response.text)
+        assert "private-fee-wallet" not in response.text
+        assert {
+            "serviceFeeWallet",
+            "emailConfigured",
+            "hasFirstInstallToken",
+        }.isdisjoint(data)
+        assert data["denomination"] == settings.lnbits_denomination
+        if path == "/wallet":
+            assert "no-store" in response.headers["cache-control"]
+        return data
+
+    public = await read_page("/")
+    assert (user_fields | admin_fields).isdisjoint(public)
+    user = await read_page("/wallet", user_headers_from)
+    assert user_fields <= user.keys()
+    assert admin_fields.isdisjoint(user)
+    assert user["hasHoldinvoice"] is True
+
+    login = await http_client.post(
+        "/api/v1/auth", json={"username": admin_user.username, "password": "secret1234"}
+    )
+    for token in (login.json()["access_token"], superuser_token):
+        admin = await read_page("/wallet", {"Authorization": f"Bearer {token}"})
+        assert (user_fields | admin_fields) <= admin.keys()
+        assert admin["hasNodemanager"] is True
+        assert admin["extensions"] == ["admin-only-ext"]
+    # A public route must stay public even with an admin session.
+    assert await read_page("/") == public
+    assert await read_page("/node/public") == public
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("token", [None, "setup-token-for-test"])
+async def test_first_install_settings(
+    http_client, settings: Settings, monkeypatch, token
+):
+    monkeypatch.setattr(settings, "first_install", True)
+    monkeypatch.setattr(settings, "first_install_token", token)
+    response = await http_client.get("/first_install")
+    assert response.status_code == 200
+    assert rendered_settings(response.text)["hasFirstInstallToken"] is (
+        token is not None
+    )
+    assert "setup-token-for-test" not in response.text
+    assert "no-store" in response.headers["cache-control"]
+    monkeypatch.setattr(settings, "first_install", False)
+    assert "hasFirstInstallToken" not in rendered_settings(
+        (await http_client.get("/")).text
+    )
+
+
+@pytest.mark.anyio
+async def test_public_cache_key_and_health(http_client, settings: Settings):
+    page = await http_client.get("/")
+    key = rendered_settings(page.text)["cacheKey"]
+    assert key and key != str(settings.server_startup_time)
+    assert f"?v={key}" in page.text
+    worker = await http_client.get("/service-worker.js")
+    assert f"lnbits-{key}-" in worker.text
+    assert str(settings.server_startup_time) not in worker.text
+    health = await http_client.get("/api/v1/health")
+    assert set(health.json()) == {"server_time"}
+
+
 @pytest.mark.anyio
 async def test_core_views_generic(client):
     response = await client.get("/")

@@ -19,7 +19,7 @@ from lnbits.decorators import (
     check_user_exists,
 )
 from lnbits.helpers import check_callback_url, template_renderer
-from lnbits.settings import settings
+from lnbits.settings import ASSET_CACHE_KEY, settings
 from lnbits.utils.outbound import outbound_protection_status
 
 generic_router = APIRouter(
@@ -44,7 +44,7 @@ async def service_worker(request: Request):
         request,
         "service-worker.js",
         {
-            "cache_version": settings.server_startup_time,
+            "cache_version": ASSET_CACHE_KEY,
         },
         media_type="text/javascript",
     )
@@ -97,9 +97,24 @@ async def two_factor_page(request: Request) -> HTMLResponse:
 
 @generic_router.get("/")
 @generic_router.get("/node/public")
-@generic_router.get("/first_install", dependencies=[Depends(check_first_install)])
 async def index_public(request: Request) -> HTMLResponse:
     return template_renderer().TemplateResponse(request, "base.html", {"public": True})
+
+
+@generic_router.get("/first_install", dependencies=[Depends(check_first_install)])
+async def first_install(request: Request) -> HTMLResponse:
+    return template_renderer().TemplateResponse(
+        request,
+        "base.html",
+        {
+            "public": True,
+            "SETTINGS": {
+                **settings.to_public().model_dump(by_alias=True),
+                "hasFirstInstallToken": settings.first_install_token is not None,
+            },
+        },
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @generic_router.get("/blockexplorer")

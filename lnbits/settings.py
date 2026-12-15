@@ -27,6 +27,8 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+ASSET_CACHE_KEY = uuid4().hex
+
 DEFAULT_WASM_MANIFESTS = [
     "https://raw.githubusercontent.com/lnbits/lnbits-extensions-wasm/refs/heads/main/extensions.json"
 ]
@@ -1474,31 +1476,17 @@ class PublicSettings(BaseModel):
     keycloak_icon: str | None = Field(default=None, alias="keycloakIcon")
     oidc_org: str | None = Field(default=None, alias="oidcOrg")
     oidc_icon: str | None = Field(default=None, alias="oidcIcon")
-    has_holdinvoice: bool = Field(alias="hasHoldinvoice")
-    has_nodemanager: bool = Field(alias="hasNodemanager")
-    show_nodemanager: bool = Field(alias="showNodemanager")
     custom_logo: str | None = Field(default=None, alias="customLogo")
     show_voidwallet: bool = Field(alias="showVoidwallet")
-    version: str = Field(alias="version")
     show_home_page_elements: bool = Field(alias="showHomePageElements")
-    hide_api: bool = Field(alias="hideApi")
     cache_key: str = Field(alias="cacheKey")
-    webpush_pubkey: str | None = Field(default=None, alias="webpushPubkey")
-    show_extensions: bool = Field(alias="showExtensions")
-    show_audit: bool = Field(alias="showAudit")
-    show_block_explorer: bool = Field(alias="showBlockExplorer")
     block_explorer_public: bool = Field(alias="blockExplorerPublic")
-    block_explorer_in_user_menu: bool = Field(alias="blockExplorerInUserMenu")
-    show_admin: bool = Field(alias="showAdmin")
     ad_space: list[list[str]] = Field(alias="adSpace")
     ad_space_title: str = Field(alias="adSpaceTitle")
     show_ad_space: bool = Field(alias="showAdSpace")
     custom_image: str | None = Field(default=None, alias="customImage")
     custom_badge: str | None = Field(default=None, alias="customBadge")
     custom_badge_color: str | None = Field(default=None, alias="customBadgeColor")
-    service_fee: float = Field(alias="serviceFee")
-    service_fee_max: int = Field(alias="serviceFeeMax")
-    service_fee_wallet: str | None = Field(default=None, alias="serviceFeeWallet")
     theme_options: list[str] = Field(alias="themeOptions")
     default_reaction: str = Field(alias="defaultReaction")
     default_theme: str = Field(alias="defaultTheme")
@@ -1511,12 +1499,70 @@ class PublicSettings(BaseModel):
     default_card_shadow: bool = Field(alias="defaultCardShadow")
     default_burger_menu_background: bool = Field(alias="defaultBurgerMenuBackground")
     denomination: str | None = Field(default=None)
-    extensions: list[str] = Field()
     allowed_currencies: list[str] = Field(alias="allowedCurrencies")
+    lnbits_user_activation_by_email: bool = Field(alias="userActivationByEmail")
+    lnbits_user_activation_by_payment: bool = Field(alias="userActivationByPayment")
+    lnbits_user_activation_by_invitation_code: bool = Field(
+        alias="userActivationByInvitationCode"
+    )
+
+    @classmethod
+    def from_settings(cls, settings: Settings):
+        ads = [x.split(";") for x in settings.lnbits_ad_space.split(",")]
+        return cls(
+            adSpace=ads,
+            adSpaceTitle=settings.lnbits_ad_space_title,
+            showAdSpace=settings.lnbits_ad_space_enabled and len(ads) > 0,
+            allowRegister=settings.new_accounts_allowed,
+            qrLogo=settings.lnbits_qr_logo,
+            siteDescription=settings.lnbits_site_description,
+            siteTitle=settings.lnbits_site_title,
+            siteTagline=settings.lnbits_site_tagline,
+            authMethods=settings.auth_allowed_methods,
+            keycloakOrg=settings.keycloak_client_custom_org,
+            keycloakIcon=settings.keycloak_client_custom_icon,
+            oidcOrg=settings.oidc_client_custom_org,
+            oidcIcon=settings.oidc_client_custom_icon,
+            customLogo=settings.lnbits_custom_logo,
+            showVoidwallet=settings.lnbits_backend_wallet_class == "VoidWallet",
+            showHomePageElements=settings.lnbits_show_home_page_elements,
+            cacheKey=ASSET_CACHE_KEY,
+            blockExplorerPublic=settings.lnbits_blockexplorer_public_api,
+            customImage=settings.lnbits_custom_image,
+            customBadge=settings.lnbits_custom_badge,
+            customBadgeColor=settings.lnbits_custom_badge_color,
+            themeOptions=settings.lnbits_theme_options,
+            defaultReaction=settings.lnbits_default_reaction,
+            defaultTheme=settings.lnbits_default_theme,
+            defaultBorder=settings.lnbits_default_border,
+            defaultGradient=settings.lnbits_default_gradient,
+            defaultBgimage=settings.lnbits_default_bgimage,
+            defaultDark=settings.lnbits_default_dark,
+            defaultCardRounded=settings.lnbits_default_card_rounded,
+            defaultCardGradient=settings.lnbits_default_card_gradient,
+            defaultCardShadow=settings.lnbits_default_card_shadow,
+            defaultBurgerMenuBackground=settings.lnbits_default_burger_menu_background,
+            denomination=settings.lnbits_denomination,
+            allowedCurrencies=settings.lnbits_allowed_currencies,
+            userActivationByEmail=settings.lnbits_user_activation_by_email,
+            userActivationByPayment=settings.lnbits_user_activation_by_payment,
+            userActivationByInvitationCode=settings.lnbits_user_activation_by_invitation_code,
+        )
+
+
+class UserUISettings(BaseModel):
+    has_holdinvoice: bool = Field(alias="hasHoldinvoice")
+    version: str = Field(alias="version")
+    hide_api: bool = Field(alias="hideApi")
+    webpush_pubkey: str | None = Field(default=None, alias="webpushPubkey")
+    show_extensions: bool = Field(alias="showExtensions")
+    show_block_explorer: bool = Field(alias="showBlockExplorer")
+    block_explorer_in_user_menu: bool = Field(alias="blockExplorerInUserMenu")
+    service_fee: float = Field(alias="serviceFee")
+    service_fee_max: int = Field(alias="serviceFeeMax")
     default_accounting_currency: str = Field(alias="defaultAccountingCurrency")
     extensions_reviews_url: str = Field(alias="extensionsReviewsUrl")
     nostr_configured: bool = Field(alias="nostrConfigured")
-    email_configured: bool = Field(alias="emailConfigured")
     telegram_configured: bool = Field(alias="telegramConfigured")
     wallet_featured_button_label: str | None = Field(
         default=None, alias="walletFeaturedButtonLabel"
@@ -1539,72 +1585,24 @@ class PublicSettings(BaseModel):
     wallet_lightning_address_price_sats: int = Field(
         alias="walletLightningAddressPriceSats"
     )
-    lnbits_user_activation_by_email: bool = Field(alias="userActivationByEmail")
-    lnbits_user_activation_by_payment: bool = Field(alias="userActivationByPayment")
-    lnbits_user_activation_by_invitation_code: bool = Field(
-        alias="userActivationByInvitationCode"
-    )
-    has_first_install_token: bool = Field(alias="hasFirstInstallToken")
 
     @classmethod
     def from_settings(cls, settings: Settings):
-        ads = [x.split(";") for x in settings.lnbits_ad_space.split(",")]
         return cls(
-            adSpace=ads,
-            adSpaceTitle=settings.lnbits_ad_space_title,
-            showAdSpace=settings.lnbits_ad_space_enabled and len(ads) > 0,
-            allowRegister=settings.new_accounts_allowed,
-            qrLogo=settings.lnbits_qr_logo,
-            siteDescription=settings.lnbits_site_description,
-            siteTitle=settings.lnbits_site_title,
-            siteTagline=settings.lnbits_site_tagline,
-            authMethods=settings.auth_allowed_methods,
-            keycloakOrg=settings.keycloak_client_custom_org,
-            keycloakIcon=settings.keycloak_client_custom_icon,
-            oidcOrg=settings.oidc_client_custom_org,
-            oidcIcon=settings.oidc_client_custom_icon,
             hasHoldinvoice=settings.has_holdinvoice,
-            hasNodemanager=settings.has_nodemanager,
-            showNodemanager=settings.lnbits_node_ui and settings.has_nodemanager,
-            customLogo=settings.lnbits_custom_logo,
-            showVoidwallet=settings.lnbits_backend_wallet_class == "VoidWallet",
             version=settings.version,
-            showHomePageElements=settings.lnbits_show_home_page_elements,
             hideApi=settings.lnbits_hide_api,
-            cacheKey=str(settings.server_startup_time),
             webpushPubkey=settings.lnbits_webpush_pubkey,
             showExtensions=not settings.lnbits_extensions_deactivate_all,
-            showAudit=settings.lnbits_audit_enabled,
             showBlockExplorer=settings.lnbits_blockexplorer_enabled,
-            blockExplorerPublic=settings.lnbits_blockexplorer_public_api,
             blockExplorerInUserMenu=settings.lnbits_blockexplorer_in_user_menu,
-            showAdmin=settings.lnbits_admin_ui,
-            customImage=settings.lnbits_custom_image,
-            customBadge=settings.lnbits_custom_badge,
-            customBadgeColor=settings.lnbits_custom_badge_color,
             serviceFee=settings.lnbits_service_fee,
             serviceFeeMax=settings.lnbits_service_fee_max,
-            serviceFeeWallet=settings.lnbits_service_fee_wallet,
-            themeOptions=settings.lnbits_theme_options,
-            defaultReaction=settings.lnbits_default_reaction,
-            defaultTheme=settings.lnbits_default_theme,
-            defaultBorder=settings.lnbits_default_border,
-            defaultGradient=settings.lnbits_default_gradient,
-            defaultBgimage=settings.lnbits_default_bgimage,
-            defaultDark=settings.lnbits_default_dark,
-            defaultCardRounded=settings.lnbits_default_card_rounded,
-            defaultCardGradient=settings.lnbits_default_card_gradient,
-            defaultCardShadow=settings.lnbits_default_card_shadow,
-            defaultBurgerMenuBackground=settings.lnbits_default_burger_menu_background,
-            denomination=settings.lnbits_denomination,
-            extensions=list(settings.lnbits_installed_extensions_ids),
-            allowedCurrencies=settings.lnbits_allowed_currencies,
             defaultAccountingCurrency=(
                 settings.lnbits_default_accounting_currency or "USD"
             ),
             extensionsReviewsUrl=settings.lnbits_extensions_reviews_url,
             nostrConfigured=settings.is_nostr_notifications_configured(),
-            emailConfigured=settings.is_email_notifications_configured(),
             telegramConfigured=settings.is_telegram_notifications_configured(),
             walletFeaturedButtonLabel=settings.lnbits_wallet_featured_button_label,
             walletFeaturedButtonUrl=settings.lnbits_wallet_featured_button_url,
@@ -1619,10 +1617,24 @@ class PublicSettings(BaseModel):
             walletLightningAddressPriceSats=(
                 settings.lnbits_wallet_lightning_address_price_sats
             ),
-            userActivationByEmail=settings.lnbits_user_activation_by_email,
-            userActivationByPayment=settings.lnbits_user_activation_by_payment,
-            userActivationByInvitationCode=settings.lnbits_user_activation_by_invitation_code,
-            hasFirstInstallToken=settings.first_install_token is not None,
+        )
+
+
+class AdminUISettings(BaseModel):
+    has_nodemanager: bool = Field(alias="hasNodemanager")
+    show_nodemanager: bool = Field(alias="showNodemanager")
+    show_audit: bool = Field(alias="showAudit")
+    show_admin: bool = Field(alias="showAdmin")
+    extensions: list[str] = Field()
+
+    @classmethod
+    def from_settings(cls, settings: Settings):
+        return cls(
+            hasNodemanager=settings.has_nodemanager,
+            showNodemanager=settings.lnbits_node_ui and settings.has_nodemanager,
+            showAudit=settings.lnbits_audit_enabled,
+            showAdmin=settings.lnbits_admin_ui,
+            extensions=list(settings.lnbits_installed_extensions_ids),
         )
 
 

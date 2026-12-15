@@ -7,6 +7,7 @@ from pytest_mock.plugin import MockerFixture
 
 from lnbits.settings import (
     DEFAULT_WASM_MANIFESTS,
+    AdminUISettings,
     AssetSettings,
     BlockExplorerSettings,
     ExchangeRateProvider,
@@ -17,6 +18,7 @@ from lnbits.settings import (
     SecuritySettings,
     Settings,
     UsersSettings,
+    UserUISettings,
     list_parse_fallback,
     set_cli_settings,
 )
@@ -413,7 +415,7 @@ def test_public_settings_include_burger_menu_background(settings: Settings):
 
     assert public_settings.default_burger_menu_background is False
     assert public_settings.block_explorer_public is True
-    assert public_settings.block_explorer_in_user_menu is True
+    assert UserUISettings.from_settings(settings).block_explorer_in_user_menu is True
 
 
 def test_installed_extensions_settings_detects_conflicting_redirects():
@@ -521,27 +523,23 @@ def test_public_settings_from_settings(settings: Settings):
     original_ad_space = settings.lnbits_ad_space
     original_ad_space_enabled = settings.lnbits_ad_space_enabled
     original_installed_extensions = settings.lnbits_installed_extensions_ids
-    original_first_install_token = settings.first_install_token
     try:
         settings.lnbits_site_title = "Test LNbits"
         settings.lnbits_ad_space = "https://example.com;/banner.png;/thumb.png"
         settings.lnbits_ad_space_enabled = True
         settings.lnbits_installed_extensions_ids = {"ext_a"}
-        settings.first_install_token = "token"
 
         public = PublicSettings.from_settings(settings)
 
         assert public.site_title == "Test LNbits"
         assert public.show_ad_space is True
         assert public.ad_space == [["https://example.com", "/banner.png", "/thumb.png"]]
-        assert set(public.extensions) == {"ext_a"}
-        assert public.has_first_install_token is True
+        assert set(AdminUISettings.from_settings(settings).extensions) == {"ext_a"}
     finally:
         settings.lnbits_site_title = original_site_title
         settings.lnbits_ad_space = original_ad_space
         settings.lnbits_ad_space_enabled = original_ad_space_enabled
         settings.lnbits_installed_extensions_ids = original_installed_extensions
-        settings.first_install_token = original_first_install_token
 
 
 def test_set_cli_settings_updates_runtime_settings(settings: Settings):

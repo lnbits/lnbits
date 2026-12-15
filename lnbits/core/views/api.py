@@ -37,10 +37,7 @@ api_router = APIRouter(tags=["Core"])
 
 @api_router.get("/api/v1/health", status_code=HTTPStatus.OK)
 async def health() -> dict:
-    return {
-        "server_time": int(time()),
-        "up_time": settings.lnbits_server_up_time,
-    }
+    return {"server_time": int(time())}
 
 
 @api_router.get("/api/v1/status", status_code=HTTPStatus.OK)

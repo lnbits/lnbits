@@ -93,18 +93,21 @@ window.PageHome = {
     async refreshAuthUser() {
       try {
         const res = await LNbits.api.getAuthUser()
-        this.g.user = LNbits.map.user(res.data)
-        this.g.isPublicPage = false
-        this.$router.push(`/wallet/${this.g.user.wallets[0].id}`)
+        // Load the authenticated page with its server-selected UI settings.
+        window.location.replace(`/wallet/${res.data.wallets[0].id}`)
       } catch (e) {
         console.warn(e)
         LNbits.utils.notifyApiError(e)
       }
     },
-    createWallet() {
-      LNbits.api.createAccount(this.walletName).then(res => {
-        this.$router.push(`/wallet/${res.data.id}`)
-      })
+    async createWallet() {
+      try {
+        const {data} = await LNbits.api.createAccount(this.walletName)
+        await LNbits.api.loginUsr(data.user)
+        window.location.replace(`/wallet/${data.id}`)
+      } catch (e) {
+        LNbits.utils.notifyApiError(e)
+      }
     },
     processing() {
       Quasar.Notify.create({

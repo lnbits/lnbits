@@ -30,7 +30,7 @@ from lnbits.helpers import (
     url_for,
     version_parse,
 )
-from lnbits.settings import Settings
+from lnbits.settings import ASSET_CACHE_KEY, Settings
 
 
 @pytest.mark.anyio
@@ -136,7 +136,7 @@ def test_url_helpers(settings: Settings):
         f"http://{settings.host}:{settings.port}/api/v1/wallet?usr=user&"
     )
     assert static_url_for("static", "bundle.min.js") == (
-        f"/static/bundle.min.js?v={settings.server_startup_time}"
+        f"/static/bundle.min.js?v={ASSET_CACHE_KEY}"
     )
 
 
