@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -60,14 +61,18 @@ async def send_extension_http_request(
                 headers=headers,
                 content=body,
             ) as response:
-                response_body = await _read_limited_response(
+                raw_body = await _read_limited_response(
                     response,
                     max_response_bytes=max_response_bytes,
                 )
                 return HttpResponse(
                     status_code=response.status_code,
                     headers=_response_headers(dict(response.headers)),
-                    body=response_body.decode(response.encoding or "utf-8", "replace"),
+                    body=(
+                        base64.b64encode(raw_body).decode("ascii")
+                        if request.response_encoding == "base64"
+                        else raw_body.decode(response.encoding or "utf-8", "replace")
+                    ),
                 )
     except (UnsafeHttpDestinationError, httpx.InvalidURL) as exc:
         raise PermissionError("HTTP request target is not allowed.") from exc

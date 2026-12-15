@@ -1080,8 +1080,20 @@ Sources: [WASM scheduler API](../lnbits/core/wasm_ext/api/scheduler.py),
 and accepts only approved HTTPS origins. Origin matching includes the host and
 port. URL credentials, localhost, and non-public resolved IP addresses are
 rejected; redirects are not followed and proxy environment variables are not
-inherited. The body is text, limited to 65,536 UTF-8 bytes. Cookie and transport
-headers are filtered. There is no arbitrary guest socket or browser fetch access.
+inherited. The request body is text, limited to 65,536 UTF-8 bytes. Cookie and
+transport headers are filtered. There is no arbitrary guest socket or browser
+fetch access.
+
+By default, `http.request` decodes the response body as text. To fetch binary
+data such as a product image, set `response_encoding` to `"base64"` on the
+request. The returned `body` contains standard Base64 without a data URL prefix.
+The host applies the HTTP response size limit before Base64 encoding and keeps
+the original content type.
+
+WIT components can add `response-encoding: option<string>` to the `http-request`
+input record. Pass `some("base64")` for binary data or `none` for text. The
+generated TypeScript SDK uses `responseEncoding`. Existing components can omit
+the field. The only supported values are `"text"` and `"base64"`.
 
 An extension must declare `http.request` to use outbound HTTPS. During installation
 or under **Extensions → Installed → Manage → Extension Permissions**, an admin
