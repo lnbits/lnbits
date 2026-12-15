@@ -173,6 +173,49 @@ def test_wasm_frame_csp_is_locked_to_extension_assets(tmp_path: Path):
     assert "http://testserver/ext-assets/demoext/" in csp
 
 
+@pytest.mark.parametrize("auth", ["user", "admin"])
+def test_wasm_private_ui_routes_cannot_hide_header(tmp_path: Path, auth: str):
+    route = {"path": "/demo", "entrypoint": "index.html", "auth": auth}
+    with pytest.raises(ValueError, match="hide_header"):
+        _wasm_extension(tmp_path, ui_routes=[{**route, "hide_header": True}])
+
+
+@pytest.mark.parametrize("hide_header", ["true", 1, None])
+def test_wasm_ui_route_requires_boolean_hide_header(tmp_path: Path, hide_header):
+    route = {"path": "/demo", "entrypoint": "index.html", "auth": "public"}
+    with pytest.raises(ValueError, match="hide_header"):
+        _wasm_extension(tmp_path, ui_routes=[{**route, "hide_header": hide_header}])
+
+
+def test_wasm_header_visibility_is_scoped_to_the_public_route(tmp_path, mocker):
+    route = {"entrypoint": "index.html", "auth": "public"}
+    routes = [
+        {**route, "path": "/demo/board/{id}", "hide_header": True},
+        {**route, "path": "/demo/info"},
+    ]
+    extension = _wasm_extension(tmp_path, ui_routes=routes)
+    (tmp_path / "index.html").write_text("<html></html>")
+    app = FastAPI()
+    register_wasm_extension_ui_routes(app, extension)
+    app.dependency_overrides[check_access_token] = lambda: None
+    mocker.patch("lnbits.core.wasm_ext.routes.ui.optional_user_id", return_value=None)
+    mocker.patch(
+        "lnbits.core.wasm_ext.routes.ui._wasm_extension_granted_permission_ids",
+        return_value=set(),
+    )
+    with TestClient(app) as client:
+        for path, hidden in [("/ext/demo/board/42", True), ("/ext/demo/info", False)]:
+            page = client.get(path, params={"hide_header": "true"})
+            assert page.status_code == 200
+            assert ("window.g.hideWasmHeader = true" in page.text) is hidden
+            frame = client.post(
+                "/api/v1/ext/demoext/_ui/frame",
+                json={"path": path, "query": {"hide_header": "true"}},
+            )
+            assert frame.status_code == 200
+            assert frame.json()["hideHeader"] is hidden
+
+
 def test_wasm_ui_route_matching_and_bridge_public_api_filtering(tmp_path: Path):
     extension = _wasm_extension(tmp_path)
 
@@ -374,6 +417,8 @@ def test_admin_management_routes(role, status, tmp_path, mocker, settings):
             "/api/v1/ext/demoext/_ui/frame", json={"path": "/ext/demo/1"}
         )
         assert frame_config.status_code == status
+        if status == 200:
+            assert frame_config.json()["hideHeader"] is False
         frame_url = frame_config.json().get("frameUrl", "/ext-frame/demoext/0")
         assert client.get(frame_url).status_code == status
         if role == "granted":
@@ -808,6 +853,7 @@ class _FakeRequest:
 def _wasm_extension(
     root_path: Path,
     *,
+    ui_routes: list[dict] | None = None,
     api_routes: list[dict] | None = None,
     openapi: str | None = None,
     extra_exports: list[dict] | None = None,
@@ -827,7 +873,8 @@ def _wasm_extension(
                 *(extra_exports or []),
             ],
         },
-        "ui_routes": [
+        "ui_routes": ui_routes
+        or [
             {
                 "path": "/demo/{item_id}",
                 "entrypoint": "index.html",

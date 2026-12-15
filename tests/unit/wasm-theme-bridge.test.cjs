@@ -3,7 +3,7 @@ const {readFileSync} = require('node:fs')
 const {test} = require('node:test')
 const vm = require('node:vm')
 
-function harness() {
+function harness(fetch) {
   const messages = [],
     observed = []
   const colors = {
@@ -27,6 +27,7 @@ function harness() {
     removeEventListener() {}
   }
   const context = {
+    fetch,
     window,
     document,
     CSS: {
@@ -70,6 +71,36 @@ function harness() {
     disconnected: () => disconnected
   }
 }
+
+test('only the active public route can hide the LNbits header', async () => {
+  let config
+  const {instance, component} = harness(async () => ({
+    ok: true,
+    text: async () => JSON.stringify(config)
+  }))
+  instance.g = {hideWasmHeader: false}
+  instance.$route = {params: {extId: 'demo'}, path: '/ext/demo'}
+
+  config = {bridge: {public: true}, hideHeader: true}
+  await instance.loadFrameConfig()
+  assert.equal(instance.g.hideWasmHeader, true)
+
+  config = {bridge: {public: true}}
+  await instance.loadFrameConfig()
+  assert.equal(instance.g.hideWasmHeader, false)
+
+  config = {bridge: {public: false}, hideHeader: true}
+  await instance.loadFrameConfig()
+  assert.equal(instance.g.hideWasmHeader, false)
+
+  config = {bridge: {public: true}, hideHeader: true}
+  await instance.loadFrameConfig()
+  const pending = instance.loadFrameConfig()
+  component.beforeUnmount.call(instance)
+  assert.equal(instance.g.hideWasmHeader, false)
+  await pending
+  assert.equal(instance.g.hideWasmHeader, false)
+})
 
 test('context supplies only selected theme fields and allowlisted valid colors', () => {
   const {instance, colors} = harness()

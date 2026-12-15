@@ -50,6 +50,13 @@ class WasmUIRouteConfig(_StrictWasmModel):
     entrypoint: StrictStr
     auth: Literal["public", "user", "admin"]
     path_params: dict[str, StrictStr] = Field(default_factory=dict)
+    hide_header: StrictBool = False
+
+    @model_validator(mode="after")
+    def validate_hide_header(self):
+        if self.hide_header and self.auth != "public":
+            raise ValueError("hide_header is only available on public UI routes.")
+        return self
 
 
 class WasmRouteOwnerContext(_StrictWasmModel):

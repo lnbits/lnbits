@@ -1,1 +1,5 @@
-{% extends "base.html" %}
+{% extends "base.html" %} {% block scripts %} {% if hide_header %}
+<script>
+  window.g.hideWasmHeader = true
+</script>
+{% endif %} {% endblock %}

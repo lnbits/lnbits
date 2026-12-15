@@ -54,6 +54,7 @@ window.g = Vue.reactive({
   user: null,
   wallet: null,
   isPublicPage: true,
+  hideWasmHeader: false,
   offline: !navigator.onLine,
   hasCamera: false,
   visibleDrawer: false,
