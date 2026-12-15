@@ -51,6 +51,7 @@ class WasmUIRouteConfig(_StrictWasmModel):
     auth: Literal["public", "user", "admin"]
     path_params: dict[str, StrictStr] = Field(default_factory=dict)
     hide_header: StrictBool = False
+    camera_preview: StrictBool = False
 
     @model_validator(mode="after")
     def validate_hide_header(self):

@@ -131,6 +131,7 @@
     }
     if (
       [
+        'ui.camera.preview',
         'wallet.list',
         'wallet.balance.read',
         'wallet.create_invoice_public',
@@ -163,6 +164,7 @@
       'wallet.balance.read',
       'extension.api.request',
       'http.request',
+      'ui.camera.preview',
       'ui.camera.scan_qr',
       'websocket',
       'websocket.publish',

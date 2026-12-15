@@ -401,6 +401,30 @@ entry in `config.json`. This gives the page the full viewport height.
 Only public routes can set `hide_header` to `true`. LNbits rejects that option
 on user and admin routes. Query parameters cannot override the manifest.
 
+For a live camera background, request `{"id": "ui.camera.preview"}` in
+`permissions` and set `"camera_preview": true` on each relevant UI route.
+Leave the overlay background transparent so the video is visible. After the
+admin grants the permission, LNbits shows **Start camera** once the frame
+loads and connects to the parent bridge. These events can occur in either
+order. The viewer must click the button each time and allow camera access
+in the browser. Use HTTPS or localhost.
+
+Pages that already send `lnbits-extension:connect` need no extra script.
+For a static overlay without a bridge client, include this handshake helper
+in the entrypoint, replacing `demo` with the extension ID.
+
+```html
+<script defer src="/ext-assets/demo/_lnbits/camera-preview.js"></script>
+```
+
+Frame URLs are single-use. After a frame reload, reopen the LNbits page to
+obtain a fresh URL and start a new preview.
+
+LNbits displays the video locally behind the iframe. The extension cannot
+start the camera, read frames or receive a stream. The preview requests no
+audio and stops on **Stop camera**, page exit, frame reload or a fullscreen
+change. QR scanning uses a separate permission.
+
 The iframe has `sandbox allow-scripts allow-pointer-lock`, without
 `allow-same-origin`, `allow-forms`, or `allow-popups`. Its CSP permits scripts and
 styles only from the extension asset prefix, forbids inline scripts and

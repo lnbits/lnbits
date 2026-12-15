@@ -14,6 +14,7 @@ _EXTENSION_API_METHOD_ATTR = "__lnbits_extension_api_method__"
 _EXTENSION_RUNTIME_PERMISSION_IDS = {
     "scheduler.user",
     "scheduler.extension",
+    "ui.camera.preview",
     "ui.camera.scan_qr",
     "ui.storage.local",
     "wallet.pay_invoice",
