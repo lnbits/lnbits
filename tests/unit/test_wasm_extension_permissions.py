@@ -236,6 +236,111 @@ def test_validate_wasm_permissions_rejects_broader_policy_grant():
         )
 
 
+@pytest.mark.parametrize(
+    "host",
+    [
+        "http://hooks.example.com",
+        "https://*.example.com",
+        "https://user:password@hooks.example.com",
+        "https://hooks.example.com/path",
+        "https://hooks.example.com?key=value",
+        "https://hooks.example.com#section",
+        "https://hooks.example.com?",
+        "https://hooks.example.com#",
+        "https://hooks.example.com/../",
+        "https://hooks.example.com:",
+        "https://hooks.example.com:\t443",
+        "https://-bad.example.com",
+        "https://bad-.example.com",
+        "https://foo..example.com",
+        "https://localhost",
+        "https://hooks.local",
+        "https://127.0.0.1",
+        "https://[::1]",
+        "https://[2606:4700:4700::1111%zone]",
+        "https://hooks.example.com:65536",
+        "https://hooks.example.com:0",
+        "https://[bad::ip",
+        "",
+        None,
+    ],
+)
+def test_admin_http_grant_requires_an_https_origin(host):
+    with pytest.raises(ValueError, match="HTTPS origin"):
+        validate_wasm_extension_permissions(
+            make_installable_extension("demoext"),
+            [ExtensionPermission(id="http.request", policies=[{"host": host}])],
+            _wasm_config("demoext", [{"id": "http.request"}]),
+            allow_admin_policy_overrides=True,
+        )
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "https://HOOKS.example.com:443/",
+        "https://hooks.example.com:8443",
+        "https://8.8.8.8",
+        "https://[2606:4700:4700::1111]:8443",
+    ],
+)
+def test_admin_http_grant_accepts_public_origins(host):
+    grants = [ExtensionPermission(id="http.request", policies=[{"host": host}])]
+    assert (
+        validate_wasm_extension_permissions(
+            make_installable_extension("demoext"),
+            grants,
+            _wasm_config("demoext", [{"id": "http.request"}]),
+            allow_admin_policy_overrides=True,
+        )
+        == grants
+    )
+
+
+def test_http_request_for_any_destination_requires_explicit_admin_approval():
+    ext = make_installable_extension("demoext")
+    hosts = [{"host": "https://api.example.com"}]
+    limited = ExtensionPermission(id="http.request", policies=hosts)
+    broad = ExtensionPermission(id="http.request", policies=hosts, allow_any_https=True)
+    config = _wasm_config(ext.id, [broad.model_dump()])
+
+    with pytest.raises(ValueError, match="requires admin approval"):
+        validate_wasm_extension_permissions(ext, [broad], config)
+    for grant in (limited, broad):
+        assert validate_wasm_extension_permissions(
+            ext, [grant], config, allow_admin_policy_overrides=True
+        ) == [grant]
+    assert config["permissions"][0]["allow_any_https"] is True
+    assert "allow_any_https" not in limited.model_dump()
+
+
+def test_allow_any_https_requires_a_boolean_on_the_http_permission():
+    with pytest.raises(ValueError, match="http.request"):
+        ExtensionPermission(id="wallet.read", allow_any_https=True)
+    for value in (1, "true", "false", None):
+        with pytest.raises(ValueError, match="allow_any_https"):
+            ExtensionPermission.model_validate(
+                {"id": "http.request", "allow_any_https": value}
+            )
+
+
+@pytest.mark.parametrize("allow_any", [False, True])
+def test_admin_http_grant_still_requires_manifest_permission(allow_any):
+    with pytest.raises(ValueError, match="unrequested permissions"):
+        validate_wasm_extension_permissions(
+            make_installable_extension("demoext"),
+            [
+                ExtensionPermission(
+                    id="http.request",
+                    policies=["https://example.com"],
+                    allow_any_https=allow_any,
+                )
+            ],
+            _wasm_config("demoext", [{"id": "utils.basic"}]),
+            allow_admin_policy_overrides=True,
+        )
+
+
 def test_validate_wasm_permissions_stores_narrower_policy_grant():
     ext_info = make_installable_extension("demoext")
     extension_config = _wasm_config(

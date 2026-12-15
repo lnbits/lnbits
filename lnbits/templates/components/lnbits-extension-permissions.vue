@@ -225,18 +225,58 @@
             ></q-badge>
           </div>
         </div>
-        <div v-if="permission.httpHosts.length" class="q-mt-sm">
+        <div v-if="permission.id === 'http.request'" class="q-mt-sm">
+          <q-checkbox
+            v-if="editableHttpHosts || permission.allowAnyHttps"
+            dense
+            class="q-mb-sm"
+            :disable="!editableHttpHosts"
+            :model-value="permission.allowAnyHttps"
+            :label="$t('extension_permission_http_allow_any')"
+            @update:model-value="setAllowAnyHttps"
+          ></q-checkbox>
           <div
             class="text-caption text-grey"
-            v-text="$t('extension_permission_http_request_hosts')"
+            v-text="
+              $t(
+                permission.allowAnyHttps
+                  ? 'extension_permission_http_inactive_hosts'
+                  : 'extension_permission_http_request_hosts'
+              )
+            "
           ></div>
-          <ul class="q-my-sm q-pl-md">
-            <li
-              v-for="host of permission.httpHosts"
-              :key="host"
-              v-text="host"
-            ></li>
+          <ul
+            class="q-my-sm q-pl-md"
+            :class="{disabled: permission.allowAnyHttps}"
+          >
+            <li v-for="host of permission.httpHosts" :key="host">
+              <span class="text-wrap" v-text="host"></span>
+              <q-btn
+                v-if="editableHttpHosts"
+                flat
+                round
+                dense
+                size="sm"
+                color="negative"
+                icon="close"
+                :disable="permission.allowAnyHttps"
+                :aria-label="
+                  $t('extension_permission_http_remove_host', {host})
+                "
+                @click="removeHttpHost(host)"
+              ></q-btn>
+            </li>
           </ul>
+          <q-btn
+            v-if="editableHttpHosts"
+            :disable="permission.allowAnyHttps"
+            flat
+            dense
+            color="primary"
+            icon="add"
+            :label="$t('extension_permission_http_add_host')"
+            @click="addHttpHost"
+          ></q-btn>
         </div>
       </div>
     </q-expansion-item>

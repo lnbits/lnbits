@@ -108,6 +108,12 @@
         : mediumRisk(translateFn)
     }
     if (
+      permission.id === 'http.request' &&
+      permission.allow_any_https === true
+    ) {
+      return highRisk(translateFn, 'extension_permission_http_any_warning')
+    }
+    if (
       ['http.request', 'websocket.connect', 'websocket.listen'].includes(
         permission.id
       )
@@ -200,9 +206,37 @@
   function httpRequestPermissionHosts(permission) {
     const hosts = permission.policies
     if (!Array.isArray(hosts)) return []
-    return hosts
-      .map(host => (typeof host === 'string' ? host : host?.host || ''))
-      .filter(host => typeof host === 'string' && host)
+    return [...new Set(hosts.map(httpPolicyHost).filter(Boolean))]
+  }
+
+  function httpPolicyHost(policy) {
+    const host = typeof policy === 'string' ? policy : policy?.host
+    if (typeof host !== 'string') return null
+    // Legacy paths grant the whole origin. Keep unparseable entries visible.
+    return httpsOrigin(host, true) || host
+  }
+
+  function httpsOrigin(value, allowPath = false) {
+    const input = value?.trim().toLowerCase()
+    // URL would repair a missing authority by treating the path as a host.
+    if (!input?.startsWith('https://') || input.startsWith('https:///'))
+      return null
+    try {
+      const url = new URL(input)
+      const origin = input.endsWith('/') ? input.slice(0, -1) : input
+      if (
+        url.username ||
+        url.password ||
+        url.port === '0' ||
+        url.hostname.includes('*') ||
+        (!allowPath && origin !== url.origin && origin !== url.origin + ':443')
+      ) {
+        return null
+      }
+      return url.origin
+    } catch {
+      return null
+    }
   }
 
   function publicInvoicePolicies(permission) {
@@ -328,6 +362,7 @@
     }
 
     if (permission.id === 'http.request') {
+      item.allowAnyHttps = permission.allow_any_https === true
       item.httpHosts = httpRequestPermissionHosts(permission)
     }
 
@@ -457,12 +492,19 @@
         type: Boolean,
         default: false
       },
+      editableHttpHosts: {
+        type: Boolean,
+        default: false
+      },
       maxMessagesPerSecondLimit: {
         type: Number,
         default: 100
       }
     },
     computed: {
+      httpPermission() {
+        return this.permissions.find(item => item.id === 'http.request')
+      },
       displayItems() {
         return window.LNbitsExtensionPermissions.displayItems({
           permissions: this.permissions,
@@ -472,6 +514,49 @@
       }
     },
     methods: {
+      setAllowAnyHttps(enabled) {
+        if (!this.editableHttpHosts || !this.httpPermission) return
+        this.httpPermission.allow_any_https = enabled === true
+      },
+      canEditHttpHostList(permission) {
+        return (
+          this.editableHttpHosts &&
+          !!permission &&
+          permission === this.httpPermission &&
+          !permission.allow_any_https
+        )
+      },
+      addHttpHost() {
+        const permission = this.httpPermission
+        if (!this.canEditHttpHostList(permission)) return
+        const hosts = httpRequestPermissionHosts(permission)
+        Quasar.Dialog.create({
+          title: this.$t('extension_permission_http_add_host'),
+          message: this.$t('extension_permission_http_origin_hint'),
+          prompt: {
+            model: '',
+            type: 'url',
+            placeholder: 'https://api.example.com',
+            isValid: value => {
+              const origin = httpsOrigin(value)
+              return !!origin && !hosts.includes(origin)
+            }
+          },
+          cancel: true
+        }).onOk(value => {
+          if (!this.canEditHttpHostList(permission)) return
+          const host = httpsOrigin(value)
+          if (!host || hosts.includes(host)) return
+          permission.policies = [...(permission.policies || []), {host}]
+        })
+      },
+      removeHttpHost(host) {
+        const permission = this.httpPermission
+        if (!this.canEditHttpHostList(permission)) return
+        permission.policies = permission.policies.filter(
+          policy => httpPolicyHost(policy) !== host
+        )
+      },
       publicInvoicePolicySentence(policy) {
         return `Invoices will be created using ${policy.walletField} from ${policy.table}.`
       },

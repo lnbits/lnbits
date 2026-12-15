@@ -968,6 +968,26 @@ rejected; redirects are not followed and proxy environment variables are not
 inherited. The body is text, limited to 65,536 UTF-8 bytes. Cookie and transport
 headers are filtered. There is no arbitrary guest socket or browser fetch access.
 
+An extension must declare `http.request` to use outbound HTTPS. During installation
+or under **Extensions → Installed → Manage → Extension Permissions**, an admin
+can expand **Connect to external websites** and add or remove HTTPS origins.
+Each origin grants access to every path on that host and port for the whole
+extension. For example, enter `https://hooks.example.org:8443` and configure the
+webhook path separately in the extension. Never put tokens in the grant.
+
+The host list applies by default. An empty list denies all outbound HTTP requests.
+An admin can check **Allow any public HTTPS destination** to let the extension
+send data to any public HTTPS server, on any port, for all users. The saved hosts
+remain visible but inactive. Unchecking the box restores the list. The network
+restrictions above still apply, including DNS and private address checks.
+
+An extension can request this access with
+`{"id": "http.request", "allow_any_https": true}` in its manifest permissions.
+It can also include `policies` with individual hosts. The installation dialog
+shows the request and leaves the box unchecked. The admin must explicitly
+enable it. Changes apply to new invocations and leave the packaged manifest
+unchanged. Automatic updates require matching hosts and access settings.
+
 `extension.api.request` can call approved target-extension APIs using the logged-in
 account's token. The target must be installed, active, and enabled for that user.
 Its URL construction targets the extension's `/api/` routes; it is not a generic

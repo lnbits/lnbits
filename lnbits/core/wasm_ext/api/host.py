@@ -104,7 +104,9 @@ class ExtensionHostAPI:
         runtime_limits: dict[str, int] | None = None,
     ) -> None:
         self.extension_id = extension_id
-        self.permissions, self.permission_policies = self._permission_data(permissions)
+        self.permissions, self.permission_policies, self.allow_any_https = (
+            self._permission_data(permissions)
+        )
         if context == "websocket-handshake":
             # An unauthenticated peer may only trigger a read of admission state.
             self.permissions.intersection_update({"ext.storage.read"})
@@ -1050,6 +1052,7 @@ class ExtensionHostAPI:
             self.extension_id,
             policies,
             request,
+            allow_any_https=self.allow_any_https,
             timeout_ms=self.runtime_limits.get("wasm_runtime_http_timeout_ms"),
             max_response_bytes=self.runtime_limits.get(
                 "wasm_runtime_max_http_response_bytes"
@@ -1125,9 +1128,10 @@ class ExtensionHostAPI:
     @staticmethod
     def _permission_data(
         permissions: Iterable[Any],
-    ) -> tuple[set[str], dict[str, list[Any]]]:
+    ) -> tuple[set[str], dict[str, list[Any]], bool]:
         permission_ids: set[str] = set()
         policies: dict[str, list[Any]] = {}
+        allow_any_https = False
 
         for permission in permissions:
             if isinstance(permission, str):
@@ -1146,10 +1150,16 @@ class ExtensionHostAPI:
             if not permission_id:
                 continue
             permission_ids.add(permission_id)
+            if permission_id == "http.request":
+                allow_any_https = (
+                    permission.get("allow_any_https")
+                    if isinstance(permission, Mapping)
+                    else getattr(permission, "allow_any_https", False)
+                ) is True
             if isinstance(permission_policies, list):
                 policies[permission_id] = permission_policies
 
-        return permission_ids, policies
+        return permission_ids, policies, allow_any_https
 
     async def _current_user_id(self) -> str | None:
         from lnbits.core.crud.extensions import get_wasm_invocation

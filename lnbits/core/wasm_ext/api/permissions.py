@@ -107,6 +107,15 @@ def validate_wasm_extension_permissions(
     effective_permissions: list[ExtensionPermission] = []
     for permission_id, granted_permission in granted_by_id.items():
         requested_permission = requested_by_id[permission_id]
+        if (
+            granted_permission.allow_any_https
+            and not allow_admin_policy_overrides
+            and not any(
+                p.id == permission_id and p.allow_any_https
+                for p in ext_info.permissions
+            )
+        ):
+            raise ValueError("Access to any HTTPS destination requires admin approval.")
         if not _permission_grant_is_subset(
             requested_permission,
             granted_permission,
@@ -118,7 +127,10 @@ def validate_wasm_extension_permissions(
             )
         effective_permissions.append(
             requested_permission.model_copy(
-                update={"policies": granted_permission.policies}
+                update={
+                    "policies": granted_permission.policies,
+                    "allow_any_https": granted_permission.allow_any_https,
+                }
             )
         )
 
@@ -157,6 +169,9 @@ def _permission_grant_is_subset(
     if requested.id != granted.id:
         return False
     if requested.id not in _POLICY_AWARE_PERMISSION_IDS:
+        return True
+    if requested.id == "http.request" and allow_admin_policy_overrides:
+        _validate_added_http_origins(requested.policies, granted.policies)
         return True
     if requested.id == "ext.storage.append_public":
         return _public_storage_append_grant_is_subset(
@@ -227,6 +242,23 @@ def _validate_requested_permission_policies(
 
 def _policy_list(policies: list[Any] | None) -> list[Any]:
     return policies if isinstance(policies, list) else []
+
+
+def _validate_added_http_origins(
+    requested_policies: list[Any] | None, granted_policies: list[Any] | None
+) -> None:
+    # Existing manifests can contain URLs with paths. For new grants, require
+    # bare origins so a path cannot be mistaken for an access restriction.
+    for policy in granted_policies or []:
+        if policy in (requested_policies or []):
+            continue
+        host = policy.get("host") if isinstance(policy, dict) else policy
+        if not isinstance(host, str):
+            raise ValueError("Additional HTTP hosts must be HTTPS origins.")
+        try:
+            _request_origin(host, origin_only=True)
+        except (ValueError, PermissionError) as exc:
+            raise ValueError("Enter a public HTTPS origin without a path.") from exc
 
 
 def _http_request_grant_is_subset(

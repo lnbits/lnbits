@@ -763,6 +763,16 @@ window.localisation.en = {
   extension_permission_access_write: 'Write',
   extension_permission_http_request: 'Connect to external websites',
   extension_permission_http_request_hosts: 'Allowed hosts',
+  extension_permission_http_allow_any: 'Allow any public HTTPS destination',
+  extension_permission_http_any_requested:
+    'This extension requests access to any public HTTPS destination. Open “Connect to external websites” to review this request.',
+  extension_permission_http_any_warning:
+    'This extension can send data to any public HTTPS server. This setting applies to all users.',
+  extension_permission_http_inactive_hosts: 'Saved hosts (list inactive)',
+  extension_permission_http_add_host: 'Add HTTPS host',
+  extension_permission_http_remove_host: 'Remove {host}',
+  extension_permission_http_origin_hint:
+    'Enter an HTTPS origin with an optional port. This grants the extension access to every path on that host and port for all users. Leave out paths, credentials and query strings.',
   extension_permission_notifications_send_user_notification:
     'Send you notifications by email, Nostr or Telegram',
   extension_permission_utils_basic: 'Use basic LNbits utilities',

@@ -39,6 +39,7 @@ window.PageExtensions = {
       extensionPermissionMaxMessagesPerSecondLimit:
         EXTENSION_PERMISSION_MAX_MESSAGES_PER_SECOND_LIMIT,
       managedExtensionPermissions: {
+        loadedExtensionId: null,
         loading: false,
         extensionPermissions: [],
         userPermissions: {},
@@ -496,6 +497,7 @@ window.PageExtensions = {
     },
     resetManagedExtensionPermissions() {
       this.managedExtensionPermissions = {
+        loadedExtensionId: null,
         loading: false,
         extensionPermissions: [],
         userPermissions: {},
@@ -504,25 +506,44 @@ window.PageExtensions = {
         deletingKey: ''
       }
     },
+    isCurrentPermissionEditor(editor, extensionId) {
+      return (
+        !!extensionId &&
+        this.showManageExtensionDialog &&
+        this.selectedExtension?.id === extensionId &&
+        this.managedExtensionPermissions === editor
+      )
+    },
     async loadManagedExtensionPermissions(extension = this.selectedExtension) {
-      if (!this.canManageExtensionPermissions(extension)) return
-      this.managedExtensionPermissions.loading = true
+      const editor = this.managedExtensionPermissions
+      const extensionId = extension?.id
+      if (
+        !this.canManageExtensionPermissions(extension) ||
+        !this.isCurrentPermissionEditor(editor, extensionId) ||
+        editor.loading
+      )
+        return
+      editor.loading = true
       try {
         const {data} = await LNbits.api.request(
           'GET',
-          `/api/v1/extension/${extension.id}/permissions`
+          `/api/v1/extension/${extensionId}/permissions`
         )
-        this.managedExtensionPermissions.extensionPermissions =
-          this.cloneEditableExtensionPermissions(
-            data.extension_permissions || []
-          )
-        this.managedExtensionPermissions.userPermissions =
-          this.cloneUserPermissions(data.user_permissions || {})
+        if (!this.isCurrentPermissionEditor(editor, extensionId)) return
+        editor.extensionPermissions = this.cloneEditableExtensionPermissions(
+          data.extension_permissions || []
+        )
+        editor.userPermissions = this.cloneUserPermissions(
+          data.user_permissions || {}
+        )
+        editor.loadedExtensionId = extensionId
       } catch (error) {
+        if (!this.isCurrentPermissionEditor(editor, extensionId)) return
         console.warn(error)
         LNbits.utils.notifyApiError(error)
       } finally {
-        this.managedExtensionPermissions.loading = false
+        if (this.isCurrentPermissionEditor(editor, extensionId))
+          editor.loading = false
       }
     },
     cloneEditableExtensionPermissions(permissions) {
@@ -645,36 +666,50 @@ window.PageExtensions = {
           (permission?.id === 'ext.storage.append_public' &&
             Array.isArray(permission.policies) &&
             permission.policies.length > 0) ||
-          ['websocket.publish', 'scheduler.user'].includes(permission?.id)
+          ['http.request', 'websocket.publish', 'scheduler.user'].includes(
+            permission?.id
+          )
       )
     },
     async saveManagedExtensionPermissions() {
-      const permissions = this.managedExtensionPermissions.extensionPermissions
+      const editor = this.managedExtensionPermissions
+      const extensionId = editor.loadedExtensionId
+      if (
+        this.g.user.admin !== true ||
+        !this.canManageExtensionPermissions() ||
+        !this.isCurrentPermissionEditor(editor, extensionId) ||
+        editor.loading ||
+        editor.savingExtensionPermissions
+      )
+        return
+      const permissions = editor.extensionPermissions
       if (!this.validateExtensionPermissionLimits(permissions)) return
 
-      this.managedExtensionPermissions.savingExtensionPermissions = true
+      editor.savingExtensionPermissions = true
       try {
         const {data} = await LNbits.api.request(
           'PUT',
-          `/api/v1/extension/${this.selectedExtension.id}/permissions`,
+          `/api/v1/extension/${extensionId}/permissions`,
           this.g.user.wallets[0].adminkey,
           {
             permissions: this.cloneEditableExtensionPermissions(permissions)
           }
         )
-        this.managedExtensionPermissions.extensionPermissions =
-          this.cloneEditableExtensionPermissions(
-            data.extension_permissions || []
-          )
+        if (!this.isCurrentPermissionEditor(editor, extensionId)) return
+        editor.extensionPermissions = this.cloneEditableExtensionPermissions(
+          data.extension_permissions || []
+        )
         Quasar.Notify.create({
           type: 'positive',
           message: 'Permission updated.'
         })
       } catch (error) {
+        if (!this.isCurrentPermissionEditor(editor, extensionId)) return
         console.warn(error)
         LNbits.utils.notifyApiError(error)
       } finally {
-        this.managedExtensionPermissions.savingExtensionPermissions = false
+        if (this.isCurrentPermissionEditor(editor, extensionId))
+          editor.savingExtensionPermissions = false
       }
     },
     cloneUserPermissions(userPermissions) {
@@ -1085,6 +1120,8 @@ window.PageExtensions = {
       })
     },
     async saveUserPermissionGrant(row) {
+      const editor = this.managedExtensionPermissions
+      const extensionId = editor.loadedExtensionId
       if (!this.isBackgroundPaymentPermission(row)) return
       const payload = this.userPermissionGrantPayload(row)
       if (!payload.max_amount) {
@@ -1101,47 +1138,57 @@ window.PageExtensions = {
         return
       }
 
-      this.managedExtensionPermissions.savingKey = row.key
+      if (!this.isCurrentPermissionEditor(editor, extensionId)) return
+      editor.savingKey = row.key
       try {
         await LNbits.api.request(
           'POST',
-          `/api/v1/extension/${this.selectedExtension.id}/permissions/background-payment`,
+          `/api/v1/extension/${extensionId}/permissions/background-payment`,
           null,
           payload
         )
+        if (!this.isCurrentPermissionEditor(editor, extensionId)) return
         Quasar.Notify.create({
           type: 'positive',
           message: 'Permission updated.'
         })
         await this.loadManagedExtensionPermissions()
       } catch (error) {
+        if (!this.isCurrentPermissionEditor(editor, extensionId)) return
         console.warn(error)
         LNbits.utils.notifyApiError(error)
       } finally {
-        this.managedExtensionPermissions.savingKey = ''
+        if (this.isCurrentPermissionEditor(editor, extensionId))
+          editor.savingKey = ''
       }
     },
     deleteUserPermissionGrant(row) {
+      const editor = this.managedExtensionPermissions
+      const extensionId = editor.loadedExtensionId
       LNbits.utils
         .confirmDialog('Remove this permission grant?')
         .onOk(async () => {
-          this.managedExtensionPermissions.deletingKey = row.key
+          if (!this.isCurrentPermissionEditor(editor, extensionId)) return
+          editor.deletingKey = row.key
           try {
             const grantId = encodeURIComponent(row.grantId)
             await LNbits.api.request(
               'DELETE',
-              `/api/v1/extension/${this.selectedExtension.id}/permissions/user/${grantId}`
+              `/api/v1/extension/${extensionId}/permissions/user/${grantId}`
             )
+            if (!this.isCurrentPermissionEditor(editor, extensionId)) return
             Quasar.Notify.create({
               type: 'positive',
               message: 'Permission removed.'
             })
             await this.loadManagedExtensionPermissions()
           } catch (error) {
+            if (!this.isCurrentPermissionEditor(editor, extensionId)) return
             console.warn(error)
             LNbits.utils.notifyApiError(error)
           } finally {
-            this.managedExtensionPermissions.deletingKey = ''
+            if (this.isCurrentPermissionEditor(editor, extensionId))
+              editor.deletingKey = ''
           }
         })
     },
@@ -1201,9 +1248,15 @@ window.PageExtensions = {
     confirmExtensionPermissions(permissions) {
       return new Promise(resolve => {
         this.selectedRelease = null
+        const draft = this.cloneEditableExtensionPermissions(permissions)
+        const http = draft.find(permission => permission.id === 'http.request')
+        // A manifest can request access, but only the admin can check the box.
+        const requestsAnyHttps = http?.allow_any_https === true
+        if (http) http.allow_any_https = false
         this.permissionGrant = {
           show: true,
-          permissions: this.cloneEditableExtensionPermissions(permissions),
+          permissions: draft,
+          requestsAnyHttps,
           resolve
         }
         this.showManageExtensionDialog = true

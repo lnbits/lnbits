@@ -17,7 +17,15 @@ from uuid import uuid4
 import httpx
 from loguru import logger
 from packaging.version import InvalidVersion, Version
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictStr,
+    ValidationInfo,
+    field_validator,
+)
 
 from lnbits.helpers import (
     download_url_async,
@@ -106,8 +114,16 @@ class ExtensionPermission(BaseModel):
     id: StrictStr
     description: StrictStr | None = None
     policies: list[Any] | None = None
+    allow_any_https: StrictBool = Field(default=False, exclude_if=lambda v: not v)
 
     model_config = ConfigDict(extra="ignore")
+
+    @field_validator("allow_any_https")
+    @classmethod
+    def validate_allow_any_https(cls, value: bool, info: ValidationInfo) -> bool:
+        if value and info.data.get("id") != "http.request":
+            raise ValueError("Only http.request can allow any HTTPS destination.")
+        return value
 
     @staticmethod
     def list_from_config(config_json: Mapping[str, Any]) -> list[ExtensionPermission]:
