@@ -46,121 +46,145 @@ test('exports reject paths, executable formats, malformed rows and oversized pay
     assert.throws(() => instance.csvDocument({...base, rows}))
 })
 
-test('invoice printing only accepts bounded structured text and tables', () => {
-  const instance = harness(),
-    base = {
-      title: 'Invoice',
-      lines: ['<script>text</script>'],
-      columns: ['Item'],
-      rows: [['<img src=x onerror=alert(1)>']]
+test('printing requires nonempty HTML of at most 1 MiB in UTF-8', () => {
+  const instance = harness()
+  const html = 'é'.repeat(524288)
+  assert.equal(instance.printDocument({html}), html)
+  for (const payload of [
+    {title: 'Invoice', lines: [], columns: ['Item'], rows: []},
+    {title: 'Menu', labels: [{qr: 'LNURL'}]},
+    {html: 42},
+    {html: '   '},
+    {html: html + 'x'}
+  ])
+    assert.throws(
+      () => instance.printDocument(payload),
+      /Invalid print document/
+    )
+})
+
+test('cancelled or stale print prompts never parse HTML or create a frame', async () => {
+  const instance = harness()
+  instance.loadId = 1
+  for (const approve of [false, true]) {
+    instance.confirmDocumentAction = async prompt => {
+      assert.equal(prompt, 'Print document?')
+      if (approve) instance.loadId++
+      return approve
     }
-  const result = instance.printDocument(base)
-  assert.equal(result.lines[0], '<script>text</script>')
-  assert.throws(() =>
-    instance.printDocument({...base, lines: [{html: 'unsafe'}]})
-  )
-  assert.throws(() => instance.printDocument({...base, title: 'x'.repeat(201)}))
-  assert.throws(() => instance.printDocument({title: 'Invoice', lines: []}))
-})
-
-test('QR labels can be printed alone or alongside invoice text and a table', () => {
-  const instance = harness()
-  const label = {
-    title: 'Coffee',
-    qr: 'lightning:LNURL1ABC',
-    caption: '2,000 sats'
-  }
-  const sheet = {title: 'Menu', labels: [label]}
-  const result = instance.printDocument(sheet)
-  assert.equal(result.labels[0].qr, label.qr)
-  assert.equal(result.labels[0].title, label.title)
-  assert.equal(result.labels[0].caption, label.caption)
-  const invoice = instance.printDocument({
-    ...sheet,
-    lines: ['Invoice #123'],
-    columns: ['Quantity'],
-    rows: [[2]]
-  })
-  assert.equal(invoice.lines[0], 'Invoice #123')
-  assert.equal(invoice.rows[0][0], '2')
-  assert.equal(invoice.labels[0].qr, label.qr)
-  assert.throws(() => instance.printDocument({...sheet, rows: [[2]]}))
-  assert.throws(() => instance.printDocument({...sheet, lines: [false]}))
-})
-
-test('QR label count, text and UTF-8 payload sizes are bounded before confirmation', () => {
-  const instance = harness()
-  const print = labels => instance.printDocument({title: 'Menu', labels})
-  const label = {qr: 'é'.repeat(512)}
-  assert.equal(print(Array(50).fill(label)).labels.length, 50)
-  for (const labels of [
-    null,
-    {},
-    [],
-    [null],
-    Array(1),
-    Array(51).fill(label),
-    [{}],
-    [{qr: 1}],
-    [{qr: '  '}],
-    [{qr: label.qr + 'x'}],
-    [{qr: 'ok', title: 'x'.repeat(201)}],
-    [{qr: 'ok', caption: 'x'.repeat(201)}],
-    [{qr: 'ok', title: {html: '<b>unsafe</b>'}}],
-    [{qr: 'ok', caption: ['no']}]
-  ]) {
-    assert.throws(() => print(labels), /Invalid QR label/)
+    const result = await instance.printExtensionDocument({
+      html: '<b>Receipt</b>'
+    })
+    assert.equal(result.cancelled, true)
   }
 })
 
-test('cancelled QR printing does not create a frame or generate a code', async () => {
-  const instance = harness()
-  instance.confirmDocumentAction = async prompt => {
-    assert.match(prompt, /QR label/)
-    return false
-  }
-  const result = await instance.printExtensionDocument({
-    title: 'Menu',
-    labels: [{qr: 'lightning:LNURL1ABC'}]
-  })
-  assert.equal(result.cancelled, true)
-})
-
-test('approved printing passes only the QR value to the parent renderer', async () => {
+test('printing waits for images and discards a stale or failed document', async () => {
   const calls = []
   const frame = {
     style: {},
     setAttribute() {},
     contentDocument: {
+      createElement: () => ({}),
+      head: {appendChild() {}},
       body: {appendChild() {}},
-      createElement: () => ({style: {}, appendChild() {}})
+      images: [{decode: async () => calls.push('decode')}]
     },
     contentWindow: {focus() {}, print: () => calls.push('print')},
     remove: () => calls.push('remove')
   }
   const instance = harness({
     window: {setTimeout: callback => callback()},
-    document: {createElement: () => frame, body: {appendChild() {}}},
-    QrcodeVue: {QrcodeSvg: 'svg'},
-    Vue: {
-      h: (type, props) => ({type, props}),
-      render: ({type, props}) => {
-        assert.equal(type, 'svg')
-        assert.equal(props.imageSettings, undefined)
-        calls.push(props.value)
+    document: {createElement: () => frame, body: {appendChild() {}}}
+  })
+  instance.loadId = 1
+  instance.confirmDocumentAction = async () => true
+  instance.sanitizePrintHtml = () => ({querySelector: () => null})
+  const print = () => instance.printExtensionDocument({html: '<p>Receipt</p>'})
+  await print()
+  frame.contentDocument.images[0].decode = async () => instance.loadId++
+  assert.equal((await print()).cancelled, true)
+  frame.contentDocument.images[0].decode = async () => {
+    throw Error('bad image')
+  }
+  await assert.rejects(print(), /bad image/)
+  assert.deepEqual(calls, ['decode', 'print', 'remove', 'remove', 'remove'])
+})
+
+test('print sanitizer preserves layout and embedded images without loading remote content', async t => {
+  const {chromium} = require('playwright')
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  const requests = []
+  await page.route('**/*', route => {
+    requests.push(route.request().url())
+    return route.abort()
+  })
+  await page.addScriptTag({path: 'lnbits/static/vendor/purify.js'})
+  await page.addScriptTag({
+    path: 'lnbits/static/js/wasm-extension-component.js'
+  })
+  const result = await page.evaluate(async () => {
+    const instance = {
+      ...window.WasmExtensionComponent.methods,
+      bridge: {extensionId: 'demo'},
+      confirmDocumentAction: async () => true
+    }
+    const png = document.createElement('canvas').toDataURL()
+    const url = 'https://example.invalid/blocked'
+    const rejected = []
+    for (const html of [
+      '<script>bad()</script>',
+      `<img src="${url}">`,
+      '<img src="data:image/svg+xml;base64,AAAA">',
+      `<img src="${png}">`.repeat(51)
+    ]) {
+      try {
+        instance.sanitizePrintHtml(html)
+      } catch {
+        rejected.push(html)
       }
     }
+    const append = document.body.appendChild.bind(document.body)
+    let preview
+    document.body.appendChild = frame => {
+      append(frame)
+      frame.contentWindow.print = () => {
+        const doc = frame.contentDocument
+        preview = {
+          sandbox: frame.getAttribute('sandbox'),
+          policy: doc.querySelector('meta').content,
+          tags: Array.from(doc.body.querySelectorAll('*'), el => el.tagName),
+          text: doc.querySelector('td').textContent,
+          style: doc.querySelector('td').style.cssText,
+          image: doc.images[0].getAttributeNames(),
+          imageWidth: doc.images[0].naturalWidth
+        }
+      }
+      return frame
+    }
+    await instance.printExtensionDocument({
+      html: `<style>@import "${url}";</style><script>bad()</script>
+        <meta http-equiv="refresh" content="0;url=${url}"><base href="${url}">
+        <iframe src="${url}"></iframe><form action="${url}"><input></form>
+        <svg><image href="${url}"/></svg><a href="${url}"></a>
+        <table><tr><td style="text-align:right;break-inside:avoid;background-image:url(${url});--bad:url(${url})">A &amp; B</td></tr></table>
+        <img src="${png}" srcset="${url}" onload="bad()">`
+    })
+    return {rejected: rejected.length, ...preview}
   })
-  instance.confirmDocumentAction = async () => {
-    calls.push('confirm')
-    return true
-  }
-  const qr = 'https://example.com/product'
-  await instance.printExtensionDocument({
-    title: 'Menu',
-    labels: [{qr, imageSettings: {src: qr}}, {qr: 'second'}]
-  })
-  assert.deepEqual(calls, ['confirm', qr, 'second', 'print', 'remove'])
+  assert.equal(result.rejected, 4)
+  assert.equal(result.sandbox, 'allow-same-origin allow-modals')
+  assert.match(result.policy, /default-src 'none'/)
+  assert.deepEqual(result.tags, ['TABLE', 'TBODY', 'TR', 'TD', 'IMG'])
+  assert.deepEqual(result.image, ['src'])
+  assert.ok(result.imageWidth > 0)
+  assert.equal(result.text, 'A & B')
+  assert.match(result.style, /text-align: right/)
+  assert.match(result.style, /break-inside: avoid/)
+  assert.doesNotMatch(result.style, /url|--bad/)
+  assert.deepEqual(requests, [])
 })
 
 test('bridge dispatch sends errors for invalid exports before triggering a browser action', async () => {
