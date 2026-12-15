@@ -734,6 +734,24 @@ stored operation ID. Treat a lost response the same way. Retrying
 `storage.append_public` can create a duplicate because each call generates
 a new row ID.
 
+> **Transactions guarantee atomicity, but do not automatically guarantee
+> idempotency.**
+>
+> Atomicity means all writes in one attempt succeed or fail together.
+> Idempotency means retries have the same effect as a single attempt.
+>
+> When an operation can be retried, generate a unique operation ID before
+> the first attempt and reuse it across retries. Operation IDs must be unique
+> across storage owners because row IDs are table-wide primary keys.
+>
+> Inside the transaction, check whether the operation has already been
+> processed. If it has, validate that the request matches and return the
+> previously stored result.
+>
+> Remember that `storage.set()` performs an upsert. Writing the same
+> operation ID twice can overwrite the original record while applying
+> other changes twice.
+
 #### Rust example — claim a single-use withdrawal
 
 With the WIT above, `wit-bindgen` imports take borrowed records. This example
@@ -792,22 +810,64 @@ bindings use `storageStartTransaction()`, `storageSet({table, dataJson, txId})`
 and `storageCommitTransaction({txId})`. Serialize rows for those raw bindings.
 
 ```ts
-const tx = await storage.startTransaction()
-const {dataJson} = await storage.get({table: 'items', id: sku, ...tx})
-const item = dataJson && JSON.parse(dataJson)
-if (!item || item.stock < 1) {
-  await storage.rollbackTransaction(tx)
-  return
+async function sellOne(sku: string, operationId: string) {
+  const tx = await storage.startTransaction()
+
+  // Check whether this operation was already processed.
+  const prior = await storage.get({
+    table: 'history',
+    id: operationId,
+    ...tx
+  })
+
+  if (prior.dataJson) {
+    await storage.rollbackTransaction(tx)
+    const receipt = JSON.parse(prior.dataJson)
+
+    if (receipt.sku !== sku || receipt.delta !== -1) {
+      throw new Error('Operation ID already used for a different request')
+    }
+
+    return receipt
+  }
+
+  const {dataJson} = await storage.get({
+    table: 'items',
+    id: sku,
+    ...tx
+  })
+
+  const item = dataJson && JSON.parse(dataJson)
+
+  if (!item || !Number.isSafeInteger(item.stock) || item.stock < 1) {
+    await storage.rollbackTransaction(tx)
+    return null
+  }
+
+  item.stock -= 1
+
+  const receipt = {
+    id: operationId,
+    sku,
+    delta: -1,
+    remaining: item.stock
+  }
+
+  await storage.set({table: 'items', data: item, ...tx})
+  await storage.set({table: 'history', data: receipt, ...tx})
+
+  await storage.commitTransaction(tx)
+  return receipt
 }
-item.stock -= 1
-await storage.set({table: 'items', data: item, ...tx})
-await storage.set({
-  table: 'history',
-  data: {id: operationId, sku, delta: -1, remaining: item.stock},
-  ...tx
-})
-await storage.commitTransaction(tx)
 ```
+
+Reuse the same `operationId` on every retry. Check `history` inside the
+transaction so concurrent retries cannot both decrement stock. A matching
+retry returns the original receipt even if stock has since reached zero.
+Reusing the ID with a different SKU or quantity must fail.
+
+Keep receipts for as long as retries are possible. Reconcile external side
+effects such as Lightning payments separately.
 
 #### JavaScript example — a Nostr event and its tags
 
