@@ -445,13 +445,39 @@ remain in the parent. Supported actions include:
 | `context`, `api`                                                 | Obtain UI context and call this extension's registered API routes                                  |
 | `ui.notify`                                                      | Display a browser notification/toast; separate from delivery to a user's notification channels     |
 | `ui.download_csv`                                                | Download a bounded CSV table after parent confirmation; validate filenames and escape formulas     |
-| `ui.print_document`                                              | Print bounded text and table cells after parent confirmation; no extension HTML or scripts         |
+| `ui.print_document`                                              | Print text, tables and QR labels after parent confirmation                                         |
 | `navigation.replace`, `navigation.open_new_tab`                  | Parent-mediated navigation; opening an external tab requires confirmation                          |
 | `storage.session.get`, `storage.session.set`                     | Transient session state                                                                            |
 | `ui.scan_qr`                                                     | Parent camera UI, with `ui.camera.scan_qr` and user approval                                       |
 | `permissions.request*`                                           | User permission dialogs, including background-payment and wallet-watch grants                      |
 | `payment.subscribe`, `payment.unsubscribe`                       | Payment updates for hashes accepted by the parent, including hashes returned by approved API calls |
 | `websocket.subscribe`, `websocket.unsubscribe`, `websocket.send` | Parent-managed extension channels                                                                  |
+
+To print QR labels, send a `ui.print_document` request with a document `title`
+and an array of `labels`. Each label can include a title above the code and a
+caption below it. The parent generates the codes locally after confirmation.
+It treats the QR value as data and never opens it as a URL.
+
+```json
+{
+  "type": "lnbits-extension:request",
+  "id": "menu-1",
+  "action": "ui.print_document",
+  "title": "Product labels",
+  "labels": [
+    {
+      "title": "Coffee",
+      "qr": "https://example.com/coffee",
+      "caption": "2,000 sats"
+    }
+  ]
+}
+```
+
+Send 1–50 labels per request. Each `qr` must be a nonblank string of at most
+1,024 UTF-8 bytes. Titles and captions are plain text up to 200 characters.
+You can include `lines` and a table (`columns` and `rows`) before the labels.
+Existing invoice requests without `labels` still require all three fields.
 
 Persistent receipts can use `storage.local.get`, `storage.local.set` and
 `storage.local.remove` with the `ui.storage.local` permission. Keys are limited
