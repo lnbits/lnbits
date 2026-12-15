@@ -38,7 +38,13 @@ class ExtensionAPIHost:
             record_wasm_invocation_host_call(self.api.invocation_id, method.method_id)
             if storage.active and not (
                 method.method_id.startswith(("storage.", "nostr.", "utils.lightning."))
-                or method.method_id in {"system.now", "system.log", "system.random_id"}
+                or method.method_id
+                in {
+                    "system.now",
+                    "system.log",
+                    "system.random_id",
+                    "system.settings",
+                }
             ):
                 raise PermissionError(
                     f"'{method.method_id}' is prohibited during a storage transaction."
@@ -132,6 +138,8 @@ class ExtensionAPIHost:
     ) -> dict[str, Any]:
         if not isinstance(response, method.response_model):
             response = method.response_model.model_validate(response)
+        if method.method_id == "system.settings":
+            return response.model_dump(by_alias=True)
         payload = response.model_dump()
         if method.method_id in {"http.request", "extension.api.request"} and isinstance(
             payload.get("headers"), Mapping

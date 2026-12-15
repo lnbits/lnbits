@@ -512,6 +512,45 @@ method contract rather than assuming every utility belongs to `utils.basic`.
 | User schedule                    | Job's user and storage owner; no browser account token                       | Owner storage, notifications, separately authorized background payments                             |
 | Extension-wide schedule          | Extension storage owner (`extension:<id>`); no user or account token         | Extension-owned storage and approved shared work; no private user storage or selectable user wallet |
 
+### Reading UI settings
+
+`system.settings` returns a read-only record without a permission grant.
+Import it from `lnbits:extension/host` and declare the fields you need.
+For example, this component reads the site title, denomination and whether
+the server supports hold invoices.
+
+```wit
+interface host {
+    record user-ui-settings {
+        has-holdinvoice: bool,
+    }
+    record settings-response {
+        site-title: string,
+        denomination: option<string>,
+        user-ui: option<user-ui-settings>,
+    }
+    settings: func() -> settings-response;
+}
+```
+
+The generated TypeScript SDK exposes the same fields in camelCase.
+
+```ts
+const {siteTitle, denomination, userUi} = await sdk.system.settings()
+const hasHoldinvoice = userUi?.hasHoldinvoice
+```
+
+All invocations receive [`PublicSettings`](../lnbits/settings.py).
+The optional `user-ui` record contains `UserUISettings` when
+`has_authenticated_context()` is true.
+This includes signed-in requests, admin routes, events, schedules, WebSocket
+callbacks and handshakes, and public routes with a resolved `ownerContext`.
+Admin-only settings are always omitted.
+
+These settings describe the server. Their presence does not establish who
+called a public route or connected to a socket. Only forward the fields that
+the public client needs.
+
 ### Public owner context is not caller authentication
 
 `ownerContext: { "table": "...", "idParam": "..." }` resolves the owner of a
@@ -679,7 +718,7 @@ Calls outside a transaction keep their previous behavior.
 
 Host errors can trap the guest.
 Cleanup needs no guest calls or remaining budget. Only storage, logging, time,
-random IDs and local cryptographic operations (including Nostr and local
+random IDs, UI settings and local cryptographic operations (including Nostr and local
 Lightning invoice helpers) are available during a transaction. Finish before
 calling HTTP, a wallet, onchain services, notifications, a scheduler, WebSockets,
 currency rates or another extension.

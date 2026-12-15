@@ -563,6 +563,7 @@ async def test_dispatch_during_transaction(ext):
     ]:
         await api.invoke(START)
         await api.invoke("system.now")
+        await api.invoke("system.settings")
         await api.invoke("system.random_id", {"prefix": "test"})
         await api.invoke("system.log", {"level": "info", "message": "test"})
         await api.invoke("nostr.generate_keypair")

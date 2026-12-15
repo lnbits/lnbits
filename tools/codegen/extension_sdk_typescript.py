@@ -16,6 +16,7 @@ from lnbits.core.wasm_ext import (
     get_extension_api_method,
     list_extension_api_methods,
 )
+from lnbits.core.wasm_ext.api.models import SystemSettingsResponse
 
 
 def generate_typescript_sdk(
@@ -110,7 +111,10 @@ def _render_model_type(model: type[BaseModel]) -> list[str]:
             and field.json_schema_extra.get("format") == "uint64"
         ):
             ts_type = "bigint"
-        lines.append(f"  {_camel(field_name)}{optional}: {ts_type}")
+        key = _camel(field_name)
+        if model is SystemSettingsResponse and field.serialization_alias:
+            key = field.serialization_alias
+        lines.append(f"  {key}{optional}: {ts_type}")
     lines.append("}")
     return lines
 

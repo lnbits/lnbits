@@ -80,6 +80,7 @@ from .models import (
     StorageSetResponse,
     StorageTransaction,
     StorageTransactionResponse,
+    SystemSettingsResponse,
     UserWalletSummary,
     WalletBalanceRequest,
     WalletBalanceResponse,
@@ -1109,6 +1110,23 @@ class ExtensionHostAPI:
     )
     async def system_now(self, request: EmptyRequest) -> NowResponse:
         return NowResponse(timestamp=int(time.time()))
+
+    @extension_api_method(
+        method_id="system.settings",
+        namespace="system",
+        name="UI settings",
+        host_name="settings",
+        sdk_name="settings",
+        description="Read public and context-dependent user UI settings.",
+        require_auth=False,
+    )
+    async def system_settings(self, request: EmptyRequest) -> SystemSettingsResponse:
+        from lnbits.settings import UserUISettings, settings
+
+        response = SystemSettingsResponse.from_settings(settings)
+        if self.has_authenticated_context():
+            response.user_ui = UserUISettings.from_settings(settings)
+        return response
 
     @extension_api_method(
         method_id="system.log",
