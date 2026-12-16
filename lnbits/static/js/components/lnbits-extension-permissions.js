@@ -132,6 +132,7 @@
     if (
       [
         'ui.camera.preview',
+        'ext.download',
         'wallet.list',
         'wallet.balance.read',
         'wallet.create_invoice_public',
@@ -166,6 +167,7 @@
       'http.request',
       'ui.camera.preview',
       'ui.camera.scan_qr',
+      'ext.download',
       'websocket',
       'websocket.publish',
       'websocket.subscribe',

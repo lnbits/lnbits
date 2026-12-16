@@ -825,9 +825,12 @@ window.WasmExtensionComponent = {
         throw new Error('Extension API route is not allowed.')
       }
 
+      const loadId = this.loadId
+      const port = this.bridgePort
       const options = {
         method,
         headers: {},
+        redirect: 'error',
         credentials: 'same-origin'
       }
       if (message.body !== undefined && message.body !== null) {
@@ -835,7 +838,13 @@ window.WasmExtensionComponent = {
         options.body = JSON.stringify(message.body)
       }
 
-      const response = await fetch(path, options)
+      const response = await fetch(
+        new URL(path, window.location.origin),
+        options
+      )
+      if (response.headers.has('content-disposition')) {
+        return this.downloadAttachment(response, loadId, port)
+      }
       const text = await response.text()
       let data = text
       if (text) {
@@ -1697,12 +1706,58 @@ window.WasmExtensionComponent = {
       const data = this.csvDocument(message)
       if (!(await this.confirmDocumentAction('Download CSV?')))
         return {cancelled: true}
-      const url = URL.createObjectURL(
+      return this.saveDownload(
+        data.filename,
         new Blob([data.text], {type: 'text/csv;charset=utf-8'})
       )
+    },
+    async downloadAttachment(response, loadId, port) {
+      const name =
+        /^attachment; filename="([A-Za-z0-9][A-Za-z0-9_-]{0,99}\.([a-z]+))"$/.exec(
+          response.headers.get('content-disposition')
+        )
+      const types = {
+        txt: 'text/plain',
+        json: 'application/json',
+        csv: 'text/csv',
+        png: 'image/png',
+        jpg: 'image/jpeg',
+        jpeg: 'image/jpeg',
+        webp: 'image/webp',
+        pdf: 'application/pdf'
+      }
+      const size = Number(response.headers.get('content-length'))
+      if (
+        response.status !== 200 ||
+        !this.hasBridgePermission('ext.download') ||
+        !name ||
+        !types[name[2]] ||
+        types[name[2]] !==
+          response.headers.get('content-type')?.split(';')[0] ||
+        response.headers.get('x-content-type-options') !== 'nosniff' ||
+        !Number.isInteger(size) ||
+        size < 1 ||
+        size > 524288
+      )
+        throw new Error('Invalid extension download.')
+
+      const stale = () => loadId !== this.loadId || port !== this.bridgePort
+      if (
+        stale() ||
+        !(await this.confirmDocumentAction(`Download ${name[1]}?`)) ||
+        stale()
+      )
+        return {cancelled: true}
+      const blob = await response.blob()
+      if (stale()) return {cancelled: true}
+      if (blob.size !== size) throw new Error('Incomplete extension download.')
+      return this.saveDownload(name[1], blob)
+    },
+    saveDownload(filename, blob) {
+      const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url
-      link.download = data.filename
+      link.download = filename
       document.body.appendChild(link)
       try {
         link.click()

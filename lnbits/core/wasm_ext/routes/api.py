@@ -19,7 +19,7 @@ from ..wasm.invoke import invoke_wasm_extension_export
 from ..wasm.loader import WasmExtension
 from .manifest import ManifestSource, register_web_manifest_routes
 from .open_api import wasm_extension_api_openapi_metadata, wasm_extension_api_tag
-from .response import wasm_http_response
+from .response import wasm_api_response
 from .security import require_wasm_extension_admin
 
 _WASM_EXTENSION_API_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
@@ -128,7 +128,7 @@ def _add_wasm_extension_api_route(
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except (TypeError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return wasm_http_response(result) if http_response else result
+        return await wasm_api_response(extension.id, route_config, result, limits)
 
     async def invoke_private_wasm_extension_export(
         request: Request,

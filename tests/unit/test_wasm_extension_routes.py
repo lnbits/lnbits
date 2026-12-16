@@ -607,6 +607,7 @@ def test_wasm_response_mode_is_opt_in_for_each_route(tmp_path, mocker, http_mode
         {"status": 200, "headers": {"Content-Type": "text/html"}},
         {"status": 200, "headers": {"Content-Type": "text/plain"}, "body": {}},
         {"status": 200, "headers": {"Set-Cookie": "example=1"}},
+        {"status": 200, "headers": {"Content-Disposition": "attachment"}},
         {"status": 200, "headers": {"Content-Length": "10"}},
         {"status": 200, "headers": {"ETag": "invalid\nvalue"}},
         {"status": 200, "headers": {"ETag": "one", "etag": "two"}},

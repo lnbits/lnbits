@@ -137,3 +137,114 @@ test('cancelled export never touches the document or creates a download URL', as
   })
   assert.equal(result.cancelled, true)
 })
+
+function downloadHarness(overrides = {}) {
+  const calls = []
+  const path = '/api/v1/ext/invoiceswasm/receipt'
+  const headers = new Headers({
+    'content-disposition': 'attachment; filename="receipt.pdf"',
+    'content-type': 'application/pdf',
+    'content-length': '4',
+    'x-content-type-options': 'nosniff',
+    ...overrides
+  })
+  const instance = harness({
+    window: {
+      location: {origin: 'https://example.test'},
+      setTimeout: fn => fn()
+    },
+    URL: class extends URL {
+      static createObjectURL(blob) {
+        calls.push(blob)
+        return 'blob:receipt'
+      }
+      static revokeObjectURL(url) {
+        calls.push('revoked ' + url)
+      }
+    },
+    fetch: async (url, options) => {
+      assert.equal(url.href, 'https://example.test' + path)
+      assert.equal(options.credentials, 'same-origin')
+      assert.equal(options.redirect, 'error')
+      return {
+        headers,
+        status: 200,
+        blob: async () => new Blob([new Uint8Array([0, 1, 128, 255])])
+      }
+    },
+    document: {
+      createElement: () => ({
+        click() {
+          calls.push(this.download)
+        },
+        remove() {
+          calls.push('removed')
+        }
+      }),
+      body: {appendChild() {}}
+    }
+  })
+  instance.bridge.permissions = ['ext.download']
+  instance.bridge.apiRoutes = [{method: 'GET', pattern: '^' + path + '$'}]
+  instance.loadId = 1
+  const send = async (target = path) => {
+    let reply
+    await instance.handleBridgeRequest(
+      {type: 'lnbits-extension:request', id: '1', action: 'api', path: target},
+      r => (reply = r)
+    )
+    return reply
+  }
+  return {calls, instance, send}
+}
+
+test('API attachments require parent confirmation and never return file bytes to the frame', async () => {
+  const {calls, instance, send} = downloadHarness()
+  instance.confirmDocumentAction = async title => {
+    calls.push(title)
+    return true
+  }
+  const reply = await send()
+  assert.equal(reply.ok, true)
+  assert.deepEqual(Object.keys(reply.data), ['ok'])
+  assert.equal(calls.shift(), 'Download receipt.pdf?')
+  assert.deepEqual(
+    Array.from(new Uint8Array(await calls.shift().arrayBuffer())),
+    [0, 1, 128, 255]
+  )
+  assert.deepEqual(calls, ['receipt.pdf', 'removed', 'revoked blob:receipt'])
+})
+
+test('cancelled or stale attachment requests never create an object URL', async () => {
+  const {calls, instance, send} = downloadHarness()
+  instance.confirmDocumentAction = async () => false
+  assert.equal((await send()).data.cancelled, true)
+  instance.confirmDocumentAction = async () => {
+    instance.loadId++
+    return true
+  }
+  assert.equal((await send()).data.cancelled, true)
+  assert.deepEqual(calls, [])
+})
+
+test('unapproved, foreign and malformed attachments fail before prompting', async () => {
+  for (const headers of [
+    {'content-disposition': 'inline'},
+    {'content-disposition': 'attachment; filename="../a.pdf"'},
+    {'content-disposition': 'attachment; filename="a.exe"'},
+    {'content-type': 'text/html'},
+    {'content-type': 'text/plain'},
+    {'content-length': '524289'},
+    {'x-content-type-options': ''}
+  ]) {
+    const {calls, send} = downloadHarness(headers)
+    assert.match((await send()).error, /Invalid extension download/)
+    assert.deepEqual(calls, [])
+  }
+  const {calls, instance, send} = downloadHarness()
+  instance.bridge.permissions = []
+  assert.match((await send()).error, /Invalid extension download/)
+  for (const path of ['https://other.test/file', '/api/v1/ext/other/receipt'])
+    assert.match((await send(path)).error, /not allowed/)
+  assert.deepEqual(calls, [])
+})

@@ -736,6 +736,8 @@ window.localisation.en = {
     'Can read payment metadata for approved wallets.',
   extension_permission_warning_extension_api_request_write:
     'Can write data or trigger actions in approved extensions.',
+  extension_permission_ext_download:
+    'Offer file downloads through extension APIs',
   extension_permission_ext_storage_read: 'Read extension storage',
   extension_permission_ext_storage_append_public:
     'Append public extension storage',

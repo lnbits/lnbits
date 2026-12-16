@@ -4,6 +4,9 @@ from typing import Any
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 
+from ..wasm.config import WasmAPIRouteConfig
+from .download import wasm_download_response
+
 # Extensions share the LNbits origin. Keep cookies, active content, and transport
 # headers under host control.
 _ALLOWED_HEADERS = {
@@ -27,6 +30,21 @@ _MEDIA_TYPE = re.compile(
     r"(?:; *charset=utf-8)?",
     re.IGNORECASE | re.ASCII,
 )
+
+
+async def wasm_api_response(
+    extension_id: str,
+    route: WasmAPIRouteConfig,
+    result: dict[str, Any],
+    limits: dict[str, int],
+) -> dict[str, Any] | Response:
+    if route.response_mode == "json":
+        return result
+    if "download" in result:
+        return await wasm_download_response(
+            extension_id, result, limits["wasm_runtime_max_response_bytes"]
+        )
+    return wasm_http_response(result)
 
 
 def wasm_http_response(result: dict[str, Any]) -> Response:
