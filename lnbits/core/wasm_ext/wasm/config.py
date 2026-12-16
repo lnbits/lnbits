@@ -13,7 +13,11 @@ from pydantic import (
     model_validator,
 )
 
-from lnbits.core.models.extensions import EXTENSION_ID_PATTERN, ExtensionPermission
+from lnbits.core.models.extensions import (
+    EXTENSION_ID_PATTERN,
+    LNURL_ADDRESS_HANDLER,
+    ExtensionPermission,
+)
 from lnbits.core.models.scheduler import SchedulePolicy
 
 _EXTENSION_ID_RE = re.compile(EXTENSION_ID_PATTERN)
@@ -75,6 +79,12 @@ class WasmAPIRouteConfig(_StrictWasmModel):
     owner_context: WasmRouteOwnerContext | None = Field(None, alias="ownerContext")
     response_mode: Literal["json", "http"] = "json"
     openapi: StrictStr | None = None
+    lightning_address_handler: StrictBool = False
+    lightning_address_callback: StrictBool = False
+
+    @property
+    def is_lightning_address_route(self) -> bool:
+        return self.lightning_address_handler or self.lightning_address_callback
 
     @model_validator(mode="after")
     def validate_admin_owner(self):
@@ -111,6 +121,37 @@ class WasmExtensionConfig(_StrictWasmModel):
     schedules: list[SchedulePolicy] = Field(default_factory=list, max_length=100)
 
     @model_validator(mode="after")
+    def validate_lightning_address_routes(self):
+        routes = [r for r in self.api_routes if r.is_lightning_address_route]
+        requested = any(p.id == LNURL_ADDRESS_HANDLER for p in self.permissions)
+        if not routes and not requested:
+            return self
+        if not requested or sum(r.lightning_address_handler for r in routes) != 1:
+            raise ValueError("Declare lnurl.address_handler and exactly one handler.")
+        for route in routes:
+            exports = [e for e in self.wasm.exports if e.name == route.export]
+            if (
+                route.method != "GET"
+                or route.auth != "public"
+                or not route.export
+                or len(exports) != 1
+                or exports[0].visibility != "public"
+                or sum(
+                    r.method == "GET" and r.path == route.path for r in self.api_routes
+                )
+                != 1
+            ):
+                raise ValueError(
+                    "Expected a unique public GET route with a public export."
+                )
+            params = _route_params(route.path, "Lightning address")
+            if route.lightning_address_handler and params != {"username"}:
+                raise ValueError(
+                    "The handler requires only a {username} path parameter."
+                )
+        return self
+
+    @model_validator(mode="after")
     def validate_web_manifests(self):
         for ui in self.ui_routes:
             if ui.web_manifest is None:
@@ -134,7 +175,7 @@ class WasmExtensionConfig(_StrictWasmModel):
                 )
             ):
                 raise ValueError("web_manifest must reference a public JSON GET route.")
-            if _manifest_params(ui.path) != _manifest_params(ui.web_manifest):
+            if _route_params(ui.path) != _route_params(ui.web_manifest):
                 raise ValueError(
                     "web_manifest must use the UI route's path parameters."
                 )
@@ -197,15 +238,15 @@ def validate_wasm_extension_config_id(
     return config_id
 
 
-def _manifest_params(path: str) -> set[str]:
+def _route_params(path: str, feature: str = "web_manifest") -> set[str]:
     # Only ordinary single-segment parameters can be shared by the two routes.
     params: set[str] = set()
     if not path.startswith("/"):
-        raise ValueError("Invalid web_manifest route path.")
+        raise ValueError(f"Invalid {feature} route path.")
     for part in path[1:].split("/"):
         match = re.fullmatch(r"\{([a-zA-Z_][a-zA-Z_0-9]*)\}", part)
         if match and match[1] not in params:
             params.add(match[1])
         elif part in {".", ".."} or not re.fullmatch(r"[a-zA-Z0-9_.~-]+", part):
-            raise ValueError("Invalid web_manifest route segment.")
+            raise ValueError(f"Invalid {feature} route segment.")
     return params

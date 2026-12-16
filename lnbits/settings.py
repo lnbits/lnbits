@@ -152,6 +152,7 @@ class RedirectPath(BaseModel):
     from_path: str
     redirect_to_path: str
     header_filters: dict = {}
+    wasm: bool = False
 
     def is_duplicate_well_known(self) -> bool:
         return self.from_path in ["/.well-known/lnurlp"]
@@ -170,6 +171,11 @@ class RedirectPath(BaseModel):
         return None
 
     def new_path_from(self, req_path: str) -> str:
+        if self.wasm:
+            username = req_path.removeprefix(self.from_path + "/")
+            return f"/api/v1/ext/{self.ext_id}" + self.redirect_to_path.replace(
+                "{username}", username
+            )
         from_path = self.from_path.split("/")
         redirect_to = self.redirect_to_path.split("/")
         req_tail_path = req_path.split("/")[len(from_path) :]
@@ -179,9 +185,9 @@ class RedirectPath(BaseModel):
         return "/" + "/".join(elements)
 
     def redirect_matches(self, path: str, req_headers: list[tuple[str, str]]) -> bool:
-        return self._has_common_path(path) and self._has_headers(req_headers)
+        return self.matches_path(path) and self._has_headers(req_headers)
 
-    def _has_common_path(self, req_path: str) -> bool:
+    def matches_path(self, req_path: str) -> bool:
         if len(self.from_path) > len(req_path):
             return False
 
@@ -253,18 +259,16 @@ class InstalledExtensionsSettings(LNbitsSettings):
         ext_id: str,
         ext_redirects: list[dict] | None = None,
     ):
+        if ext_redirects is not None:
+            self.set_extension_redirects(ext_id, ext_redirects)
         self.lnbits_deactivated_extensions.discard(ext_id)
-
-        if ext_redirects:
-            self._activate_extension_redirects(ext_id, ext_redirects)
-
         self.lnbits_installed_extensions_ids.add(ext_id)
 
     def deactivate_extension_paths(self, ext_id: str):
         self.lnbits_deactivated_extensions.add(ext_id)
         self._remove_extension_redirects(ext_id)
 
-    def _activate_extension_redirects(self, ext_id: str, ext_redirects: list[dict]):
+    def set_extension_redirects(self, ext_id: str, ext_redirects: list[dict]):
         ext_redirect_paths = [
             RedirectPath(**{"ext_id": ext_id, **er}) for er in ext_redirects
         ]

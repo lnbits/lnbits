@@ -40,7 +40,7 @@ from lnbits.core.crud import update_wallet
 from lnbits.core.db import core_app_extra
 from lnbits.core.models import CreateLnurlPayment, Wallet
 from lnbits.core.models.lnurl import StoredPayLink
-from lnbits.helpers import check_callback_url
+from lnbits.helpers import check_callback_url, get_public_lightning_address_domain
 from lnbits.settings import settings
 from lnbits.utils.exchange_rates import fiat_amount_as_satoshis
 from lnbits.utils.network import is_global_address
@@ -255,6 +255,48 @@ async def request_lnurl_json(
         user_agent=settings.user_agent,
         tor_socks=None,
     )
+
+
+def local_lnurl_route(url: httpx.URL, app: FastAPI) -> APIRoute | None:
+    base = httpx.URL(settings.lnbits_baseurl)
+    if (
+        url.userinfo
+        or base.userinfo
+        or url.scheme not in {"http", "https"}
+        or (url.scheme, url.host, url.port) != (base.scheme, base.host, base.port)
+        or b"%" in url.raw_path.split(b"?", 1)[0]
+    ):
+        return None
+    scope = {"type": "http", "method": "GET", "path": url.path, "root_path": ""}
+    # Only the actual first matching route can opt in.
+    for route in app.routes:
+        match, _ = route.matches(scope)
+        if match != Match.FULL:
+            continue
+        if (
+            not isinstance(route, APIRoute)
+            or (route.openapi_extra or {}).get("x-lnbits-local-lnurl") is not True
+        ):
+            return None
+        if route.path.startswith("/api/v1/ext/"):
+            handler = settings.find_extension_redirect("/.well-known/lnurlp", [])
+            if (
+                not handler
+                or not handler.wasm
+                or settings.lnbits_extensions_deactivate_all
+                or not get_public_lightning_address_domain(settings.lnbits_baseurl)
+                or not route.path.startswith(f"/api/v1/ext/{handler.ext_id}/")
+                or route.name != f"{handler.ext_id}:GET:{route.path}"
+                # Middleware must not rewrite this route, even with header filters.
+                or any(
+                    r.matches_path(url.path)
+                    for r in settings.lnbits_extensions_redirects
+                )
+                or url.fragment
+            ):
+                return None
+        return route
+    return None
 
 
 async def _get(
@@ -554,29 +596,8 @@ def _check_lnurl_redirect_rule(url: httpx.URL) -> None:
 
 
 def _is_local_lnurl_url(url: httpx.URL) -> bool:
-    base = httpx.URL(settings.lnbits_baseurl)
-    if (
-        url.userinfo
-        or base.userinfo
-        or url.scheme not in {"http", "https"}
-        or (url.scheme, url.host, url.port) != (base.scheme, base.host, base.port)
-        or b"%" in url.raw_path.split(b"?", 1)[0]
-    ):
-        return False
     app = core_app_extra.local_lnurl_app
-    if not isinstance(app, FastAPI):
-        return False
-    scope = {"type": "http", "method": "GET", "path": url.path, "root_path": ""}
-    # The actual first matching route must opt in. Extension-owned metadata
-    # survives include_router(), upgrades and route removal without a core list.
-    for route in app.routes:
-        match, _ = route.matches(scope)
-        if match == Match.FULL:
-            return (
-                isinstance(route, APIRoute)
-                and (route.openapi_extra or {}).get("x-lnbits-local-lnurl") is True
-            )
-    return False
+    return isinstance(app, FastAPI) and local_lnurl_route(url, app) is not None
 
 
 async def _send_local_lnurl_request(

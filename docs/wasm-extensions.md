@@ -455,6 +455,81 @@ Sources: [API routing](../lnbits/core/wasm_ext/routes/api.py),
 [UI routing](../lnbits/core/wasm_ext/routes/ui.py),
 [OpenAPI metadata](../lnbits/core/wasm_ext/routes/open_api.py).
 
+### Lightning address handlers
+
+An administrator can grant `lnurl.address_handler` to a WASM extension,
+including one available to ordinary users. **The handler can choose where
+payments to Lightning addresses on this domain go.** In extension-first mode
+it can answer even for names assigned to core wallets. Review its name
+ownership checks before granting access.
+
+For example, include these fields in `config.json` to handle
+`alice@example.com` on an instance with `LNBITS_BASEURL=https://example.com`.
+
+```json
+{
+  "permissions": [{"id": "lnurl.address_handler"}],
+  "wasm": {
+    "module": "wasm/demo.wasm",
+    "exports": [
+      {"name": "address", "visibility": "public"},
+      {"name": "invoice", "visibility": "public"}
+    ]
+  },
+  "api_routes": [
+    {
+      "method": "GET",
+      "path": "/well-known/{username}",
+      "export": "address",
+      "auth": "public",
+      "lightning_address_handler": true
+    },
+    {
+      "method": "GET",
+      "path": "/invoice/{id}",
+      "export": "invoice",
+      "auth": "public",
+      "lightning_address_callback": true
+    }
+  ]
+}
+```
+
+For extension `demo`, LNbits resolves `GET /.well-known/lnurlp/alice` by
+calling `GET /api/v1/ext/demo/well-known/alice` in process. No proxy rewrite
+or new WIT import is needed. Declare exactly one handler. Its only path
+parameter must be a whole `{username}` segment. Core lowercases the name
+and accepts letters a–z, digits, dot, underscore and dash, with an optional
+`+tag`. The lookup forwards no query parameters, cookies or credentials.
+The route's `path_params` and `ownerContext` still apply.
+
+Return an LNURL-pay `payRequest` with an absolute callback such as
+`https://example.com/api/v1/ext/demo/invoice/42`. Return an LNURL error
+for unknown names. The handler itself may serve invoices. For a separate
+callback, mark its route with `lightning_address_callback`. Both require
+a public GET and a public export. The callback must match the configured
+public origin and the same extension. Encoded paths, credentials, fragments
+and redirects are unsupported. Other routes cannot opt in through OpenAPI.
+
+External wallets call the callback directly. Same-instance payments use
+the same route in process. Validate the `amount` query string in millisatoshis
+and return a BOLT11 in `pr`. To create invoices through LNbits, separately
+request [public invoice creation](#payments-events-and-notifications)
+for an approved stored source and commit to the exact metadata bytes.
+The address grant alone gives no wallet access.
+
+`lnbits_ln_address_mode` controls precedence for both wallet types.
+
+- `core_first` tries the extension only if core has no matching wallet.
+- `extension_first` tries core after an unknown name, error or invalid reply.
+- `extension_only` returns an error when the extension cannot resolve the name.
+
+Only one extension can register for the instance domain. An existing Python
+handler also occupies this slot. Grant the permission at installation or via
+the admin permissions API. Directory discovery alone cannot grant it.
+Deactivation, uninstall and revocation release the slot. Reactivation,
+restart and upgrade use the current manifest and saved grants.
+
 ### Downloadable files
 
 Use an HTTP route to export a backup, a QR image or a receipt. Request
@@ -846,6 +921,7 @@ closes its outbound WebSockets.
 | Capability                                     | Permission / restriction                                                                     |
 | ---------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | HTTP attachments                               | `ext.download` on HTTP-mode routes, subject to the route's existing access checks            |
+| Resolve Lightning addresses                    | `lnurl.address_handler` lets one approved extension influence payment destinations           |
 | Private storage reads and writes               | `ext.storage.read`, `ext.storage.write`; requires an owner                                   |
 | Atomic extension storage updates               | `ext.storage.transaction` plus the storage permissions for each call                         |
 | Public reads and public append                 | `ext.storage.read_public`, `ext.storage.append_public`; explicit table/field/source policies |

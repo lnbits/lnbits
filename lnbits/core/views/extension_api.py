@@ -17,7 +17,7 @@ from lnbits.core.crud.extensions import (
 )
 from lnbits.core.crud.users import get_account, get_account_by_username
 from lnbits.core.crud.wallets import get_wallet, get_wallets_ids
-from lnbits.core.db import db
+from lnbits.core.db import core_app_extra, db
 from lnbits.core.models import (
     SimpleStatus,
 )
@@ -80,6 +80,7 @@ from lnbits.core.wasm_ext.api.permissions import (
     validate_extension_permissions,
     validate_wasm_extension_permissions,
 )
+from lnbits.core.wasm_ext.routes.register import wasm_extension_redirects
 from lnbits.core.wasm_ext.wasm.component import WasmCompilationError
 from lnbits.db import Page
 from lnbits.decorators import (
@@ -614,7 +615,7 @@ async def api_update_extension_permissions(
             extension_config,
             allow_admin_policy_overrides=True,
         )
-        await update_installed_extension(installed_ext)
+        await _save_wasm_permissions(installed_ext)
         if not any(p.id == "websocket.listen" for p in installed_ext.permissions):
             await inbound_websockets.stop(ext_id)
         if not any(p.id == "websocket.connect" for p in installed_ext.permissions):
@@ -1142,6 +1143,34 @@ async def create_extension_review(
         resp.raise_for_status()
         payment_request = resp.json()
         return ExtensionReviewPaymentRequest(**payment_request)
+
+
+async def _save_wasm_permissions(extension: InstallableExtension) -> None:
+    loaded = core_app_extra.wasm_extension_registry.get(extension.id)
+    if (
+        not loaded
+        or not extension.active
+        or extension.id in settings.lnbits_deactivated_extensions
+    ):
+        return await update_installed_extension(extension)
+
+    redirects = wasm_extension_redirects(loaded, extension.permissions)
+    current = settings.find_extension_redirect("/.well-known/lnurlp", [])
+    registered = current and current.ext_id == extension.id
+    if bool(registered) == bool(redirects):
+        return await update_installed_extension(extension)
+    # Reserve the slot before persisting a grant. Dispatch also checks the
+    # stored permission, so a reservation alone cannot authorize a request.
+    if redirects:
+        settings.set_extension_redirects(extension.id, redirects)
+    try:
+        await update_installed_extension(extension)
+    except BaseException:
+        if redirects:
+            settings.set_extension_redirects(extension.id, [])
+        raise
+    if not redirects:
+        settings.set_extension_redirects(extension.id, [])
 
 
 def _load_installed_extension_config(extension: InstallableExtension) -> dict:

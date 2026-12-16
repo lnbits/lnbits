@@ -16,6 +16,17 @@
             >
               <span v-text="permission.label"></span>
             </q-item-label>
+            <q-item-label
+              v-if="permission.id === 'lnurl.address_handler'"
+              class="text-negative"
+            >
+              <q-badge
+                color="negative"
+                v-text="$t('extension_permission_risk_high')"
+              ></q-badge>
+              This extension can resolve Lightning addresses on this domain and
+              choose where payments are sent.
+            </q-item-label>
             <div
               v-if="permission.risk.level !== 'low' || permission.badges.length"
               class="row items-center q-gutter-xs col-auto q-mb-xs"

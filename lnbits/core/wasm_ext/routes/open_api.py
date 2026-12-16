@@ -46,6 +46,10 @@ def wasm_extension_api_openapi_metadata(
         or _wasm_extension_default_operation_id(extension, route_config, method)
     )
     operation.pop("tags", None)
+    # Guest-supplied OpenAPI fragments cannot opt a route into local dispatch.
+    operation.pop("x-lnbits-local-lnurl", None)
+    if route_config.is_lightning_address_route:
+        operation["x-lnbits-local-lnurl"] = True
     _add_wasm_openapi_success_examples(operation)
     return WasmOpenAPIMetadata(
         summary=summary,

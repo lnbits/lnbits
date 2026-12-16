@@ -39,6 +39,7 @@ from lnbits.utils.cache import cache
 from lnbits.utils.safe_http import SafeHttpClient
 
 EXTENSION_ID_PATTERN = r"^[A-Za-z0-9_-]+$"
+LNURL_ADDRESS_HANDLER = "lnurl.address_handler"
 
 
 class ExtensionArchiveValidationError(ValueError):
@@ -1048,7 +1049,12 @@ class InstallableExtension(BaseModel):
                     version=version,
                     short_description=config_json.get("short_description"),
                     icon=config_json.get("tile"),
-                    permissions=ExtensionPermission.list_from_config(config_json),
+                    # Discovering a directory is not approval to route payments.
+                    permissions=[
+                        p
+                        for p in ExtensionPermission.list_from_config(config_json)
+                        if p.id != LNURL_ADDRESS_HANDLER
+                    ],
                     meta=ExtensionMeta(
                         installed_release=ExtensionRelease(
                             name=ext_id,

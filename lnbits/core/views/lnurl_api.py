@@ -30,15 +30,17 @@ from lnbits.decorators import (
     require_base_invoice_key,
 )
 from lnbits.helpers import check_callback_url
-from lnbits.settings import settings
+from lnbits.settings import RedirectPath, settings
 
 from ..services import fetch_lnurl_pay_request, pay_invoice
 from ..services.lightning_address import (
+    LIGHTNING_ADDRESS_REGEX,
     wallet_lightning_address_callback,
     wallet_lightning_address_response,
 )
 from ..services.lnurl import execute_login as lnurlauth
 from ..services.lnurl import handle as lnurl_handle
+from ..services.lnurl import local_lnurl_route
 
 lnurl_router = APIRouter(tags=["LNURL"])
 
@@ -62,7 +64,7 @@ async def api_wallet_lightning_address_response(
     path = f"/.well-known/lnurlp/{quote(username, safe='+')}"
     redirect = settings.find_extension_redirect(path, request.get("headers", []))
     if redirect:
-        resp = await _check_extension_well_known(redirect.new_path_from(path), request)
+        resp = await _check_extension_well_known(redirect, path, username, request)
         if resp and resp.ok:
             return resp
 
@@ -193,27 +195,57 @@ async def api_payments_pay_lnurl(
 
 
 async def _check_extension_well_known(
-    target_path: str, request: Request
+    redirect: RedirectPath, path: str, username: str, request: Request
 ) -> LnurlPayResponse | LnurlErrorResponse | None:
-    transport = httpx.ASGITransport(app=request.app)
+    target: str | httpx.URL = redirect.new_path_from(path)
     try:
+        if redirect.wasm:
+            parts = username.split("+")
+            if (
+                len(parts) > 2
+                or username in {".", ".."}
+                or not all(LIGHTNING_ADDRESS_REGEX.fullmatch(p) for p in parts)
+            ):
+                return None
+            target = httpx.URL(str(request.base_url)).join(target)
+            route = local_lnurl_route(target, request.app)
+            if (
+                not route
+                or route.path
+                != f"/api/v1/ext/{redirect.ext_id}{redirect.redirect_to_path}"
+            ):
+                return None
         async with httpx.AsyncClient(
-            transport=transport,
+            transport=httpx.ASGITransport(app=request.app),
             base_url=str(request.base_url),
+            follow_redirects=False,
+            trust_env=False,
         ) as client:
             response = await client.get(
-                target_path,
+                target,
                 headers={"accept": "application/json"},
             )
 
         response.raise_for_status()
         response_data = response.json()
+        if redirect.wasm:
+            if (
+                not isinstance(response_data, dict)
+                or response_data.get("tag") != "payRequest"
+                or response_data.get("status", "OK") != "OK"
+            ):
+                return None
+            pay = LnurlPayResponse.model_validate(response_data)
+            callback = local_lnurl_route(httpx.URL(str(pay.callback)), request.app)
+            if not callback or not callback.path.startswith(
+                f"/api/v1/ext/{redirect.ext_id}/"
+            ):
+                return None
+            return pay
         try:
             return LnurlPayResponse.model_validate(response_data)
         except ValidationError:
             return LnurlErrorResponse.model_validate(response_data)
-    except Exception as exc:
-        logger.warning(
-            f"Failed to fetch LNURL response Extension redirect {target_path}: {exc}"
-        )
+    except Exception:
+        logger.warning(f"Failed to resolve Lightning address via '{redirect.ext_id}'.")
         return None

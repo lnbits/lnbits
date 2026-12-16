@@ -8,10 +8,13 @@ from typing import Any, TypeVar, cast, get_type_hints
 
 from pydantic import BaseModel
 
+from lnbits.core.models.extensions import LNURL_ADDRESS_HANDLER
+
 from .models import ExtensionAPIMethod, ExtensionAPIMethodExport
 
 _EXTENSION_API_METHOD_ATTR = "__lnbits_extension_api_method__"
 _EXTENSION_RUNTIME_PERMISSION_IDS = {
+    LNURL_ADDRESS_HANDLER,
     "ext.download",
     "scheduler.user",
     "scheduler.extension",

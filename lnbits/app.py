@@ -586,6 +586,7 @@ async def check_and_register_extensions(app: FastAPI) -> None:
             register_ext_tasks(ext)
         except Exception as exc:
             logger.error(f"Could not load extension `{ext.code}`: {exc!s}")
+            settings.deactivate_extension_paths(ext.code)
             await update_installed_extension_state(ext_id=ext.code, active=False)
 
 

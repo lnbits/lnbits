@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from lnbits.core.models.extensions import ExtensionPermission
+from lnbits.core.models.extensions import ExtensionPermission, InstallableExtension
 from lnbits.core.models.misc import WasmExtensionRegistry
 from lnbits.core.wasm_ext.api.permissions import validate_wasm_extension_permissions
 from lnbits.core.wasm_ext.wasm.config import parse_wasm_extension_config
@@ -210,6 +210,98 @@ def test_wasm_extension_registry_rejects_same_id_from_different_root(tmp_path: P
 
     with pytest.raises(ValueError, match="already registered"):
         registry.register(second_different_root)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"method": "POST"},
+        {"auth": "user"},
+        {"auth": "admin"},
+        {"export": "unknown"},
+        {"export": "private"},
+        {"export": "event"},
+        {"lightning_address_handler": 1},
+        {"path": "/well-known"},
+        {"path": "/{other}/{username}"},
+        {"path": "/{username}/{username}"},
+        {"path": "/well-known/{username:path}"},
+        {"path": "/../{username}"},
+        {"path": "//example.org/{username}"},
+        {"path": "/well-known/{username}?id=x"},
+        {"path": "/%2e%2e/{username}"},
+    ],
+)
+def test_invalid_lightning_address_routes(changes):
+    config = _address_config()
+    config["api_routes"][0].update(changes)
+    with pytest.raises(ValueError):
+        parse_wasm_extension_config("demo", config)
+
+
+def test_lightning_address_requires_one_handler_and_permission():
+    config = _address_config()
+    route = config["api_routes"][0]
+    for overrides in (
+        {"permissions": []},
+        {"api_routes": []},
+        {"api_routes": [route, route | {"path": "/other/{username}"}]},
+        {"api_routes": [route, route | {"lightning_address_handler": False}]},
+        {
+            "api_routes": [
+                route,
+                {
+                    "method": "GET",
+                    "auth": "user",
+                    "export": "private",
+                    "path": "/cb",
+                    "lightning_address_callback": True,
+                },
+            ]
+        },
+    ):
+        with pytest.raises(ValueError):
+            parse_wasm_extension_config("demo", config | overrides)
+
+
+def test_lightning_address_requires_explicit_grant(tmp_path, settings):
+    config = _address_config()
+    ext = make_installable_extension("demo")
+    grant = ExtensionPermission(id="lnurl.address_handler")
+    assert not ext.is_admin_only
+    with pytest.raises(ValueError, match="requires permission approval"):
+        validate_wasm_extension_permissions(ext, None, config)
+    assert validate_wasm_extension_permissions(ext, [], config) == []
+    assert validate_wasm_extension_permissions(ext, [grant], config) == [grant]
+
+    settings.lnbits_wasm_extensions_path = str(tmp_path)
+    ext.wasm_ext_dir.mkdir()
+    config["permissions"].append({"id": "utils.basic"})
+    (ext.wasm_ext_dir / "config.json").write_text(json.dumps(config))
+    discovered = InstallableExtension.from_wasm_ext_dir("demo")
+    assert discovered and discovered.permissions == [
+        ExtensionPermission(id="utils.basic")
+    ]
+
+
+def _address_config() -> dict:
+    config = _wasm_config("demo")
+    config["wasm"]["exports"] = [
+        {"name": "address", "visibility": "public"},
+        {"name": "private", "visibility": "authenticated"},
+        {"name": "event", "visibility": "event"},
+    ]
+    config["permissions"] = [{"id": "lnurl.address_handler"}]
+    config["api_routes"] = [
+        {
+            "method": "GET",
+            "path": "/well-known/{username}",
+            "auth": "public",
+            "export": "address",
+            "lightning_address_handler": True,
+        }
+    ]
+    return config
 
 
 def _write_wasm_extension(

@@ -8,7 +8,10 @@ from typing import Annotated, Any
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
+from lnbits.core.crud.extensions import get_installed_extension
+from lnbits.core.db import core_app_extra
 from lnbits.core.models import Account
+from lnbits.core.models.extensions import LNURL_ADDRESS_HANDLER
 from lnbits.core.services.extensions import get_wasm_runtime_limits_for_extension
 from lnbits.core.wasm_ext.storage.crud import storage_get_row_owner_id
 from lnbits.decorators import check_access_token, check_account_exists
@@ -59,6 +62,8 @@ def register_wasm_extension_api_routes(app: FastAPI, extension: WasmExtension) -
             app, extension, route_registration, manifest_sources
         ):
             openapi_schema_changed = True
+        elif route_registration.route_config.is_lightning_address_route:
+            raise ValueError("Lightning address route is already registered.")
     register_web_manifest_routes(app, extension.config, manifest_sources)
     if openapi_schema_changed:
         app.openapi_schema = None
@@ -171,6 +176,17 @@ def _add_wasm_extension_api_route(
     return True
 
 
+async def _require_address_handler(extension: WasmExtension) -> None:
+    installed = await get_installed_extension(extension.id)
+    if (
+        not installed
+        or not installed.active
+        or not any(p.id == LNURL_ADDRESS_HANDLER for p in installed.permissions)
+        or core_app_extra.wasm_extension_registry.get(extension.id) is not extension
+    ):
+        raise PermissionError("Lightning address handler is unavailable.")
+
+
 async def _read_api_payload(
     request: Request,
     path_params: dict[str, str],
@@ -194,6 +210,8 @@ async def _wasm_route_context(
     route_config: WasmAPIRouteConfig,
     payload: WasmRoutePayload,
 ) -> tuple[str, str | None]:
+    if route_config.is_lightning_address_route:
+        await _require_address_handler(extension)
     if route_config.auth == "admin":
         return "admin", f"extension:{extension.id}"
     owner_context = route_config.owner_context
