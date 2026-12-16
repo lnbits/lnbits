@@ -178,12 +178,14 @@ def _extension_api_method_sources(
 
     if issubclass(api_cls, ExtensionHostAPI):
         # Keep local: scheduler imports this module's extension_api_method decorator.
+        from .assets import ExtensionAssetsAPI
         from .nostr import ExtensionNostrAPI
         from .onchain import ExtensionOnchainAPI
         from .scheduler import ExtensionSchedulerAPI
         from .utils import extension_api_utils_method_classes
         from .websocket_api import ExtensionWebsocketAPI
 
+        sources.append(("assets", ExtensionAssetsAPI))
         sources.append(("nostr", ExtensionNostrAPI))
         sources.append(("scheduler", ExtensionSchedulerAPI))
         sources.append(("onchain", ExtensionOnchainAPI))

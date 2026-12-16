@@ -154,7 +154,7 @@ def _python_type_to_ts(type_: Any) -> str:
     elif _is_subclass(type_, int) or _is_subclass(type_, float):
         ts = "number"
     else:
-        ts = "unknown"
+        ts = "Uint8Array" if type_ is bytes else "unknown"
 
     return ts
 

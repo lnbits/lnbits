@@ -736,6 +736,10 @@ window.localisation.en = {
     'Can read payment metadata for approved wallets.',
   extension_permission_warning_extension_api_request_write:
     'Can write data or trigger actions in approved extensions.',
+  extension_permission_assets:
+    'Upload, view, manage and delete images belonging to this extension and your account.',
+  extension_permission_warning_assets:
+    'Can make images public and access images saved under this extension ID by previous installations.',
   extension_permission_ext_download:
     'Offer file downloads through extension APIs',
   extension_permission_ext_storage_read: 'Read extension storage',

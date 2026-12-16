@@ -152,6 +152,7 @@ def test_wasm_frontend_bridge_validation_and_lifecycle():
             node,
             "--test",
             "tests/unit/payment-status-listeners.test.cjs",
+            "tests/unit/wasm-assets.test.cjs",
             "tests/unit/wasm-camera-preview.test.cjs",
             "tests/unit/wasm-document-bridge.test.cjs",
             "tests/unit/wasm-http-permissions.test.cjs",

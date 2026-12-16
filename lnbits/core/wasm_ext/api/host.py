@@ -118,11 +118,13 @@ class ExtensionHostAPI:
         self.invocation_id = invocation_id
         self.runtime_limits = runtime_limits or {}
         self.storage = StorageSession(extension_id, self.owner_id, self.runtime_limits)
+        from .assets import ExtensionAssetsAPI
         from .nostr import ExtensionNostrAPI
         from .onchain import ExtensionOnchainAPI
         from .utils import ExtensionAPIUtils
         from .websocket_api import ExtensionWebsocketAPI
 
+        self.assets = ExtensionAssetsAPI(self)
         self.nostr = ExtensionNostrAPI(self)
         self.onchain = ExtensionOnchainAPI(self)
         self.scheduler = ExtensionSchedulerAPI(self)

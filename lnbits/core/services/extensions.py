@@ -699,7 +699,7 @@ def _interrupt_wasm_invocation(handle: WasmInvocationHandle) -> bool:
 def _wasm_host_call_category(method_id: str) -> str:
     if method_id.startswith("http.") or method_id.startswith("extension.api."):
         return "http"
-    if method_id.startswith("storage."):
+    if method_id.startswith(("storage.", "assets.")):
         return "storage"
     if method_id.startswith(("wallet.", "onchain.")):
         return "wallet"

@@ -1081,3 +1081,8 @@ async def m059_add_admin_extension_access(db: Connection):
         CREATE UNIQUE INDEX idx_extensions_owner_id
         ON extensions (extension, owner_id)
     """)
+
+
+async def m060_add_asset_extension(db: Connection):
+    await db.execute("ALTER TABLE assets ADD COLUMN ext_id TEXT DEFAULT NULL")
+    await db.execute("CREATE INDEX idx_assets_user_ext ON assets (user_id, ext_id)")

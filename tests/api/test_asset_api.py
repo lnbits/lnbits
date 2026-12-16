@@ -1,11 +1,27 @@
+import json
 from uuid import uuid4
 
 import pytest
 from httpx import AsyncClient
+from wasmtime import wat2wasm
 
 from lnbits.core.crud.assets import get_user_asset
+from lnbits.core.crud.extensions import (
+    create_installed_extension,
+    delete_installed_extension,
+    update_installed_extension,
+)
+from lnbits.core.db import core_app_extra
+from lnbits.core.models.extensions import ExtensionPermission
 from lnbits.core.services.assets import create_user_asset
-from tests.helpers import get_png_bytes, get_user_token_headers, make_upload_file
+from lnbits.core.wasm_ext.routes.asset_bridge import asset_bridge_token
+from lnbits.core.wasm_ext.wasm.loader import load_wasm_extension
+from tests.helpers import (
+    get_png_bytes,
+    get_user_token_headers,
+    make_installable_extension,
+    make_upload_file,
+)
 
 
 @pytest.mark.anyio
@@ -15,13 +31,14 @@ async def test_asset_api_upload_list_update_and_delete(
 ):
     payload = get_png_bytes()
     upload = await client.post(
-        "/api/v1/assets?public_asset=false",
+        "/api/v1/assets?public_asset=false&ext_id=forged",
         headers={"Authorization": user_headers_from["Authorization"]},
         files={"file": ("note.png", payload, "image/png")},
     )
     assert upload.status_code == 200
     asset = upload.json()
     assert asset["name"] == "note.png"
+    assert asset["ext_id"] is None
     assert asset["is_public"] is False
 
     page = await client.get("/api/v1/assets/paginated", headers=user_headers_from)
@@ -45,10 +62,11 @@ async def test_asset_api_upload_list_update_and_delete(
     updated = await client.put(
         f"/api/v1/assets/{asset['id']}",
         headers=user_headers_from,
-        json={"name": "renamed.png", "is_public": True},
+        json={"name": "renamed.png", "is_public": True, "ext_id": "forged"},
     )
     assert updated.status_code == 200
     assert updated.json()["name"] == "renamed.png"
+    assert updated.json()["ext_id"] is None
     assert updated.json()["is_public"] is True
 
     public_data = await client.get(f"/api/v1/assets/{asset['id']}/data")
@@ -184,3 +202,110 @@ async def test_asset_api_validates_uploads_and_missing_assets(
     )
     fetched = await get_user_asset("missing-user-check", stored.id)
     assert fetched is not None
+
+
+@pytest.mark.anyio
+async def test_wasm_asset_bridge(
+    client, user_headers_from, from_user, to_user, settings, tmp_path
+):
+    settings.lnbits_extensions_deactivate_all = False
+    ext = make_installable_extension("imagebridge")
+    ext.permissions = [ExtensionPermission(id="assets")]
+    await create_installed_extension(ext)
+    registry = core_app_extra.wasm_extension_registry
+    manifest = {
+        "id": ext.id,
+        "name": ext.name,
+        "short_description": "Images",
+        "version": "1.0.0",
+        "extension_type": "wasm",
+        "wasm": {"module": "gallery.wasm"},
+        "permissions": [{"id": "assets"}],
+    }
+    (tmp_path / "config.json").write_text(json.dumps(manifest))
+    (tmp_path / "gallery.wasm").write_bytes(wat2wasm("(component)"))
+    extension = load_wasm_extension(ext.id, tmp_path)
+    registry.register(extension)
+    base = "/api/v1/wasm-assets"
+    header = "X-LNbits-Asset-Frame"
+    private = {
+        "Authorization": user_headers_from["Authorization"],
+        header: asset_bridge_token(extension, from_user.id),
+    }
+    public = {**private, header: asset_bridge_token(extension, None)}
+    try:
+        # Keep the authenticated session even on a public page.
+        payload = get_png_bytes() + bytes(1024 * 1024)
+        files = {"file": ("sample.png", payload, "image/png")}
+        upload = await client.post(
+            base + "/upload?ext_id=forged", headers=private, files=files
+        )
+        assert upload.status_code == 200
+        item = upload.json()
+        lookup = {"id": item["id"]}
+        assert not item["is_public"] and "data" not in item
+        asset = await get_user_asset(from_user.id, item["id"])
+        assert asset and asset.ext_id == ext.id
+        assert (
+            await client.post(base + "/get_data", headers=private, json=lookup)
+        ).content == payload
+        for action in ["get_data", "get_thumbnail"]:
+            response = await client.post(
+                base + "/" + action, headers=public, json=lookup
+            )
+            assert response.status_code == 404
+        for action in ["list", "get", "delete", "update"]:
+            response = await client.post(
+                base + "/" + action,
+                headers=public,
+                json={} if action == "list" else lookup,
+            )
+            assert response.status_code == 403
+        assert (
+            await client.post(base + "/upload", headers=public, files=files)
+        ).status_code == 403
+        other = await get_user_token_headers(client, to_user.id)
+        wrong = {**other, header: private[header]}
+        assert (
+            await client.post(base + "/list", headers=wrong, json={})
+        ).status_code == 403
+        assert (
+            await client.post(
+                base + "/list", headers={**private, header: "forged"}, json={}
+            )
+        ).status_code == 403
+        forged = {**lookup, "ext_id": "forged", "user_id": to_user.id}
+        assert (
+            await client.post(base + "/update", headers=private, json=forged)
+        ).status_code == 400
+        updated = await client.post(
+            base + "/update", headers=private, json={**lookup, "is_public": True}
+        )
+        assert updated.json()["is_public"]
+        response = await client.post(
+            base + "/get_thumbnail", headers=public, json=lookup
+        )
+        assert response.content.startswith(b"\x89PNG")
+        ext.permissions = []
+        await update_installed_extension(ext)
+        for headers in [public, private]:
+            response = await client.post(
+                base + "/get_data", headers=headers, json=lookup
+            )
+            assert response.status_code == 403
+        # A new registration cannot revive a previous frame's binding.
+        registry.unregister(ext.id)
+        registry.register(load_wasm_extension(ext.id, tmp_path))
+        ext.permissions = [ExtensionPermission(id="assets")]
+        await update_installed_extension(ext)
+        assert (
+            await client.post(base + "/get", headers=private, json=lookup)
+        ).status_code == 403
+        # Core access survives revocation.
+        url = "/api/v1/assets/" + item["id"]
+        core = await client.get(url, headers=user_headers_from)
+        assert core.json()["ext_id"] == ext.id
+        assert (await client.delete(url, headers=user_headers_from)).status_code == 200
+    finally:
+        registry.unregister(ext.id)
+        await delete_installed_extension(ext_id=ext.id)

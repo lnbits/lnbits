@@ -120,6 +120,9 @@
     ) {
       return mediumRisk(translateFn)
     }
+    if (permission.id === 'assets') {
+      return mediumRisk(translateFn, 'extension_permission_warning_assets')
+    }
     if (permission.id === 'wallet.payments.watch') {
       return mediumRisk(
         translateFn,
@@ -173,6 +176,7 @@
       'websocket',
       'websocket.publish',
       'websocket.subscribe',
+      'assets',
       'ext.storage.read',
       'ext.storage.write',
       'ext.storage.transaction',

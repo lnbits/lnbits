@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import io
 from urllib.parse import quote
@@ -9,8 +10,13 @@ from loguru import logger
 from PIL import Image
 
 from lnbits.core.crud.assets import create_asset, get_user_assets_count
+from lnbits.core.db import db
 from lnbits.core.models.assets import Asset
+from lnbits.db import Connection
 from lnbits.settings import settings
+
+# Bound simultaneous Pillow decodes, including requests from the browser bridge.
+_image_workers = asyncio.Semaphore(2)
 
 IMAGE_MIME_TYPE_ALIASES = {
     "heic": "image/heic",
@@ -47,48 +53,66 @@ THUMBNAIL_FORMAT_MIME_TYPES = {
 
 
 async def create_user_asset(user_id: str, file: UploadFile, is_public: bool) -> Asset:
-    if not file.content_type:
-        raise ValueError("File must have a content type.")
+    contents = await read_asset_upload(file)
+    asset = await prepare_user_asset(
+        user_id,
+        file.filename,
+        file.content_type,
+        contents,
+        is_public,
+    )
+    async with db.connect() as conn:
+        await save_user_asset(asset, conn)
+    return asset
 
-    content_type = normalize_asset_mime_type(file.content_type)
-    filename = file.filename or "unnamed"
 
-    if content_type not in allowed_asset_mime_types():
-        raise ValueError(f"File type '{file.content_type}' not allowed.")
+async def read_asset_upload(file: UploadFile) -> bytes:
+    return await file.read(int(settings.lnbits_max_asset_size_mb * 1024 * 1024) + 1)
 
-    if not settings.is_unlimited_assets_user(user_id):
-        user_assets_count = await get_user_assets_count(user_id)
-        if user_assets_count >= settings.lnbits_max_assets_per_user:
+
+async def save_user_asset(asset: Asset, conn: Connection) -> None:
+    # db.connect holds the core database lock across both count and insert.
+    if not settings.is_unlimited_assets_user(asset.user_id):
+        count = await get_user_assets_count(asset.user_id, conn)
+        if count >= settings.lnbits_max_assets_per_user:
             raise ValueError(
                 f"Max upload count of {settings.lnbits_max_assets_per_user} exceeded."
             )
+    await create_asset(asset, conn)
 
-    contents = await file.read()
+
+async def prepare_user_asset(
+    user_id: str,
+    filename: str | None,
+    content_type: str | None,
+    contents: bytes,
+    is_public: bool,
+    *,
+    ext_id: str | None = None,
+) -> Asset:
+    if not content_type:
+        raise ValueError("File must have a content type.")
+    content_type = normalize_asset_mime_type(content_type)
+    if content_type not in allowed_asset_mime_types():
+        raise ValueError(f"File type '{content_type}' not allowed.")
+
     if len(contents) > settings.lnbits_max_asset_size_mb * 1024 * 1024:
         raise ValueError(
             f"File limit of {settings.lnbits_max_asset_size_mb}MB exceeded."
         )
 
-    stored_mime_type = detect_image_mime_type(contents)
-    if stored_mime_type != content_type:
-        logger.warning(
-            "Image MIME type mismatch: declared={}, detected={}",
-            content_type,
-            stored_mime_type,
-        )
-        raise ValueError(
-            "Image file content does not match declared file type. "
-            f"Declared: '{content_type}', detected: '{stored_mime_type}'."
+    async with _image_workers:
+        stored_mime_type, thumb_buffer = await asyncio.to_thread(
+            _validate_and_thumbnail, contents, content_type
         )
 
-    thumb_buffer = thumbnail_from_bytes(contents)
-
-    asset = Asset(
+    return Asset(
+        ext_id=ext_id,
         id=uuid4().hex,
         user_id=user_id,
         mime_type=stored_mime_type,
         is_public=is_public,
-        name=filename,
+        name=filename or "unnamed",
         size_bytes=len(contents),
         thumbnail_base64=(
             base64.b64encode(thumb_buffer.getvalue()).decode("utf-8")
@@ -97,9 +121,6 @@ async def create_user_asset(user_id: str, file: UploadFile, is_public: bool) -> 
         ),
         data=contents,
     )
-
-    await create_asset(asset)
-    return asset
 
 
 def normalize_asset_mime_type(content_type: str) -> str:
@@ -148,6 +169,7 @@ def detect_image_mime_type(contents: bytes) -> str:
 
     try:
         with Image.open(io.BytesIO(contents)) as image:
+            _check_image_size(image)
             image.verify()
             mime_type = PIL_IMAGE_FORMAT_MIME_TYPES.get(image.format or "")
     except Exception as exc:
@@ -164,6 +186,7 @@ def detect_image_mime_type(contents: bytes) -> str:
 def verify_pil_image(contents: bytes, mime_type: str) -> None:
     try:
         with Image.open(io.BytesIO(contents)) as image:
+            _check_image_size(image)
             image.verify()
             detected_mime_type = PIL_IMAGE_FORMAT_MIME_TYPES.get(image.format or "")
     except Exception as exc:
@@ -178,6 +201,7 @@ def verify_pil_image(contents: bytes, mime_type: str) -> None:
 def thumbnail_from_bytes(contents: bytes) -> io.BytesIO | None:
     try:
         image = Image.open(io.BytesIO(contents))
+        _check_image_size(image)
 
         thumbnail_width = min(256, settings.lnbits_asset_thumbnail_width)
         thumbnail_height = min(256, settings.lnbits_asset_thumbnail_height)
@@ -189,6 +213,31 @@ def thumbnail_from_bytes(contents: bytes) -> io.BytesIO | None:
         image.save(thumb_buffer, format=thumbnail_format)
         thumb_buffer.seek(0)
         return thumb_buffer
-    except Exception as exc:
-        logger.warning(f"Failed to create thumbnail: {exc}")
+    except Image.DecompressionBombError as exc:
+        raise ValueError("Image dimensions are too large.") from exc
+    except Exception:
+        logger.warning("Failed to create thumbnail.")
         return None
+
+
+def _check_image_size(image: Image.Image) -> None:
+    if Image.MAX_IMAGE_PIXELS and image.width * image.height > Image.MAX_IMAGE_PIXELS:
+        raise Image.DecompressionBombError("Image dimensions are too large.")
+
+
+def _validate_and_thumbnail(
+    contents: bytes, content_type: str
+) -> tuple[str, io.BytesIO | None]:
+    stored_mime_type = detect_image_mime_type(contents)
+    if stored_mime_type != content_type:
+        logger.warning(
+            "Image MIME type mismatch: declared={}, detected={}",
+            content_type,
+            stored_mime_type,
+        )
+        raise ValueError(
+            "Image file content does not match declared file type. "
+            f"Declared: '{content_type}', detected: '{stored_mime_type}'."
+        )
+
+    return stored_mime_type, thumbnail_from_bytes(contents)

@@ -194,6 +194,155 @@ expired. Changes are persisted and can trigger settlement processing and
 notifications. Completed payments return their stored status without refreshing.
 The response contains identifiers, status, amount, fee, and pending/success flags.
 
+### Product images in LNbits Assets
+
+Declare `{"id":"assets"}` in the manifest permissions. This single Medium-risk
+grant includes publishing and deletion. An administrator reviews the grant at
+installation and can revoke it under **Extension Permissions**. It applies to
+each account separately. Only an authenticated **user** route can manage images
+or read private bytes. Core supplies the account and extension IDs. Neither is
+an input to the API. Admin privileges give the extension no additional access.
+
+The [host methods](#image-assets) and the browser bridge use the same core
+Assets table, validator and thumbnail generator. Existing and core uploads
+have a null `ext_id`. An extension can only list or manage rows matching both
+the current user and its own ID. Even a public image's metadata is restricted.
+Any extension granted `assets` can read a public original or thumbnail by known
+ID, including images from core and other accounts. Publishing also makes the
+image accessible through the normal public Assets URL. Only publish images
+intended for everyone, including any embedded photo metadata.
+
+Account → Assets shows the creating extension ID and lets the user manage
+these images independently. Disabling, revoking or uninstalling leaves the
+images and their visibility intact. Uninstall removes the grant. **Review the
+source before approving a reinstall.** A fresh approval for the same ID allows
+the replacement to manage previously saved images for that account. The ID
+identifies the namespace, not a publisher. Old page sessions do not transfer.
+
+- `lnbits_max_assets_per_user` counts all core and extension images together.
+  The normal unlimited-user exemptions apply. Core serializes the final count
+  and insert. Deleting a product record does not delete its image.
+- `lnbits_max_asset_size_mb`, `lnbits_assets_allowed_mime_types`, content
+  verification and `lnbits_asset_thumbnail_*` settings apply unchanged. Use
+  a matching image MIME type, for example `image/png`. A successful upload can
+  have no thumbnail. In that case the thumbnail response has zero bytes.
+- Native calls consume host and storage calls and are unavailable inside
+  storage transactions. Guest uploads and returned images also respect the
+  configured WASM request and response byte limits. Use the bridge for local
+  files up to the core limit, including files larger than the invocation limit.
+
+#### WIT and Rust
+
+Import the optional `lnbits:extension/assets` interface in the component world.
+Existing components need no rebuild. WIT escapes the keyword `list` as `%list`.
+The SDK uses camelCase names such as `assets.getThumbnail` and `Uint8Array` for
+bytes. IDs are the 32 lowercase hex characters returned by core. Use a page
+size of 1–100 and a zero-based offset. Names are 1–255 characters.
+
+```wit
+package lnbits:extension;
+
+interface assets {
+    record query { limit: u32, offset: u32 }
+    record lookup { id: string }
+    record metadata {
+        id: string, name: string, mime-type: string, size-bytes: u32, is-public: bool
+    }
+    record page { items: list<metadata>, total: u32 }
+    record content { mime-type: string, data: list<u8> }
+    record image {
+        name: string, mime-type: string, data: list<u8>, is-public: option<bool>
+    }
+    record change { id: string, name: option<string>, is-public: option<bool> }
+    record deleted { ok: bool }
+
+    %list: func(request: query) -> page;
+    get: func(request: lookup) -> metadata;
+    get-data: func(request: lookup) -> content;
+    get-thumbnail: func(request: lookup) -> content;
+    upload: func(request: image) -> metadata;
+    update: func(request: change) -> metadata;
+    delete: func(request: lookup) -> deleted;
+}
+
+world inventory { import assets; }
+```
+
+For example, an inventory guest can save just the returned ID in the item's
+`image_id` field. Fetch the thumbnail when displaying the product. Set
+`is_public: Some(true)` only when explicitly publishing to a storefront.
+
+```rust
+use bindings::lnbits::extension::assets;
+
+fn upload_product_png(bytes: Vec<u8>) -> String {
+    assets::upload(&assets::Image {
+        name: "product.png".into(),
+        mime_type: "image/png".into(),
+        data: bytes,
+        is_public: None,
+    }).id
+}
+
+fn thumbnail(image_id: &str) -> assets::Content {
+    assets::get_thumbnail(&assets::Lookup { id: image_id.into() })
+}
+```
+
+#### Browser gallery
+
+Use the [parent bridge](#parent-bridge) on a user page. Here `request(action,
+fields)` sends `{type: 'lnbits-extension:request', id, action, ...fields}` on
+the connected port, resolves with the matching response's `data` and rejects
+on `ok: false`. Use structured cloning, not JSON serialization, for the port.
+The message's `id` correlates replies. Use `assetId` for an image.
+
+```js
+// External extension script. The page has a file input, canvas and error label.
+const picker = document.querySelector('input[type=file]')
+picker.accept = 'image/*'
+picker.onchange = async () => {
+  const file = picker.files[0]
+  if (!file) return
+  try {
+    const {id} = await request('assets.upload', {file})
+    // Save the ID through the inventory extension's own authenticated API.
+    await saveProduct({...product, image_id: id})
+    const blob = await request('assets.get_thumbnail', {assetId: id})
+    if (!blob.size) return
+    const bitmap = await createImageBitmap(blob)
+    const canvas = document.querySelector('canvas')
+    canvas.width = bitmap.width
+    canvas.height = bitmap.height
+    canvas.getContext('2d').drawImage(bitmap, 0, 0)
+    bitmap.close()
+  } catch (error) {
+    document.querySelector('#error').textContent = error.message
+  }
+}
+```
+
+| Bridge action                             | Message fields                                     | Result                                      |
+| ----------------------------------------- | -------------------------------------------------- | ------------------------------------------- |
+| `assets.upload`                           | `file` (File or Blob), optional `name`, `isPublic` | Metadata, private by default                |
+| `assets.list`                             | Optional `limit` (20), `offset` (0)                | `{items, total}` in ID order, metadata only |
+| `assets.get`                              | `assetId`                                          | Metadata                                    |
+| `assets.get_data`, `assets.get_thumbnail` | `assetId`                                          | Blob with media type                        |
+| `assets.update`                           | `assetId`, optional `name`, `isPublic`             | Updated metadata                            |
+| `assets.delete`                           | `assetId`                                          | `{ok: true}`                                |
+
+Bridge metadata contains `id`, `name`, `mime_type`, `size_bytes` and `is_public`.
+For a public product page use the same Blob calls with a published ID. Canvas
+works under the iframe CSP without a network connection or blob URL. Core
+binds the parent to the frame's registration and account for one hour.
+Reload the wrapper when the session expires or the extension is replaced.
+
+Invalid files, quota failures, revoked grants and missing images can trap a
+guest call. Bridge requests instead report an error. Show a placeholder for a
+missing image. Private and missing IDs outside the caller's scope look alike.
+Upload and storage are separate operations. If saving the product fails, check
+the product before retrying or deleting an unused upload.
+
 ### Local Nostr operations
 
 Every WASM extension can import `lnbits:extension/nostr`, including in a public
@@ -764,6 +913,7 @@ remain in the parent. Supported actions include:
 
 | Action family                                                    | Purpose and boundary                                                                               |
 | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| [`assets.*`](#browser-gallery)                                   | Upload and manage images, read public image bytes by ID                                            |
 | `context`, `api`                                                 | Call registered routes, confirm [downloads](#downloadable-files) and read UI context               |
 | `ui.notify`                                                      | Display a browser notification/toast; separate from delivery to a user's notification channels     |
 | `ui.download_csv`                                                | Download a bounded CSV table after parent confirmation; validate filenames and escape formulas     |
@@ -843,28 +993,29 @@ A grant enables a free extension immediately. Paid extensions use the usual
 payment flow. Revoking a grant disables the extension for that account and
 closes its outbound WebSockets.
 
-| Capability                                     | Permission / restriction                                                                     |
-| ---------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| HTTP attachments                               | `ext.download` on HTTP-mode routes, subject to the route's existing access checks            |
-| Private storage reads and writes               | `ext.storage.read`, `ext.storage.write`; requires an owner                                   |
-| Atomic extension storage updates               | `ext.storage.transaction` plus the storage permissions for each call                         |
-| Public reads and public append                 | `ext.storage.read_public`, `ext.storage.append_public`; explicit table/field/source policies |
-| List wallets / read balance                    | `wallet.list`, `wallet.balance.read`; accessible user wallets                                |
-| Refresh payment status                         | `wallet.payments.refresh`; user's wallet with permission to view payments                    |
-| Create invoices and read Lightning addresses   | `wallet.create_invoice` on the user's wallet                                                 |
-| Public invoice creation                        | `wallet.create_invoice_public`; wallet selected through an approved stored source            |
-| Interactive outgoing payments                  | `wallet.pay_invoice`; user's wallet                                                          |
-| Background outgoing payments                   | `wallet.pay_invoice_background` plus an enabled per-wallet user grant                        |
-| Observe additional wallet payments             | `wallet.payments.watch` plus a per-wallet watch grant                                        |
-| Currency rates, conversions, invoice utilities | `utils.basic`                                                                                |
-| Outbound HTTPS                                 | `http.request`; approved origins and host network restrictions                               |
-| Publish signed Nostr events                    | `nostr.publish`; public WSS relays with host-enforced limits                                 |
-| Another extension's API                        | `extension.api.request`; approved target/read-write policy and interactive account token     |
-| Core user notifications                        | `notifications.send_user_notification`; resolved user's saved channel settings               |
-| Server-published channel messages              | `websocket.publish`; approved rate policy                                                    |
-| Outbound WebSocket connections                 | `websocket.connect` in an admin-only extension, with an `events.onWebSocket` handler         |
-| Browser channel access                         | `websocket.subscribe`; parent-managed connection                                             |
-| User / shared schedules                        | `scheduler.user` / `scheduler.extension`; approved handler, cron, timezone                   |
+| Capability                                       | Permission / restriction                                                                     |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| [Image assets](#product-images-in-lnbits-assets) | `assets` for the current extension and account, or public image reads by ID                  |
+| HTTP attachments                                 | `ext.download` on HTTP-mode routes, subject to the route's existing access checks            |
+| Private storage reads and writes                 | `ext.storage.read`, `ext.storage.write`; requires an owner                                   |
+| Atomic extension storage updates                 | `ext.storage.transaction` plus the storage permissions for each call                         |
+| Public reads and public append                   | `ext.storage.read_public`, `ext.storage.append_public`; explicit table/field/source policies |
+| List wallets / read balance                      | `wallet.list`, `wallet.balance.read`; accessible user wallets                                |
+| Refresh payment status                           | `wallet.payments.refresh`; user's wallet with permission to view payments                    |
+| Create invoices and read Lightning addresses     | `wallet.create_invoice` on the user's wallet                                                 |
+| Public invoice creation                          | `wallet.create_invoice_public`; wallet selected through an approved stored source            |
+| Interactive outgoing payments                    | `wallet.pay_invoice`; user's wallet                                                          |
+| Background outgoing payments                     | `wallet.pay_invoice_background` plus an enabled per-wallet user grant                        |
+| Observe additional wallet payments               | `wallet.payments.watch` plus a per-wallet watch grant                                        |
+| Currency rates, conversions, invoice utilities   | `utils.basic`                                                                                |
+| Outbound HTTPS                                   | `http.request`; approved origins and host network restrictions                               |
+| Publish signed Nostr events                      | `nostr.publish`; public WSS relays with host-enforced limits                                 |
+| Another extension's API                          | `extension.api.request`; approved target/read-write policy and interactive account token     |
+| Core user notifications                          | `notifications.send_user_notification`; resolved user's saved channel settings               |
+| Server-published channel messages                | `websocket.publish`; approved rate policy                                                    |
+| Outbound WebSocket connections                   | `websocket.connect` in an admin-only extension, with an `events.onWebSocket` handler         |
+| Browser channel access                           | `websocket.subscribe`; parent-managed connection                                             |
+| User / shared schedules                          | `scheduler.user` / `scheduler.extension`; approved handler, cron, timezone                   |
 
 The [download response](#downloadable-files) is available on public, owner-context,
 user and admin HTTP routes only. It adds no host method for events, jobs or sockets.
@@ -942,7 +1093,7 @@ in the permission column means the method requires no separate grant. The
 identity and ownership checks still apply.
 
 [Wallets](#wallet-calls-by-execution-context) · [Onchain](#onchain-checkouts) ·
-[Storage](#storage) · [Schedules and notifications](#schedules-and-notifications) ·
+[Image assets](#image-assets) · [Storage](#storage) · [Schedules and notifications](#schedules-and-notifications) ·
 [Network and WebSockets](#network-and-websockets) ·
 [System and utilities](#system-and-utilities) · [Nostr](#nostr)
 
@@ -1014,6 +1165,22 @@ record leaves the outcome uncertain. Do not retry the payout on that basis.
 configured wallet. If the invocation has an owner, it must match the wallet
 owner, including for public reservations and status reads. See
 [core onchain checkouts](#core-onchain-checkouts) for the token binding.
+
+#### Image assets
+
+| Host method            | Permission | Contexts             | Ownership and limits                                                    |
+| ---------------------- | ---------- | -------------------- | ----------------------------------------------------------------------- |
+| `assets.list`          | `assets`   | User route           | Paginated metadata for this user and extension.                         |
+| `assets.get`           | `assets`   | User route           | Metadata by owned ID.                                                   |
+| `assets.get_data`      | `assets`   | All except Handshake | Public by ID. Private only on a User route for this user and extension. |
+| `assets.get_thumbnail` | `assets`   | All except Handshake | Same visibility and ownership checks as the original.                   |
+| `assets.upload`        | `assets`   | User route           | Private by default. Shares the core account quota.                      |
+| `assets.update`        | `assets`   | User route           | Change name or visibility of an owned image.                            |
+| `assets.delete`        | `assets`   | User route           | Delete an owned image.                                                  |
+
+See the [WIT and Rust example](#wit-and-rust) and [browser gallery](#browser-gallery).
+Public owner resolution, schedules, events, admin routes and sockets never
+supply private image access.
 
 #### Storage
 

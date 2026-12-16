@@ -9,6 +9,7 @@ from lnbits.db import FilterModel
 
 class AssetInfo(BaseModel):
     id: str
+    ext_id: str | None = None
     mime_type: str
     name: str
     is_public: bool = False

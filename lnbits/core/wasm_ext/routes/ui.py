@@ -27,6 +27,7 @@ from .api import (
     _wasm_extension_api_path,
     _wasm_extension_route_auth,
 )
+from .asset_bridge import asset_bridge_token
 from .manifest import web_manifest_path
 from .security import (
     consume_wasm_extension_frame_token,
@@ -341,6 +342,11 @@ def _wasm_extension_frame_config(
             "routeParams": _map_wasm_extension_route_params(route_params, path_params),
             "query": query,
             "permissions": sorted(permissions),
+            "assetFrame": (
+                asset_bridge_token(extension, user_id if auth == "user" else None)
+                if "assets" in permissions
+                else None
+            ),
             "apiRoutes": _wasm_extension_bridge_api_routes(extension, public),
         },
     }

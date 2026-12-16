@@ -33,6 +33,7 @@ async def test_reviews_url_migration_resets_once(
         async with db.connect() as conn:
             await migrations.m000_create_migrations_table(conn)
             await migrations.m001_initial(conn)
+            await migrations.m037_create_assets_table(conn)
             await conn.execute("""INSERT INTO extensions ("user", extension, active)
                 VALUES ('member', 'demo', true)""")
             await conn.execute("""
