@@ -245,7 +245,7 @@ async def test_extension_first_only_falls_back_on_explicit_miss(
         Response("invalid JSON"),
         JSONResponse({"status": "ERROR", "reason": "Unknown username"}),
         JSONResponse({"status": "ERROR", "code": "ADDRESS_NOT_FOUND"}),
-        JSONResponse(missing | {"reason": ""}),
+        JSONResponse(missing | {"reason": " "}),
         JSONResponse(missing | {"code": "UNAVAILABLE"}),
         JSONResponse(missing | {"callback": str(pay.callback)}),
         JSONResponse({"tag": "payRequest"}),
@@ -254,7 +254,7 @@ async def test_extension_first_only_falls_back_on_explicit_miss(
         ),
     ]:
         result = (await client.get(path)).json()
-        assert result["status"] == "ERROR" and "callback" not in result, reply
+        assert result.get("status") == "ERROR" and "callback" not in result, reply
     reply = JSONResponse(missing)
     assert (await client.get(path)).json()["callback"].endswith(f"/wallet/{name}/cb")
     settings.deactivate_extension_paths(ext.id)
@@ -489,6 +489,20 @@ async def test_conflicting_install_and_upgrade_preserve_state(
         await delete_installed_extension(ext_id=ext.id)
 
 
+async def test_invalid_upgrade_archive_preserves_current_handler(handler, mocker):
+    _, client, ext, pay = handler
+    with zipfile.ZipFile(ext.zip_path, "w") as archive:
+        archive.write(ext.wasm_ext_dir / "config.json", f"{ext.id}/config.json")
+    previous = ext.zip_path.read_bytes()
+    request = _mock_release_download(mocker, ext, ext.id, archive_hash="0" * 64)
+    with pytest.raises(HTTPException, match="hash") as exc:
+        await api_install_extension(request)
+    assert exc.value.status_code == 400
+    assert ext.zip_path.read_bytes() == previous
+    assert load_wasm_extension(ext.id).version == ext.version
+    assert (await client.get(LOOKUP)).json()["callback"] == str(pay.callback)
+
+
 async def test_current_handler_can_upgrade(handler, settings, mocker):
     _, client, ext, pay = handler
     request = _mock_release_download(mocker, ext, ext.id)
@@ -496,39 +510,48 @@ async def test_current_handler_can_upgrade(handler, settings, mocker):
     stored = await get_installed_extension(ext.id)
     assert stored and stored.active and stored.version == request.version
     redirect = settings.find_extension_redirect(LOOKUP, [])
-    assert redirect and redirect.redirect_to_path == "/v2/{username}"
+    assert redirect and redirect.ext_id == ext.id
+    assert redirect.redirect_to_path == "/v2/{username}"
     assert (await client.get(LOOKUP)).json()["callback"] == str(pay.callback)
 
 
+@pytest.mark.parametrize("reload_active", [False, True])
 async def test_automatic_update_checks_conflicts_before_deactivation(
-    handler, settings, mocker
+    handler, settings, mocker, reload_active
 ):
     _, _, ext, _ = handler
-    settings.lnbits_autoupdate_extensions_interval_hours = 1
-    settings.set_extension_redirects(ext.id, [])
+    if reload_active:
+        settings.lnbits_autoupdate_extensions_interval_hours = 1
+        settings.set_extension_redirects(ext.id, [])
+    else:
+        await deactivate_extension(ext.id)
     settings.activate_extension_paths("python", PYTHON)
     ext.zip_path.write_bytes(b"previous archive")
     before = await get_installed_extension(ext.id)
     _mock_release_download(mocker, ext, ext.id)
-    await auto_update_extensions(reload_active=True)
+    await auto_update_extensions(reload_active=reload_active)
     assert await get_installed_extension(ext.id) == before
-    assert ext.id not in settings.lnbits_deactivated_extensions
+    assert (ext.id in settings.lnbits_deactivated_extensions) == (not reload_active)
+    assert await get_db_version(ext.id) is None
     assert ext.zip_path.read_bytes() == b"previous archive"
     assert load_wasm_extension(ext.id).version == ext.version
     redirect = settings.find_extension_redirect(LOOKUP, [])
     assert redirect and redirect.ext_id == "python"
     # The same automatic update proceeds once the conflicting slot is free.
     settings.deactivate_extension_paths("python")
-    await auto_update_extensions(reload_active=True)
+    await auto_update_extensions(reload_active=reload_active)
     updated = await get_installed_extension(ext.id)
-    assert updated and updated.active and updated.version == "2.0.0"
+    assert updated and updated.version == "2.0.0" and updated.active == reload_active
     redirect = settings.find_extension_redirect(LOOKUP, [])
-    assert redirect and redirect.ext_id == ext.id
+    if reload_active:
+        assert redirect and redirect.ext_id == ext.id
+    else:
+        assert not redirect
 
 
-def _mock_release_download(mocker, source, ext_id, version="2.0.0"):
+def _mock_release_download(mocker, source, ext_id, version="2.0.0", archive_hash=None):
     release = make_extension_release(ext_id, version)
-    release.hash = None
+    release.hash = archive_hash
     mocker.patch.object(
         InstallableExtension, "get_extension_release", return_value=release
     )

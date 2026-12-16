@@ -709,7 +709,7 @@ class InstallableExtension(BaseModel):
             # remove downloaded archive
             if ext_zip_file.is_file():
                 os.remove(ext_zip_file)
-            raise AssertionError("File hash missmatch. Will not install.")
+            raise ExtensionDownloadError("File hash mismatch. Will not install.")
 
     def load_archive_config(self) -> dict[str, Any]:
         if not self.zip_path.is_file():
