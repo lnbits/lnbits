@@ -8,7 +8,6 @@ from loguru import logger
 
 from lnbits.core.crud.extensions import get_installed_extension
 from lnbits.core.db import core_app_extra
-from lnbits.core.models.extensions import LNURL_ADDRESS_HANDLER, ExtensionPermission
 from lnbits.core.services.extensions import get_wasm_runtime_limits_for_extension
 from lnbits.core.services.scheduler import scheduler
 from lnbits.settings import settings
@@ -33,7 +32,7 @@ async def register_wasm_extension(app: FastAPI, ext_id: str) -> WasmExtension:
     if any(r.lightning_address_handler for r in loaded.config.api_routes):
         installed = await get_installed_extension(ext_id)
         if installed:
-            redirects = wasm_extension_redirects(loaded, installed.permissions)
+            redirects = loaded.config.extension_redirects(installed.permissions)
     core_app_extra.wasm_extension_registry.require_available(loaded)
     module_size = _format_wasm_extension_size(loaded.module_path.stat().st_size)
     # Reject conflicts before publishing any routes. No awaits during registration.
@@ -64,22 +63,6 @@ def unregister_wasm_extension(app: FastAPI, ext_id: str) -> None:
     core_app_extra.wasm_extension_registry.unregister(ext_id)
     if routes_removed:
         logger.info(f"Unloaded WASM extension API routes for '{ext_id}'.")
-
-
-def wasm_extension_redirects(
-    extension: WasmExtension, permissions: list[ExtensionPermission]
-) -> list[dict]:
-    if not any(p.id == LNURL_ADDRESS_HANDLER for p in permissions):
-        return []
-    return [
-        {
-            "from_path": "/.well-known/lnurlp",
-            "redirect_to_path": route.path,
-            "wasm": True,
-        }
-        for route in extension.config.api_routes
-        if route.lightning_address_handler
-    ]
 
 
 def _format_wasm_extension_size(size_bytes: int) -> str:

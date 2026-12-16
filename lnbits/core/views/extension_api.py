@@ -60,6 +60,7 @@ from lnbits.core.models.extensions import (
 from lnbits.core.models.users import Account, AccountId
 from lnbits.core.services import check_transaction_status, create_invoice
 from lnbits.core.services.extensions import (
+    ExtensionPreflightError,
     activate_extension,
     deactivate_extension,
     get_current_wasm_invocations,
@@ -80,7 +81,6 @@ from lnbits.core.wasm_ext.api.permissions import (
     validate_extension_permissions,
     validate_wasm_extension_permissions,
 )
-from lnbits.core.wasm_ext.routes.register import wasm_extension_redirects
 from lnbits.core.wasm_ext.wasm.component import WasmCompilationError
 from lnbits.db import Page
 from lnbits.decorators import (
@@ -141,7 +141,7 @@ async def api_install_extension(data: CreateExtension):
             allow_admin_policy_overrides=True,
         )
 
-    except ExtensionDownloadError as exc:
+    except (ExtensionDownloadError, ExtensionPreflightError) as exc:
         raise HTTPException(HTTPStatus.BAD_REQUEST, str(exc)) from exc
     except WasmCompilationError as exc:
         # The compiler rejected the staged release before replacing installed files.
@@ -1154,7 +1154,7 @@ async def _save_wasm_permissions(extension: InstallableExtension) -> None:
     ):
         return await update_installed_extension(extension)
 
-    redirects = wasm_extension_redirects(loaded, extension.permissions)
+    redirects = loaded.config.extension_redirects(extension.permissions)
     current = settings.find_extension_redirect("/.well-known/lnurlp", [])
     registered = current and current.ext_id == extension.id
     if bool(registered) == bool(redirects):

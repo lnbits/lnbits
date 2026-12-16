@@ -269,6 +269,13 @@ class InstalledExtensionsSettings(LNbitsSettings):
         self._remove_extension_redirects(ext_id)
 
     def set_extension_redirects(self, ext_id: str, ext_redirects: list[dict]):
+        paths = self.validate_extension_redirects(ext_id, ext_redirects)
+        self._remove_extension_redirects(ext_id)
+        self.lnbits_extensions_redirects += paths
+
+    def validate_extension_redirects(
+        self, ext_id: str, ext_redirects: list[dict]
+    ) -> list[RedirectPath]:
         ext_redirect_paths = [
             RedirectPath(**{"ext_id": ext_id, **er}) for er in ext_redirects
         ]
@@ -283,9 +290,7 @@ class InstalledExtensionsSettings(LNbitsSettings):
                 f"Cannot redirect for extension '{ext_id}'."
                 f" Already mapped by {existing_redirects}."
             )
-
-        self._remove_extension_redirects(ext_id)
-        self.lnbits_extensions_redirects += ext_redirect_paths
+        return ext_redirect_paths
 
     def _remove_extension_redirects(self, ext_id: str):
         self.lnbits_extensions_redirects = [

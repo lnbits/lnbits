@@ -1,7 +1,7 @@
 import asyncio
 import importlib
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager, suppress
+from collections.abc import AsyncIterator, Iterator, Mapping
+from contextlib import asynccontextmanager, contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -45,6 +45,7 @@ from lnbits.core.wasm_ext.api.outbound_websockets import outbound_websockets
 from lnbits.core.wasm_ext.api.permissions import validate_wasm_extension_permissions
 from lnbits.core.wasm_ext.storage.transactions import StorageSession
 from lnbits.core.wasm_ext.wasm.component import warm_wasm_extension
+from lnbits.core.wasm_ext.wasm.config import parse_wasm_extension_config
 from lnbits.core.wasm_ext.wasm.loader import is_wasm_extension_id, load_wasm_extension
 from lnbits.core.wasm_ext.wasm.scheduler import ensure_wasm_extension_schedules
 from lnbits.db import Connection
@@ -84,6 +85,10 @@ _wasm_invocation_handles: dict[str, WasmInvocationHandle] = {}
 _wasm_capacity_changed = asyncio.Event()
 _wasm_invocations_marked_stale = False
 _wasm_invocations_last_cleanup_at: datetime | None = None
+
+
+class ExtensionPreflightError(ValueError):
+    """The candidate was rejected before changing the installed extension."""
 
 
 class WasmInvocationCapacityError(ValueError):
@@ -246,22 +251,30 @@ async def install_extension(
 
     await check_extensions_limit(installed_ext)
 
-    if not skip_download:
-        await ext_info.download_archive()
-
-    extension_config = ext_info.load_archive_config()
-    ext_info.validate_archive(extension_config)
-    if ext_info.meta.installed_release:
-        release = ext_info.meta.installed_release
-        release.admin_only = release.admin_only or extension_config.get(
-            "admin_only", False
-        )
-    ext_info.permissions = validate_wasm_extension_permissions(
-        ext_info,
-        granted_permissions,
-        extension_config,
-        allow_admin_policy_overrides=allow_admin_policy_overrides,
+    archive = (
+        nullcontext()
+        if skip_download
+        else _stage_extension_archive(ext_info, installed_ext)
     )
+    async with archive:
+        try:
+            extension_config = ext_info.load_archive_config()
+            ext_info.validate_archive(extension_config)
+            if ext_info.meta.installed_release:
+                release = ext_info.meta.installed_release
+                release.admin_only = release.admin_only or extension_config.get(
+                    "admin_only", False
+                )
+            ext_info.permissions = _validate_install_permissions(
+                ext_info,
+                granted_permissions,
+                extension_config,
+                allow_admin_policy_overrides=allow_admin_policy_overrides,
+            )
+        except ValueError as exc:
+            if skip_download:
+                raise
+            raise ExtensionPreflightError(str(exc)) from exc
 
     if extension_config.get("extension_type") == "wasm":
         await _extract_wasm_archive(ext_info)
@@ -900,42 +913,81 @@ async def _auto_update_extension(
     updated.version = release.version
     updated.meta.installed_release = release
 
-    # Stage downloads so cancellation cannot discard the installed release's archive.
+    async with _stage_extension_archive(updated, ext):
+        current = await get_installed_extension(ext.id)
+        if not current or current.meta != ext.meta:
+            raise ValueError("Installed extension changed during update.")
+        # Downloads can outlast an admin changing activation or permission grants.
+        updated.active = ext.active = current.active
+        updated.permissions = current.permissions
+        permissions = _validate_extension_update(updated)
+        if (
+            not settings.lnbits_running
+            or (
+                reload_active
+                and settings.lnbits_autoupdate_extensions_interval_hours == 0
+            )
+            or settings.lnbits_extensions_deactivate_all
+        ):
+            raise ValueError("Extension auto-update stopped before installation.")
+        try:
+            return await _install_extension_update(updated, permissions, reload_active)
+        except (Exception, asyncio.CancelledError):
+            await deactivate_extension(ext.id)
+            raise
+
+
+@asynccontextmanager
+async def _stage_extension_archive(
+    updated: InstallableExtension, installed: InstallableExtension | None
+) -> AsyncIterator[None]:
+    # Keep the installed archive available if preflight rejects an upgrade.
     zip_path = updated.zip_path
+    if not installed:
+        await updated.download_archive()
+        try:
+            yield
+        except ExtensionPreflightError:
+            zip_path.unlink(missing_ok=True)
+            raise
+        return
+
     with TemporaryDirectory(dir=zip_path.parent) as backup_dir:
         downloaded = Path(backup_dir, "update.zip")
         await updated.download_archive(archive_path=downloaded)
         backup = Path(backup_dir, "installed.zip")
         if zip_path.is_file():
             zip_path.replace(backup)
-        installing = False
         try:
             downloaded.replace(zip_path)
-            current = await get_installed_extension(ext.id)
-            if not current or current.meta != ext.meta:
-                raise ValueError("Installed extension changed during update.")
-            # Downloads can outlast an admin changing activation or permission grants.
-            updated.active = ext.active = current.active
-            updated.permissions = current.permissions
-            permissions = _validate_extension_update(updated)
-            if (
-                not settings.lnbits_running
-                or (
-                    reload_active
-                    and settings.lnbits_autoupdate_extensions_interval_hours == 0
-                )
-                or settings.lnbits_extensions_deactivate_all
-            ):
-                raise ValueError("Extension auto-update stopped before installation.")
-            installing = True
-            return await _install_extension_update(updated, permissions, reload_active)
+            yield
         except (Exception, asyncio.CancelledError):
             zip_path.unlink(missing_ok=True)
             if backup.is_file():
                 backup.replace(zip_path)
-            if installing:
-                await deactivate_extension(ext.id)
             raise
+
+
+def _validate_install_permissions(
+    ext: InstallableExtension,
+    grants: list[ExtensionPermission] | None,
+    config: dict[str, Any],
+    *,
+    allow_admin_policy_overrides: bool = False,
+) -> list[ExtensionPermission]:
+    if config.get("extension_type") != "wasm":
+        return []
+    candidate = parse_wasm_extension_config(ext.id, config)
+    permissions = validate_wasm_extension_permissions(
+        ext,
+        grants,
+        candidate,
+        allow_admin_policy_overrides=allow_admin_policy_overrides,
+    )
+    settings.validate_extension_redirects(
+        ext.id, candidate.extension_redirects(permissions)
+    )
+    return permissions
 
 
 def _validate_extension_update(ext: InstallableExtension) -> list[ExtensionPermission]:
@@ -956,7 +1008,7 @@ def _validate_extension_update(ext: InstallableExtension) -> list[ExtensionPermi
     ):
         logger.info(f"Skipping extension '{ext.id}': permission approval required.")
         raise ValueError("Extension update requires permission approval.")
-    return validate_wasm_extension_permissions(ext, requested, config)
+    return _validate_install_permissions(ext, requested, config)
 
 
 async def _install_extension_update(

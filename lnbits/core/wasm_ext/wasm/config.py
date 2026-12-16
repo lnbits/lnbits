@@ -120,6 +120,19 @@ class WasmExtensionConfig(_StrictWasmModel):
     permissions: list[ExtensionPermission] = Field(default_factory=list)
     schedules: list[SchedulePolicy] = Field(default_factory=list, max_length=100)
 
+    def extension_redirects(self, permissions: list[ExtensionPermission]) -> list[dict]:
+        if not any(p.id == LNURL_ADDRESS_HANDLER for p in permissions):
+            return []
+        return [
+            {
+                "from_path": "/.well-known/lnurlp",
+                "redirect_to_path": route.path,
+                "wasm": True,
+            }
+            for route in self.api_routes
+            if route.lightning_address_handler
+        ]
+
     @model_validator(mode="after")
     def validate_lightning_address_routes(self):
         routes = [r for r in self.api_routes if r.is_lightning_address_route]

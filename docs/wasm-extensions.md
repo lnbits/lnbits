@@ -500,13 +500,15 @@ calling `GET /api/v1/ext/demo/well-known/alice` in process. No proxy rewrite
 or new WIT import is needed. Declare exactly one handler. Its only path
 parameter must be a whole `{username}` segment. Core lowercases the name
 and accepts letters a–z, digits, dot, underscore and dash, with an optional
-`+tag`. The lookup forwards no query parameters, cookies or credentials.
+`+tag`. The lookup preserves the request's client address for IP filtering
+and rate limits. Each path has its own limit. It forwards no query
+parameters, cookies, credentials or forwarding headers.
 The route's `path_params` and `ownerContext` still apply.
 
 Return an LNURL-pay `payRequest` with an absolute callback such as
-`https://example.com/api/v1/ext/demo/invoice/42`. Return an LNURL error
-for unknown names. The handler itself may serve invoices. For a separate
-callback, mark its route with `lightning_address_callback`. Both require
+`https://example.com/api/v1/ext/demo/invoice/42`. The handler itself may
+serve invoices. For a separate callback, mark its route with
+`lightning_address_callback`. Both require
 a public GET and a public export. The callback must match the configured
 public origin and the same extension. Encoded paths, credentials, fragments
 and redirects are unsupported. Other routes cannot opt in through OpenAPI.
@@ -518,14 +520,32 @@ request [public invoice creation](#payments-events-and-notifications)
 for an approved stored source and commit to the exact metadata bytes.
 The address grant alone gives no wallet access.
 
+If the extension has checked its records and the name is unassigned,
+return HTTP 200 with exactly these three JSON fields. The `reason` can
+be any nonempty message. LNbits uses the code to decide whether to try
+the core wallet with the same name.
+
+```json
+{"status": "ERROR", "code": "ADDRESS_NOT_FOUND", "reason": "Unknown address"}
+```
+
+Never return this code when a lookup fails. A timeout (five seconds),
+an HTTP error (including 404, 429 and 5xx), any other error response,
+malformed data or an invalid callback returns an LNURL error to the
+wallet. This prevents a temporary failure from changing the recipient.
+
 `lnbits_ln_address_mode` controls precedence for both wallet types.
 
 - `core_first` tries the extension only if core has no matching wallet.
-- `extension_first` tries core after an unknown name, error or invalid reply.
+- `extension_first` tries core only if no handler is registered or the
+  WASM handler explicitly reports an unassigned name as shown above.
+  Existing Python handlers keep their legacy fallback behavior.
 - `extension_only` returns an error when the extension cannot resolve the name.
 
 Only one extension can register for the instance domain. An existing Python
-handler also occupies this slot. Grant the permission at installation or via
+handler also occupies this slot. LNbits checks the proposed routes and
+grants before installing or upgrading a WASM extension and checks again
+at activation. Grant the permission at installation or via
 the admin permissions API. Directory discovery alone cannot grant it.
 Deactivation, uninstall and revocation release the slot. Reactivation,
 restart and upgrade use the current manifest and saved grants.

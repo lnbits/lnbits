@@ -1,3 +1,4 @@
+import asyncio
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
@@ -65,7 +66,7 @@ async def api_wallet_lightning_address_response(
     redirect = settings.find_extension_redirect(path, request.get("headers", []))
     if redirect:
         resp = await _check_extension_well_known(redirect, path, username, request)
-        if resp and resp.ok:
+        if resp is not None and (resp.ok or redirect.wasm):
             return resp
 
     if core_response is not None:
@@ -197,8 +198,11 @@ async def api_payments_pay_lnurl(
 async def _check_extension_well_known(
     redirect: RedirectPath, path: str, username: str, request: Request
 ) -> LnurlPayResponse | LnurlErrorResponse | None:
-    target: str | httpx.URL = redirect.new_path_from(path)
+    failure = LnurlErrorResponse(reason="Lightning address lookup failed.")
+    if request.client is None:
+        return failure
     try:
+        target: str | httpx.URL = redirect.new_path_from(path)
         if redirect.wasm:
             parts = username.split("+")
             if (
@@ -206,7 +210,7 @@ async def _check_extension_well_known(
                 or username in {".", ".."}
                 or not all(LIGHTNING_ADDRESS_REGEX.fullmatch(p) for p in parts)
             ):
-                return None
+                return failure
             target = httpx.URL(str(request.base_url)).join(target)
             route = local_lnurl_route(target, request.app)
             if (
@@ -214,38 +218,51 @@ async def _check_extension_well_known(
                 or route.path
                 != f"/api/v1/ext/{redirect.ext_id}{redirect.redirect_to_path}"
             ):
-                return None
+                return failure
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=request.app),
+            transport=httpx.ASGITransport(app=request.app, client=request.client),
             base_url=str(request.base_url),
             follow_redirects=False,
             trust_env=False,
         ) as client:
-            response = await client.get(
-                target,
-                headers={"accept": "application/json"},
-            )
+            # ASGITransport does not enforce HTTPX's network timeouts.
+            async with asyncio.timeout(5 if redirect.wasm else None):
+                response = await client.get(
+                    target, headers={"accept": "application/json"}
+                )
 
         response.raise_for_status()
-        response_data = response.json()
         if redirect.wasm:
-            if (
-                not isinstance(response_data, dict)
-                or response_data.get("tag") != "payRequest"
-                or response_data.get("status", "OK") != "OK"
-            ):
-                return None
-            pay = LnurlPayResponse.model_validate(response_data)
-            callback = local_lnurl_route(httpx.URL(str(pay.callback)), request.app)
-            if not callback or not callback.path.startswith(
-                f"/api/v1/ext/{redirect.ext_id}/"
-            ):
-                return None
-            return pay
+            return _wasm_address_response(response, redirect.ext_id, request)
+        response_data = response.json()
         try:
             return LnurlPayResponse.model_validate(response_data)
         except ValidationError:
             return LnurlErrorResponse.model_validate(response_data)
     except Exception:
         logger.warning(f"Failed to resolve Lightning address via '{redirect.ext_id}'.")
+        return failure if redirect.wasm else None
+
+
+def _wasm_address_response(
+    response: httpx.Response, ext_id: str, request: Request
+) -> LnurlPayResponse | None:
+    """Only an explicit miss may change the recipient to a core wallet."""
+    data = response.json()
+    if response.status_code != HTTPStatus.OK or not isinstance(data, dict):
+        raise ValueError("Invalid Lightning address response.")
+    if (
+        data.keys() == {"status", "code", "reason"}
+        and data["status"] == "ERROR"
+        and data["code"] == "ADDRESS_NOT_FOUND"
+        and isinstance(data["reason"], str)
+        and data["reason"].strip()
+    ):
         return None
+    if data.get("tag") != "payRequest" or data.get("status", "OK") != "OK":
+        raise ValueError("Expected an LNURL pay request.")
+    pay = LnurlPayResponse.model_validate(data)
+    callback = local_lnurl_route(httpx.URL(str(pay.callback)), request.app)
+    if not callback or not callback.path.startswith(f"/api/v1/ext/{ext_id}/"):
+        raise ValueError("Invalid Lightning address callback.")
+    return pay
