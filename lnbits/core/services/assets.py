@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import io
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -8,6 +9,7 @@ import filetype
 from fastapi import UploadFile
 from loguru import logger
 from PIL import Image
+from starlette.concurrency import run_in_threadpool
 
 from lnbits.core.crud.assets import create_asset, get_user_assets_count
 from lnbits.core.db import db
@@ -15,8 +17,10 @@ from lnbits.core.models.assets import Asset
 from lnbits.db import Connection
 from lnbits.settings import settings
 
-# Bound simultaneous Pillow decodes, including requests from the browser bridge.
-_image_workers = asyncio.Semaphore(2)
+# WASM callers can occupy every default executor thread while waiting for us.
+_MAX_IMAGE_WORKERS = 2
+_image_executor: ThreadPoolExecutor | None = None
+_image_workers = asyncio.Semaphore(_MAX_IMAGE_WORKERS)
 
 IMAGE_MIME_TYPE_ALIASES = {
     "heic": "image/heic",
@@ -50,6 +54,15 @@ THUMBNAIL_FORMAT_MIME_TYPES = {
     "jpeg": "image/jpeg",
     "png": "image/png",
 }
+
+
+async def shutdown_asset_workers() -> None:
+    global _image_executor, _image_workers
+    if _image_executor is not None:
+        await run_in_threadpool(_image_executor.shutdown)
+        _image_executor = None
+        # A restarted application can use a different event loop.
+        _image_workers = asyncio.Semaphore(_MAX_IMAGE_WORKERS)
 
 
 async def create_user_asset(user_id: str, file: UploadFile, is_public: bool) -> Asset:
@@ -107,10 +120,7 @@ async def prepare_user_asset(
             f"File limit of {settings.lnbits_max_asset_size_mb}MB exceeded."
         )
 
-    async with _image_workers:
-        stored_mime_type, thumb_buffer = await asyncio.to_thread(
-            _validate_and_thumbnail, contents, content_type
-        )
+    stored_mime_type, thumb_buffer = await _process_image(contents, content_type)
 
     return Asset(
         ext_id=ext_id,
@@ -224,6 +234,36 @@ def thumbnail_from_bytes(contents: bytes) -> io.BytesIO | None:
     except Exception:
         logger.warning("Failed to create thumbnail.")
         return None
+
+
+async def _process_image(
+    contents: bytes, content_type: str
+) -> tuple[str, io.BytesIO | None]:
+    global _image_executor
+    slots = _image_workers
+    await slots.acquire()
+    try:
+        if not settings.lnbits_running or slots is not _image_workers:
+            raise RuntimeError("Asset processing stopped.")
+        if _image_executor is None:
+            _image_executor = ThreadPoolExecutor(
+                max_workers=_MAX_IMAGE_WORKERS, thread_name_prefix="lnbits-assets"
+            )
+        work = asyncio.get_running_loop().run_in_executor(
+            _image_executor, _validate_and_thumbnail, contents, content_type
+        )
+    except BaseException:
+        slots.release()
+        raise
+
+    # Cancelling the caller cannot stop Pillow. Hold the slot until it exits.
+    def finished(done: asyncio.Future[tuple[str, io.BytesIO | None]]) -> None:
+        slots.release()
+        if not done.cancelled():
+            done.exception()  # Observe failures even if the caller went away.
+
+    work.add_done_callback(finished)
+    return await asyncio.shield(work)
 
 
 def _check_image_size(image: Image.Image) -> None:

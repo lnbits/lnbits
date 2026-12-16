@@ -26,7 +26,7 @@ from ..api.assets import (
 )
 from ..api.host import ExtensionHostAPI
 from ..wasm.loader import WasmExtension
-from .api import _read_json_object
+from .api import WasmRequestBodyTooLargeError, _read_json_object
 
 asset_bridge_router = APIRouter(prefix="/api/v1/wasm-assets", include_in_schema=False)
 
@@ -82,7 +82,12 @@ async def manage_asset(
     action: Literal["list", "get", "get_data", "get_thumbnail", "update", "delete"],
     api: Annotated[ExtensionAssetsAPI, Depends(asset_bridge)],
 ) -> BaseModel | Response:
-    body = await _read_json_object(request, max_body_bytes=4096)
+    try:
+        body = await _read_json_object(request, max_body_bytes=4096)
+    except WasmRequestBodyTooLargeError as exc:
+        raise HTTPException(413, str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(400, "Invalid asset request.") from exc
     if action == "list":
         return await api.list(AssetQuery.model_validate(body))
     if action == "update":

@@ -340,6 +340,10 @@ works under the iframe CSP without a network connection or blob URL. Core
 binds the parent to the frame's registration and account for one hour.
 Reload the wrapper when the session expires or the extension is replaced.
 
+The bridge accepts JSON objects up to 4096 bytes for management actions.
+Malformed JSON, non-object payloads and invalid fields return HTTP 400.
+Larger JSON bodies return HTTP 413. File uploads use the core image size limit.
+
 Invalid files, quota failures, revoked grants and missing images can trap a
 guest call. Bridge requests instead report an error. Show a placeholder for a
 missing image. Private and missing IDs outside the caller's scope look alike.

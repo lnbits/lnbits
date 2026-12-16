@@ -1,5 +1,7 @@
 import asyncio
 import base64
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from runpy import run_path
 from uuid import uuid4
@@ -285,7 +287,14 @@ async def test_limits_and_shared_quota(extensions, settings, monkeypatch):
     with pytest.raises(ValueError, match="WASM response"):
         await limited.invoke("assets.get_data", {"id": first["id"]})
     # All three uploads must pass the early check before any can insert.
-    monkeypatch.setattr(assets, "_image_workers", asyncio.Barrier(3))
+    barrier = asyncio.Barrier(3)
+    process = assets._process_image
+
+    async def process_together(contents, content_type):
+        await barrier.wait()
+        return await process(contents, content_type)
+
+    monkeypatch.setattr(assets, "_process_image", process_together)
     async with asyncio.timeout(10):
         outcomes = await asyncio.gather(
             host.invoke("assets.upload", _image()),
@@ -300,6 +309,95 @@ async def test_limits_and_shared_quota(extensions, settings, monkeypatch):
         == 2
     )
     assert await get_user_assets_count(user) == 3
+
+
+@pytest.mark.anyio
+async def test_uploads_with_busy_default_executor(extensions, monkeypatch):
+    loop = asyncio.get_running_loop()
+    run = loop.run_in_executor
+    ready = threading.Barrier(3, timeout=5)
+    user = uuid4().hex
+
+    def upload():
+        # Like a synchronous WASM import, hold a worker until the host replies.
+        ready.wait()
+        host = _host(extensions[0], user)
+        future = asyncio.run_coroutine_threadsafe(
+            host.invoke("assets.upload", _image()), loop
+        )
+        try:
+            return future.result(timeout=5)
+        finally:
+            future.cancel()
+
+    # Isolate the default pool for this test without replacing the app's executor.
+    with ThreadPoolExecutor(max_workers=3) as pool, monkeypatch.context() as patch:
+        patch.setattr(
+            loop, "run_in_executor", lambda ex, fn, *args: run(ex or pool, fn, *args)
+        )
+        async with asyncio.timeout(10):
+            results = await asyncio.gather(
+                *(asyncio.to_thread(upload) for _ in range(3)), return_exceptions=True
+            )
+    assert all(isinstance(result, dict) for result in results), results
+    assert await get_user_assets_count(user) == 3
+
+
+@pytest.mark.anyio
+async def test_image_capacity_survives_cancellation_and_restart(app, settings, mocker):
+    loop = asyncio.get_running_loop()
+    busy = asyncio.Event()
+    release = threading.Event()
+    workers = set()
+    lock = threading.Lock()
+    validate = assets._validate_and_thumbnail
+
+    def decode(contents, content_type):
+        with lock:
+            workers.add(threading.current_thread())
+            if len(workers) == 2:
+                loop.call_soon_threadsafe(busy.set)
+        if not release.wait(5):
+            raise TimeoutError("Image workers were not released.")
+        return validate(contents, content_type)
+
+    def prepare():
+        return assets.prepare_user_asset(
+            "user", "sample.png", "image/png", get_png_bytes(), False
+        )
+
+    mocker.patch.object(assets, "_validate_and_thumbnail", decode)
+    tasks = [asyncio.create_task(prepare()) for _ in range(2)]
+    try:
+        async with asyncio.timeout(5):
+            await busy.wait()
+            executor = assets._image_executor
+            assert executor is not None
+            submissions = mocker.spy(executor, "submit")
+            tasks[0].cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await tasks[0]
+            tasks.extend(asyncio.create_task(prepare()) for _ in range(3))
+            await asyncio.sleep(0)
+            # Even the executor queue must stay empty while both decodes run.
+            submissions.assert_not_called()
+            release.set()
+            await asyncio.gather(*tasks[1:])
+            assert len(workers) == 2
+    finally:
+        release.set()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await assets.shutdown_asset_workers()
+    assert all(not worker.is_alive() for worker in workers)
+    settings.lnbits_running = False
+    with pytest.raises(RuntimeError, match="Asset processing stopped"):
+        await prepare()
+    assert assets._image_executor is None
+    settings.lnbits_running = True
+    assert (await prepare()).thumbnail_base64
+    assert assets._image_executor is not executor
 
 
 @pytest.mark.anyio

@@ -235,6 +235,22 @@ async def test_wasm_asset_bridge(
     }
     public = {**private, header: asset_bridge_token(extension, None)}
     try:
+        for body, expected in [
+            (b"[]", 400),
+            (b'"image"', 400),
+            (b"null", 400),
+            (b"{", 400),
+            (b'{"limit":0}', 400),
+            (b"{}" + b" " * 4095, 413),
+            (b"{}" + b" " * 4094, 200),
+        ]:
+            response = await client.post(
+                base + "/list",
+                headers={**private, "Content-Type": "application/json"},
+                content=body,
+            )
+            assert response.status_code == expected
+
         # Keep the authenticated session even on a public page.
         payload = get_png_bytes() + bytes(1024 * 1024)
         files = {"file": ("sample.png", payload, "image/png")}
