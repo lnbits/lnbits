@@ -383,6 +383,165 @@ Sources: [API routing](../lnbits/core/wasm_ext/routes/api.py),
 [UI routing](../lnbits/core/wasm_ext/routes/ui.py),
 [OpenAPI metadata](../lnbits/core/wasm_ext/routes/open_api.py).
 
+### Downloadable files
+
+Use an HTTP route to export a backup, a QR image or a receipt. Request
+`ext.download` in the manifest and have an administrator grant it. It applies
+only to HTTP responses. The extension still needs the usual permissions to
+read the data. No WIT import or SDK change is needed.
+
+```json
+{
+  "permissions": [{"id": "ext.download"}],
+  "api_routes": [
+    {
+      "method": "GET",
+      "path": "/links",
+      "export": "links",
+      "auth": "user",
+      "response_mode": "http"
+    }
+  ]
+}
+```
+
+Return a JSON object with exactly these fields. The body is a string even
+for a JSON file. For an error, omit `download` and use an ordinary HTTP
+response, for example `{"status":404,"body":{"detail":"Receipt unavailable"}}`.
+
+```json
+{
+  "status": 200,
+  "download": {
+    "filename": "withdraw-links.csv",
+    "content_type": "text/csv",
+    "encoding": "utf-8"
+  },
+  "body": "LNURL\r\nLNURL1EXAMPLE"
+}
+```
+
+| Content type       | Suffix          | Encoding     | Body                               |
+| ------------------ | --------------- | ------------ | ---------------------------------- |
+| `text/plain`       | `.txt`          | `utf-8`      | Plain text                         |
+| `application/json` | `.json`         | `utf-8`      | Serialized JSON                    |
+| `text/csv`         | `.csv`          | `utf-8`      | Comma-separated table              |
+| `image/png`        | `.png`          | `base64`     | PNG                                |
+| `image/jpeg`       | `.jpg`, `.jpeg` | `base64`     | JPEG                               |
+| `image/webp`       | `.webp`         | `base64`     | WebP                               |
+| `application/pdf`  | `.pdf`          | `png-base64` | A PNG page rendered to PDF by core |
+
+LNbits sends the file bytes with `Content-Disposition: attachment`, a quoted
+filename, `X-Content-Type-Options: nosniff`, the file length and
+`Cache-Control: private, no-store`. Omit `headers` entirely. In an OpenAPI
+operation fragment, describe the **file** under `responses.200.content` using
+its MIME type and a binary string schema. The JSON envelope stays inside core.
+
+- Use a base name of 1–100 ASCII letters, digits, underscores or hyphens,
+  beginning with a letter or digit. Append one lowercase suffix. Paths,
+  extra dots, device names such as `CON`, control characters and MIME parameters
+  are rejected.
+- Files must be nonempty and at most **512 KiB (524,288 bytes)**. The entire
+  guest result, including JSON escaping and base64, must fit the configured
+  invocation response limit (default 1 MiB). A smaller response limit also caps
+  the final file. Use standard padded base64 without whitespace or a data URL.
+  Both the source image and generated PDF must fit. The guest returns the
+  whole file in one response.
+- Text and CSV reject binary controls, byte order marks and markup. JSON must
+  parse as JSON, including rejection of `NaN` and `Infinity`. Treat downloaded
+  text as data. Never execute it or insert it as HTML.
+- Use up to 50 CSV columns, one header and up to 10,000 rows of equal width.
+  Individual fields can use the full file byte budget, including any quotes
+  and separators. Quote fields containing commas and double embedded quotes.
+  For example, `"Order, @bob"` is one safe field. Core rejects formula prefixes
+  (`=`, `+`, `-`, `@` and their full-width forms) at cell starts, including
+  after whitespace or quotes. Prefix risky values with an apostrophe to export
+  them as text. Separator directives, leading tabs and leading line breaks are
+  rejected. Core also rejects formula prefixes following semicolons, tabs
+  or line breaks inside a field because some spreadsheet import settings
+  treat these as cell boundaries. Use JSON for ambiguous values.
+- Supply a single, fully decodable image up to 2048 × 2048 pixels. Avoid
+  embedded thumbnails, animation and compressed PNG metadata. Accepted image
+  bytes stay intact, so remove private metadata before exporting. For a PDF,
+  render the page as a PNG. Core flattens it onto white and creates a single
+  raster page at 144 dpi. Raw PDFs, actions, links and embedded files cannot be
+  supplied to the PDF writer. Text on the page is not selectable.
+- A missing grant returns HTTP 403. Invalid download output returns HTTP 500
+  without guest content. Existing authentication, request and runtime errors
+  still apply, including HTTP 400 for an oversized guest result. Routes in
+  default JSON mode return the whole object as JSON.
+
+#### Rust exports
+
+These helpers return the export's JSON string. The image examples take already
+encoded PNG bytes and use the Rust `base64` crate's standard encoder.
+
+```rust
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde_json::{json, Value};
+
+fn attachment(name: &str, mime: &str, encoding: &str, body: &str) -> String {
+    json!({
+        "status": 200,
+        "download": {"filename": name, "content_type": mime, "encoding": encoding},
+        "body": body
+    }).to_string()
+}
+
+fn links() -> String {
+    attachment("withdraw-links.csv", "text/csv", "utf-8", "LNURL\r\nLNURL1EXAMPLE")
+}
+
+fn backup(records: &Value) -> String {
+    attachment("backup.json", "application/json", "utf-8", &records.to_string())
+}
+
+fn qr(png: &[u8]) -> String {
+    attachment("qr.png", "image/png", "base64", &STANDARD.encode(png))
+}
+
+fn receipt(page_png: &[u8]) -> String {
+    attachment("receipt.pdf", "application/pdf", "png-base64", &STANDARD.encode(page_png))
+}
+```
+
+#### Browser links and sandbox downloads
+
+Outside the sandbox, a browser can open a GET URL such as
+`/api/v1/ext/demo/links` directly. A user route requires an authorized session
+cookie. API clients can instead send their bearer token in the Authorization
+header. Keep credentials, wallet keys and private receipt identifiers out of
+URLs, filenames and logs. Use `auth: "public"` with a public export only for
+data intended for the caller. A public URL needs no login. A resolved
+`ownerContext` does not prove a visitor's identity. Check entitlement in the
+guest before returning private data.
+
+Inside the sandbox, send an ordinary `api` request on the connected port from
+a click handler. Use the same path for a public route on a public page.
+
+```js
+button.addEventListener('click', () => {
+  port.postMessage({
+    type: 'lnbits-extension:request',
+    id: 'download-links',
+    action: 'api',
+    method: 'GET',
+    path: '/api/v1/ext/demo/links'
+  })
+})
+```
+
+The parent fetches the registered route, then asks the user to confirm the
+filename. It reads the response incrementally and enforces 512 KiB on the
+decoded bytes, even if a proxy compresses the response or omits
+`Content-Length`. Empty files, stream errors and incomplete uncompressed
+responses with a known length fail. Keep download handlers read-only because
+the request has already run when the user cancels. The bridge returns
+`data: {ok: true}` when the browser
+download starts or `data: {cancelled: true}` on cancellation. It never gives
+file bytes or a blob URL to the iframe. A failed request returns `ok: false`.
+Direct links outside the bridge follow the browser's own download behavior.
+
 ## Browser UI: build for the actual sandbox
 
 The LNbits header is visible by default. For a public display such as a
@@ -533,7 +692,7 @@ remain in the parent. Supported actions include:
 
 | Action family                                                    | Purpose and boundary                                                                               |
 | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `context`, `api`                                                 | Obtain UI context and call this extension's registered API routes                                  |
+| `context`, `api`                                                 | Call registered routes, confirm [downloads](#downloadable-files) and read UI context               |
 | `ui.notify`                                                      | Display a browser notification/toast; separate from delivery to a user's notification channels     |
 | `ui.download_csv`                                                | Download a bounded CSV table after parent confirmation; validate filenames and escape formulas     |
 | `ui.print_document`                                              | Print sanitized, self-contained HTML after parent confirmation                                     |
@@ -614,6 +773,7 @@ closes its outbound WebSockets.
 
 | Capability                                     | Permission / restriction                                                                     |
 | ---------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| HTTP attachments                               | `ext.download` on HTTP-mode routes, subject to the route's existing access checks            |
 | Private storage reads and writes               | `ext.storage.read`, `ext.storage.write`; requires an owner                                   |
 | Atomic extension storage updates               | `ext.storage.transaction` plus the storage permissions for each call                         |
 | Public reads and public append                 | `ext.storage.read_public`, `ext.storage.append_public`; explicit table/field/source policies |
@@ -632,6 +792,9 @@ closes its outbound WebSockets.
 | Outbound WebSocket connections                 | `websocket.connect` in an admin-only extension, with an `events.onWebSocket` handler         |
 | Browser channel access                         | `websocket.subscribe`; parent-managed connection                                             |
 | User / shared schedules                        | `scheduler.user` / `scheduler.extension`; approved handler, cron, timezone                   |
+
+The [download response](#downloadable-files) is available on public, owner-context,
+user and admin HTTP routes only. It adds no host method for events, jobs or sockets.
 
 Host ID generation, current time, and logging do not require a separate
 permission. LNURL helpers have their own wallet requirements; inspect the
@@ -1522,17 +1685,18 @@ These are current **default settings**, not values an extension can promise or
 override in `config.json`. Administrators can change defaults and installed
 extension overrides. Design bounded work even when a deployment relaxes limits.
 
-| Limit                               | Default                                                 |
-| ----------------------------------- | ------------------------------------------------------- |
-| Guest memory                        | 64 MiB                                                  |
-| Execution budget                    | 5,000 ms and 100,000,000 fuel                           |
-| Invocation request / response       | 1 MiB each                                              |
-| WASM stack                          | 1 MiB                                                   |
-| Component resources                 | 10,000 table elements, 8 instances, 10 tables, 1 memory |
-| Concurrent invocations, per process | 16 globally; 4 per extension; 4 per user                |
-| Outbound WebSockets per extension   | 4 per user and 4 shared by extension-wide jobs          |
-| Host calls per invocation           | 1,000 total; 100 storage; 20 HTTP; 20 wallet            |
-| Outbound HTTP                       | 5,000 ms timeout; 1 MiB response                        |
+| Limit                               | Default                                                        |
+| ----------------------------------- | -------------------------------------------------------------- |
+| Guest memory                        | 64 MiB                                                         |
+| Execution budget                    | 5,000 ms and 100,000,000 fuel                                  |
+| Downloaded file                     | 512 KiB maximum, also subject to the invocation response limit |
+| Invocation request / response       | 1 MiB each                                                     |
+| WASM stack                          | 1 MiB                                                          |
+| Component resources                 | 10,000 table elements, 8 instances, 10 tables, 1 memory        |
+| Concurrent invocations, per process | 16 globally; 4 per extension; 4 per user                       |
+| Outbound WebSockets per extension   | 4 per user and 4 shared by extension-wide jobs                 |
+| Host calls per invocation           | 1,000 total; 100 storage; 20 HTTP; 20 wallet                   |
+| Outbound HTTP                       | 5,000 ms timeout; 1 MiB response                               |
 
 The HTTP helper's fallback constants differ from the runtime's effective
 defaults; the host passes the runtime values. A guest execution deadline is not
