@@ -1,5 +1,4 @@
 import base64
-import csv
 import io
 import json
 import re
@@ -27,8 +26,17 @@ _FORMATS = {
 }
 _FILENAME = re.compile(r"([a-zA-Z0-9][a-zA-Z0-9_-]{0,99})\.([a-z]+)")
 _RESERVED = re.compile(r"CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]", re.IGNORECASE)
+# Read one field at a time without changing csv.field_size_limit() for other
+# threads. Quoted fields escape quotes by doubling them. Possessive repeats
+# avoid backtracking through a long or unterminated field.
+_CSV_FIELD = re.compile(
+    r'(?:"(?:[^"]++|"")*+"|(?!")[^,\r\n]*+)'  # Quoted or unquoted field
+    r"(?P<separator>,|\r\n?|\n)"
+)
+# Commas inside a parsed field are quoted data. Keep checking potential
+# cell starts for readers using semicolons, tabs or physical line breaks.
 _CSV_FORMULA = re.compile(
-    r'(?:^|[,;\t\r\n])(?:[^\S\t\r\n]|")*[=+@\-\uff1d\uff0b\uff20\uff0d]'
+    r'(?:^|[;\t\r\n])(?:[^\S\t\r\n]|")*[=+@\-\uff1d\uff0b\uff20\uff0d]'
 )
 
 
@@ -147,15 +155,31 @@ def _validate_csv(body: str) -> None:
     # A spreadsheet separator directive could change which cells it parses.
     if re.match(r'\s*"?sep\s*=', body, re.IGNORECASE):
         raise ValueError
-    width = 0
-    for index, row in enumerate(csv.reader(io.StringIO(body, newline=""), strict=True)):
-        if not index:
-            width = len(row)
-        if not 1 <= width <= 50 or len(row) != width or index > 10_000:
+    # Terminate the final row for parsing only, including a trailing empty field.
+    if not body.endswith(("\r", "\n")):
+        body += "\n"
+    start = rows = columns = width = 0
+    while start < len(body):
+        match = _CSV_FIELD.match(body, start)
+        if not match:
             raise ValueError
-        for cell in row:
-            if _CSV_FORMULA.search(cell) or cell.startswith(("\t", "\r", "\n")):
+        field = body[start : match.start("separator")]
+        end_of_row = match["separator"] != ","
+        start = match.end()
+        if not field and not columns and end_of_row:
+            raise ValueError  # Blank row
+        cell = field[1:-1] if field.startswith('"') else field
+        if _CSV_FORMULA.search(cell) or cell.startswith(("\t", "\r", "\n")):
+            raise ValueError
+        columns += 1
+        if columns > 50:
+            raise ValueError
+        if end_of_row:
+            width = width or columns
+            rows += 1
+            if columns != width or rows > 10_001:
                 raise ValueError
+            columns = 0
 
 
 def _image_bytes(data: bytes, fmt: str, pdf: bool) -> bytes:

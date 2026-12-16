@@ -445,16 +445,21 @@ its MIME type and a binary string schema. The JSON envelope stays inside core.
   guest result, including JSON escaping and base64, must fit the configured
   invocation response limit (default 1 MiB). A smaller response limit also caps
   the final file. Use standard padded base64 without whitespace or a data URL.
-  Both the source image and generated PDF must fit. There is no streaming.
+  Both the source image and generated PDF must fit. The guest returns the
+  whole file in one response.
 - Text and CSV reject binary controls, byte order marks and markup. JSON must
   parse as JSON, including rejection of `NaN` and `Infinity`. Treat downloaded
   text as data. Never execute it or insert it as HTML.
-- Use up to 50 columns, one header and up to 10,000 rows of equal width.
-  Quote CSV fields correctly. Formula prefixes (`=`, `+`, `-`, `@`, including
-  after whitespace) are rejected even in quoted cells. Prefix risky values
-  with an apostrophe to export them as text. Avoid alternate delimiters and
-  leading tabs or line breaks. Spreadsheet settings and re-saving can change
-  interpretation. Use JSON for lossless exchange of untrusted records.
+- Use up to 50 CSV columns, one header and up to 10,000 rows of equal width.
+  Individual fields can use the full file byte budget, including any quotes
+  and separators. Quote fields containing commas and double embedded quotes.
+  For example, `"Order, @bob"` is one safe field. Core rejects formula prefixes
+  (`=`, `+`, `-`, `@` and their full-width forms) at cell starts, including
+  after whitespace or quotes. Prefix risky values with an apostrophe to export
+  them as text. Separator directives, leading tabs and leading line breaks are
+  rejected. Core also rejects formula prefixes following semicolons, tabs
+  or line breaks inside a field because some spreadsheet import settings
+  treat these as cell boundaries. Use JSON for ambiguous values.
 - Supply a single, fully decodable image up to 2048 × 2048 pixels. Avoid
   embedded thumbnails, animation and compressed PNG metadata. Accepted image
   bytes stay intact, so remove private metadata before exporting. For a PDF,
@@ -527,8 +532,12 @@ button.addEventListener('click', () => {
 ```
 
 The parent fetches the registered route, then asks the user to confirm the
-filename. Keep download handlers read-only because the request has already
-run when the user cancels. The bridge returns `data: {ok: true}` when the browser
+filename. It reads the response incrementally and enforces 512 KiB on the
+decoded bytes, even if a proxy compresses the response or omits
+`Content-Length`. Empty files, stream errors and incomplete uncompressed
+responses with a known length fail. Keep download handlers read-only because
+the request has already run when the user cancels. The bridge returns
+`data: {ok: true}` when the browser
 download starts or `data: {cancelled: true}` on cancellation. It never gives
 file bytes or a blob URL to the iframe. A failed request returns `ok: false`.
 Direct links outside the bridge follow the browser's own download behavior.

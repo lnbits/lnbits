@@ -266,6 +266,7 @@ window.WasmExtensionComponent = {
         routeParams: {}
       },
       bridgePort: null,
+      downloadReaders: new Set(),
       themeObserver: null,
       lastTheme: '',
       cameraPreview: false,
@@ -1373,6 +1374,7 @@ window.WasmExtensionComponent = {
     closeBridgePort() {
       this.closePaymentSubscriptions()
       this.closeWebsocketSubscriptions()
+      for (const reader of this.downloadReaders) reader.cancel().catch(() => {})
       this.bridgePort?.close()
       this.bridgePort = null
     },
@@ -1726,32 +1728,63 @@ window.WasmExtensionComponent = {
         webp: 'image/webp',
         pdf: 'application/pdf'
       }
-      const size = Number(response.headers.get('content-length'))
+      const limit = 512 * 1024
+      const length = response.headers.get('content-length')
+      const encoding = response.headers.get('content-encoding')?.toLowerCase()
+      // Fetch decodes content codings, but Content-Length describes the wire bytes.
+      const expected =
+        length !== null && (!encoding || encoding === 'identity')
+          ? Number(length)
+          : null
       if (
         response.status !== 200 ||
+        !response.body ||
         !this.hasBridgePermission('ext.download') ||
         !name ||
         !types[name[2]] ||
         types[name[2]] !==
           response.headers.get('content-type')?.split(';')[0] ||
         response.headers.get('x-content-type-options') !== 'nosniff' ||
-        !Number.isInteger(size) ||
-        size < 1 ||
-        size > 524288
-      )
+        (length !== null && (!/^\d+$/.test(length) || Number(length) < 1)) ||
+        (expected !== null && expected > limit)
+      ) {
+        response.body?.cancel().catch(() => {})
         throw new Error('Invalid extension download.')
+      }
 
       const stale = () => loadId !== this.loadId || port !== this.bridgePort
-      if (
-        stale() ||
-        !(await this.confirmDocumentAction(`Download ${name[1]}?`)) ||
-        stale()
-      )
-        return {cancelled: true}
-      const blob = await response.blob()
-      if (stale()) return {cancelled: true}
-      if (blob.size !== size) throw new Error('Incomplete extension download.')
-      return this.saveDownload(name[1], blob)
+      const reader = response.body.getReader()
+      this.downloadReaders.add(reader)
+      try {
+        if (
+          stale() ||
+          !(await this.confirmDocumentAction(`Download ${name[1]}?`)) ||
+          stale()
+        )
+          return {cancelled: true}
+
+        const bytes = new Uint8Array(expected ?? limit)
+        let size = 0
+        while (!stale()) {
+          const {done, value} = await reader.read().catch(() => {
+            throw new Error('Incomplete extension download.')
+          })
+          if (stale()) return {cancelled: true}
+          if (done) break
+          if (size + value.byteLength > bytes.length)
+            throw new Error('Invalid extension download size.')
+          bytes.set(value, size)
+          size += value.byteLength
+        }
+        if (!size || (expected !== null && size !== expected))
+          throw new Error('Incomplete extension download.')
+        const blob = new Blob([bytes.subarray(0, size)], {type: types[name[2]]})
+        return this.saveDownload(name[1], blob)
+      } finally {
+        this.downloadReaders.delete(reader)
+        reader.cancel().catch(() => {})
+        reader.releaseLock()
+      }
     },
     saveDownload(filename, blob) {
       const url = URL.createObjectURL(blob)

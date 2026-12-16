@@ -1,5 +1,7 @@
 import base64
+import csv
 import io
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi import HTTPException
@@ -176,6 +178,16 @@ def test_reject_active_or_binary_text(body):
         "a,\uff1d1",
         'a,"x\n=cmd"',
         "a,;=cmd",
+        'name,notes\r\n1,"part; -cmd"',
+        'name,notes\r\n1,"part\t +cmd"',
+        '"value"," \uff0b1"',
+        '"value"," \uff20cmd"',
+        '"value"," \uff0d1"',
+        '"value","text", @cmd',
+        '"safe,""quoted""",=cmd',
+        'a,"quoted"after',
+        'a,"quoted""',
+        "a\n\nb",
         'a, "=cmd"',
         'a;"=cmd"',
         "sep=|\na|=cmd",
@@ -189,6 +201,53 @@ def test_reject_active_or_binary_text(body):
 )
 def test_unsafe_csv_is_rejected(body):
     _reject(_result("data.csv", "text/csv", body))
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        'Notes\n"Order 3, - paid"',
+        'Notes\n"Order, @bob"',
+        'Id,Notes\r\n1,"Hello, ""Alice"", + tax."\r\n',
+        'Notes\n"Price, = amount paid, - fee!"',
+        'Name,Notes\n"Bob, Jr.","line one\nline two, @bob"',
+        'a,b,c\r,"",',
+        "," * 49 + "\n" + "," * 49,
+        pytest.param("x\n" * 10_001, id="maximum-rows"),
+    ],
+)
+def test_csv_preserves_quoted_fields_and_boundaries(body):
+    response = _download_response(_result("notes.csv", "text/csv", body), _MAX_BYTES)
+    assert response.body == body.encode()
+
+
+@pytest.mark.parametrize(
+    ("character", "count"),
+    [("x", 131_072), ("x", 131_073), ("x", _MAX_BYTES), ("é", _MAX_BYTES // 2)],
+)
+def test_csv_field_size_uses_file_byte_limit(character, count):
+    body = character * count
+    response = _download_response(_result("data.csv", "text/csv", body), _MAX_BYTES)
+    assert response.body == body.encode()
+    if len(body.encode()) == _MAX_BYTES:
+        _reject(_result("data.csv", "text/csv", body + character))
+
+
+def test_concurrent_csv_downloads_leave_parser_limit_unchanged(mocker):
+    field_limit = csv.field_size_limit()
+    limit = mocker.spy(csv, "field_size_limit")
+    body = 'Notes\n"' + "x" * (_MAX_BYTES - 8) + '"'
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [
+            pool.submit(
+                _download_response, _result("data.csv", "text/csv", body), _MAX_BYTES
+            )
+            for _ in range(4)
+        ]
+        for future in futures:
+            assert future.result().body == body.encode()
+    limit.assert_not_called()
+    assert csv.field_size_limit() == field_limit
 
 
 def test_size_boundaries_and_encodings():
