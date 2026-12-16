@@ -1,7 +1,7 @@
 import asyncio
 import importlib
-from collections.abc import Mapping
-from contextlib import suppress
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -73,6 +73,7 @@ class WasmInvocationHandle:
     store: Any | None = None
     runtime_limits: dict[str, int] | None = None
     storage: StorageSession | None = None
+    host_task: asyncio.Task | None = None
     stop_requested: bool = False
     stop_reason: str | None = None
 
@@ -440,6 +441,27 @@ def record_wasm_invocation_host_call(
         _check_wasm_host_call_limit(invocation, category, handle.runtime_limits)
 
 
+@contextmanager
+def cancellable_wasm_host_call(
+    invocation_id: str | None,
+) -> Iterator[WasmInvocation | None]:
+    # The guest thread waits synchronously for one host call at a time.
+    # Interrupting Wasmtime alone cannot cancel that call on the event loop.
+    if not invocation_id:
+        yield None
+        return
+    with _wasm_invocation_lock:
+        handle = _wasm_invocation_handles.get(invocation_id)
+        if not handle or handle.stop_requested:
+            raise PermissionError("WASM invocation has stopped.")
+        handle.host_task = asyncio.current_task()
+    try:
+        yield handle.invocation
+    finally:
+        with _wasm_invocation_lock:
+            handle.host_task = None
+
+
 async def stop_wasm_invocation(
     invocation_id: str,
     *,
@@ -452,6 +474,8 @@ async def stop_wasm_invocation(
             handle.stop_requested = True
             handle.stop_reason = reason
             handle.invocation.stop_reason = reason
+            if handle.host_task:
+                handle.host_task.cancel()
             interrupted = _interrupt_wasm_invocation(handle)
 
     if handle and handle.storage:

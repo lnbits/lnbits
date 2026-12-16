@@ -14,6 +14,7 @@ with allow_private_ips. This does not bypass callback rules or self-target check
 
 import asyncio
 import ipaddress
+import logging
 import socket
 from contextlib import asynccontextmanager
 
@@ -188,7 +189,12 @@ async def validate_url(
 
 @asynccontextmanager
 async def safe_websocket(
-    url, *, private_endpoint=None, apply_callback_rules: bool = True
+    url,
+    *,
+    private_endpoint=None,
+    apply_callback_rules: bool = True,
+    max_size: int = 1048576,
+    logger: logging.Logger | None = None,
 ):
     """Connect to a validated, pinned WebSocket target without redirects or proxies."""
     target = httpx.URL(url)
@@ -201,7 +207,7 @@ async def safe_websocket(
         apply_callback_rules=apply_callback_rules,
     )
     for index, address in enumerate(addresses):
-        connected = False
+        websocket = None
         try:
             async with _NoRedirectConnect(
                 str(target),
@@ -210,13 +216,23 @@ async def safe_websocket(
                 proxy=None,
                 open_timeout=5,
                 close_timeout=1,
-                max_size=1048576,
+                max_size=max_size,
+                logger=logger,
             ) as websocket:
-                connected = True
-                yield websocket
+                try:
+                    yield websocket
+                except asyncio.CancelledError:
+                    # A caller's deadline includes the closing handshake.
+                    websocket.close_timeout = 0
+                    raise
                 return
+        except asyncio.CancelledError:
+            # Cancellation can also interrupt __aexit__ itself.
+            if websocket is not None:
+                websocket.transport.abort()
+            raise
         except OSError:
-            if connected or index == len(addresses) - 1:
+            if websocket is not None or index == len(addresses) - 1:
                 raise
 
 

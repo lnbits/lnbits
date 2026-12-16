@@ -9,10 +9,13 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, TypeVar
 import nostr_sdk as sdk
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..client.nostr import MAX_EVENT_BYTES, RelayStatus, publish_event
 from .models import EmptyRequest
 from .registry import extension_api_method
 
 if TYPE_CHECKING:
+    from lnbits.core.models.extensions import WasmInvocation
+
     from .host import ExtensionHostAPI
 
 _Request = TypeVar("_Request", bound=BaseModel)
@@ -52,6 +55,20 @@ class NostrEventId(NostrModel):
 
 class NostrVerification(NostrModel):
     valid: bool
+
+
+class NostrPublishRequest(NostrModel):
+    event_json: str = Field(max_length=MAX_EVENT_BYTES)
+    relays: list[str] = Field(min_length=1, max_length=128)
+
+
+class NostrRelayResult(NostrModel):
+    relay: str
+    status: RelayStatus
+
+
+class NostrPublishResponse(NostrEventId):
+    results: list[NostrRelayResult]
 
 
 class NostrGiftRequest(NostrEventWithKey):
@@ -134,6 +151,36 @@ def nostr_method(sdk_name: str, description: str) -> Callable[
 class ExtensionNostrAPI:
     def __init__(self, api: ExtensionHostAPI) -> None:
         self.api = api
+
+    @extension_api_method(
+        method_id="nostr.publish_event",
+        namespace="nostr",
+        name="Publish Nostr event",
+        host_interface="nostr",
+        host_name="publish_event",
+        sdk_name="publishEvent",
+        description="Publish a signed event to up to ten public WSS relays.",
+        required_permission="nostr.publish",
+    )
+    async def publish_event(self, request: NostrPublishRequest) -> NostrPublishResponse:
+        from lnbits.core.services.extensions import cancellable_wasm_host_call
+
+        with cancellable_wasm_host_call(self.api.invocation_id) as invocation:
+            owner = self._publish_owner(invocation)
+            event_id, statuses = await publish_event(
+                self.api.extension_id,
+                owner,
+                request.event_json,
+                request.relays,
+                self.api.storage.execution_deadline,
+            )
+        return NostrPublishResponse(
+            event_id=event_id,
+            results=[
+                NostrRelayResult(relay=relay, status=status)
+                for relay, status in statuses.items()
+            ],
+        )
 
     @nostr_method("verifyEvent", "Verify the NIP-01 event ID and signature.")
     async def verify_event(self, request: NostrEvent) -> NostrVerification:
@@ -310,6 +357,32 @@ class ExtensionNostrAPI:
                 request.plaintext,
             )
         )
+
+    def _publish_owner(self, invocation: WasmInvocation | None) -> str | None:
+        api = self.api
+        if api.storage.active:
+            raise PermissionError("Cannot publish during a storage transaction.")
+        if api.context in {"user", "schedule"} and api.user_id:
+            return api.owner_id
+        if (
+            api.context == "schedule"
+            and api.owner_id == f"extension:{api.extension_id}"
+        ):
+            return None
+        # Public owner-context routes also use "event". Only the invoice
+        # dispatcher supplies this trusted trigger and wallet binding.
+        if (
+            api.context == "event"
+            and invocation
+            and invocation.extension_id == api.extension_id
+            and invocation.trigger_type == "event"
+            and invocation.event_type == "invoice_paid"
+            and invocation.wallet_id
+            and api.owner_id
+            and invocation.user_id == api.owner_id
+        ):
+            return api.owner_id
+        raise PermissionError("Nostr publication is unavailable in this context.")
 
 
 def _signer(private_key: str) -> sdk.NostrSigner:

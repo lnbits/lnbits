@@ -198,7 +198,8 @@ The response contains identifiers, status, amount, fee, and pending/success flag
 
 Every WASM extension can import `lnbits:extension/nostr`, including in a public
 invocation with an empty permissions list. The extension manages its own keys.
-These functions compute locally. Use the outbound WebSocket API for relay traffic.
+The functions below compute locally. [Publishing signed events](#publishing-signed-events)
+uses a separate permission on the same interface.
 
 The table uses generated SDK names and record fields. For WIT, use kebab case
 (`sign-event`, `event-json`, `private-key`). Keys are returned in hex. Private
@@ -233,6 +234,77 @@ the identifier carries no relay hints.
 invalid signature. `unwrapGift` rejects invalid envelopes and implements standard
 NIP-59 seals with empty tags. Extensions that need to read a custom seal tag
 can use `nip44Decrypt` and `verifyEvent` directly.
+
+### Publishing signed events
+
+Request `{"id": "nostr.publish"}` in the manifest's `permissions` array.
+An administrator reviews this Medium-risk permission at installation. It lets
+an ordinary extension send signed data to any public WSS relay. No relay list,
+admin-only designation, WebSocket handler or WebSocket permission is required.
+Treat the event as public. A signature authenticates the event's author but
+does not establish that the caller owns the signing key.
+
+Pass the signed wire-format JSON string to the generated SDK. Keep keys out
+of the request. LNbits verifies the ID and signature with the Nostr SDK before
+opening any connections. All valid event kinds are supported.
+
+```ts
+const {eventId, results} = await sdk.nostr.publishEvent({
+  eventJson: JSON.stringify(signedEvent),
+  relays: ['wss://relay.damus.io', 'wss://nos.lol']
+})
+```
+
+An example response with one acknowledgement and one uncertain outcome follows.
+
+```json
+{
+  "eventId": "<event ID>",
+  "results": [
+    {"relay": "wss://relay.damus.io", "status": "accepted"},
+    {"relay": "wss://nos.lol", "status": "timeout"}
+  ]
+}
+```
+
+Add these records and function to the guest's `lnbits:extension/nostr` interface.
+
+```wit
+interface nostr {
+    record publish-request { event-json: string, relays: list<string> }
+    record relay-result { relay: string, status: string }
+    record publish-response { event-id: string, results: list<relay-result> }
+    publish-event: func(request: publish-request) -> publish-response;
+}
+```
+
+The [publisher](../lnbits/core/wasm_ext/client/nostr.py) sends one
+[NIP-01](https://github.com/nostr-protocol/nips/blob/master/01.md) `EVENT`
+per unique relay and closes each connection. A matching `OK` with a boolean
+decision yields `accepted` or `rejected`. A deadline yields `timeout`.
+Connection failures, unsafe DNS results and invalid acknowledgements yield
+`error`. Results follow input order and omit relay messages. A timeout does
+not tell you whether the relay stored the event. The host never retries,
+subscribes, responds to authentication challenges or exposes a socket.
+
+- Use an authenticated user route, an invoice-paid event, a user schedule or
+  an extension schedule. Public routes (including `ownerContext`), admin routes
+  and WebSocket callbacks or handshakes cannot publish. Finish any storage
+  transaction first.
+- Limit the event to 64 KiB of UTF-8 and supply 1–10 unique public `wss://`
+  URLs. Each URL may contain up to 2,048 characters. The host accepts up to
+  128 entries before deduplication. Malformed URLs, credentials, fragments,
+  local hosts and private IP literals invalidate the request. The
+  [safe transport](../lnbits/utils/safe_http.py) checks all resolved addresses,
+  pins the connection to a validated IP, verifies TLS and blocks redirects.
+- A five-second deadline covers all relays, including queueing and DNS.
+  An earlier invocation deadline shortens the wait. Up to four connections
+  run per call and 16 per LNbits process.
+- Each rolling minute permits 60 publication calls per extension and 12 per
+  user across extensions, including failed relay attempts. User schedules and
+  invoice-paid events count against the same user's limit. Extension-wide jobs
+  count only against the extension. These counters are local to the process.
+  Invalid requests, missing grants and exhausted limits fail before publication.
 
 ### Core onchain checkouts
 
@@ -786,6 +858,7 @@ closes its outbound WebSockets.
 | Observe additional wallet payments             | `wallet.payments.watch` plus a per-wallet watch grant                                        |
 | Currency rates, conversions, invoice utilities | `utils.basic`                                                                                |
 | Outbound HTTPS                                 | `http.request`; approved origins and host network restrictions                               |
+| Publish signed Nostr events                    | `nostr.publish`; public WSS relays with host-enforced limits                                 |
 | Another extension's API                        | `extension.api.request`; approved target/read-write policy and interactive account token     |
 | Core user notifications                        | `notifications.send_user_notification`; resolved user's saved channel settings               |
 | Server-published channel messages              | `websocket.publish`; approved rate policy                                                    |
@@ -959,7 +1032,7 @@ owner, including for public reservations and status reads. See
 
 During a [storage transaction](#optional-storage-transactions), the
 [host runtime](../lnbits/core/wasm_ext/api/runtime.py) permits only `storage.*`,
-`system.*`, `nostr.*` and `utils.lightning.*`. Each call still needs its own
+`system.*`, local Nostr operations and `utils.lightning.*`. Each call still needs its own
 permission. A public append must target the transaction owner.
 
 #### Schedules and notifications
@@ -1025,9 +1098,14 @@ the eventual payment needs a background grant.
 
 #### Nostr
 
-All [Nostr methods](../lnbits/core/wasm_ext/api/nostr.py) operate locally with
-extension-supplied inputs. The extension manages the keys. See
+The [Nostr methods](../lnbits/core/wasm_ext/api/nostr.py) use extension-supplied
+inputs. Only [publication](#publishing-signed-events) accesses the network.
+The extension manages the keys. See
 [local Nostr operations](#local-nostr-operations) for SDK inputs and outputs.
+
+| Host method           | Permission      | Contexts                                                            | Scope                                            |
+| --------------------- | --------------- | ------------------------------------------------------------------- | ------------------------------------------------ |
+| `nostr.publish_event` | `nostr.publish` | User route, invoice-paid event, user schedule or extension schedule | One signed event to up to ten public WSS relays. |
 
 | Host method                  | Permission | Contexts | Scope                                                                 |
 | ---------------------------- | ---------- | -------- | --------------------------------------------------------------------- |
@@ -1200,7 +1278,7 @@ Cleanup needs no guest calls or remaining budget. Only storage, logging, time,
 random IDs, UI settings and local cryptographic operations (including Nostr and local
 Lightning invoice helpers) are available during a transaction. Finish before
 calling HTTP, a wallet, onchain services, notifications, a scheduler, WebSockets,
-currency rates or another extension.
+Nostr publication, currency rates or another extension.
 
 #### Contention and limits
 

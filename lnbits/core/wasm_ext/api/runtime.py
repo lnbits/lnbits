@@ -37,7 +37,8 @@ class ExtensionAPIHost:
         try:
             record_wasm_invocation_host_call(self.api.invocation_id, method.method_id)
             if storage.active and not (
-                method.method_id.startswith(("storage.", "nostr.", "utils.lightning."))
+                method.method_id.startswith(("storage.", "utils.lightning."))
+                or (method.namespace == "nostr" and not method.required_permission)
                 or method.method_id
                 in {
                     "system.now",

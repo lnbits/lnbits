@@ -555,6 +555,7 @@ async def test_dispatch_during_transaction(ext):
         "http.request",
         "onchain.payment_status",
         "websocket.send",
+        "nostr.publish_event",
         "notifications.send_user_notification",
         "extension.api.request",
         "scheduler.list",
