@@ -977,8 +977,8 @@ dispatchers and method bodies for additional checks, especially when
 | `wallet.balance`                    | `wallet.balance.read`               | User                 | The requested wallet must belong to the user.                                                      |
 | `wallet.create_wallet`              | `wallet.create_and_spend`           | User                 | Requires an enabled extension for this user. Creates a Lightning wallet and a background grant.    |
 | `wallet.get_lightning_address`      | `wallet.create_invoice`             | User                 | Looks up the user's wallet and may save a missing address.                                         |
-| `wallet.create_invoice`             | `wallet.create_invoice`             | User                 | Uses the user's wallet and binds the invoice to the extension and owner.                           |
-| `wallet.create_invoice_public`      | `wallet.create_invoice_public`      | All except Handshake | The approved source row selects the wallet. Its owner must own that wallet.                        |
+| `wallet.create_invoice`             | `wallet.create_invoice`             | User                 | Uses the user's wallet and binds the invoice to the extension and owner. Optional `expiry`.        |
+| `wallet.create_invoice_public`      | `wallet.create_invoice_public`      | All except Handshake | The approved source row selects the wallet. Its owner must own that wallet. Optional `expiry`.     |
 | `wallet.list_fiat_providers`        | `wallet.create_fiat_invoice_public` | User                 | Lists providers enabled for this user.                                                             |
 | `wallet.create_fiat_invoice_public` | `wallet.create_fiat_invoice_public` | User, Event          | The owner's approved source selects a receiving wallet and an allowed provider.                    |
 | `wallet.invoice_status`             | `wallet.invoice_status`             | User, Event          | Reads stored incoming status for a matching hash, extension, owner, wallet and source.             |
@@ -1496,6 +1496,26 @@ the caller does not choose an arbitrary wallet. Guest metadata is nested under
 `extra_<extension-id>`. Check the actual event fields and units: settled payment
 amounts are in millisatoshis, whereas invoice APIs also accept currency-specific
 amounts. Do not assume all numeric amounts represent sats.
+
+`wallet.create_invoice` and `wallet.create_invoice_public` accept an optional
+`expiry` in whole seconds from 60 to 604800 (seven days). Omit it or pass
+`null` to use the instance's `lightning_invoice_expiry` setting. Existing
+components can keep their request records unchanged. To request a custom
+lifetime, add `expiry: option<u32>` to the corresponding WIT request record.
+This example requests a 15-minute invoice with the generated SDK.
+
+```ts
+const invoice = await sdk.wallet.createInvoicePublic({
+  sourceId: chargeId,
+  amount: 100,
+  currency: 'sat',
+  expiry: 900
+})
+```
+
+Check the expiry in the returned BOLT11 invoice if the deadline matters.
+Funding sources can set a different lifetime. Continue to reconcile payments
+that settle after the checkout timer ends.
 
 Both invoice methods accept one optional hex field, `unhashed_description` or
 `description_hash` (32-byte SHA-256). The invoice then commits to that hash

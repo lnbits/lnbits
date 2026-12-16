@@ -526,6 +526,7 @@ class ExtensionHostAPI:
                 amount=request.amount,
                 unit=request.currency,
                 memo=request.memo,
+                expiry=request.expiry,
                 description_hash=request.description_hash,
                 unhashed_description=request.unhashed_description,
                 extra=request.extra,
@@ -596,6 +597,7 @@ class ExtensionHostAPI:
                 amount=request.amount,
                 unit=request.currency,
                 memo=request.memo,
+                expiry=request.expiry,
                 description_hash=request.description_hash,
                 unhashed_description=request.unhashed_description,
                 extra={

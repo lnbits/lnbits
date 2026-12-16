@@ -1,6 +1,6 @@
 import json
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -266,6 +266,17 @@ class GetLightningAddressResponse(BaseModel):
     lightning_address: str | None
 
 
+_InvoiceExpiry = Annotated[
+    int | None,
+    Field(
+        strict=True,
+        ge=60,
+        le=7 * 24 * 60 * 60,
+        description="Invoice lifetime in seconds. Defaults to the instance setting.",
+    ),
+]
+
+
 class CreateInvoiceRequest(InvoiceDescriptionHash):
     wallet_id: str = Field(..., min_length=1, max_length=128)
     amount: float = Field(..., gt=0)
@@ -273,6 +284,7 @@ class CreateInvoiceRequest(InvoiceDescriptionHash):
     memo: str = Field(..., max_length=512)
     tag: str = Field(..., min_length=1, max_length=64)
     extra: dict[str, str] = Field(default_factory=dict)
+    expiry: _InvoiceExpiry = None
 
 
 class CreateInvoicePublicRequest(InvoiceDescriptionHash):
@@ -286,6 +298,7 @@ class CreateInvoicePublicRequest(InvoiceDescriptionHash):
     currency: str = Field(..., min_length=1, max_length=8)
     memo: str = Field(default="", max_length=512)
     extra: dict[str, Any] = Field(default_factory=dict)
+    expiry: _InvoiceExpiry = None
 
     @field_validator("extra")
     @classmethod
