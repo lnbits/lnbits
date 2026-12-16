@@ -195,6 +195,7 @@ async def safe_websocket(
     apply_callback_rules: bool = True,
     max_size: int = 1048576,
     logger: logging.Logger | None = None,
+    abort_on_cancel: bool = False,
 ):
     """Connect to a validated, pinned WebSocket target without redirects or proxies."""
     target = httpx.URL(url)
@@ -222,13 +223,14 @@ async def safe_websocket(
                 try:
                     yield websocket
                 except asyncio.CancelledError:
-                    # A caller's deadline includes the closing handshake.
-                    websocket.close_timeout = 0
+                    # A short-lived caller's deadline can include the close.
+                    if abort_on_cancel:
+                        websocket.close_timeout = 0
                     raise
                 return
         except asyncio.CancelledError:
             # Cancellation can also interrupt __aexit__ itself.
-            if websocket is not None:
+            if abort_on_cancel and websocket is not None:
                 websocket.transport.abort()
             raise
         except OSError:

@@ -136,7 +136,11 @@ async def _publish(
             if asyncio.get_running_loop().time() >= deadline:
                 return "timeout"
             async with safe_websocket(
-                url, apply_callback_rules=False, max_size=4096, logger=_socket_logger
+                url,
+                apply_callback_rules=False,
+                max_size=4096,
+                logger=_socket_logger,
+                abort_on_cancel=True,
             ) as socket:
                 if not settings.lnbits_running:
                     return "error"
