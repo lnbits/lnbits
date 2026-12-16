@@ -131,6 +131,7 @@
     }
     if (
       [
+        'nostr.publish',
         'ui.camera.preview',
         'ext.download',
         'wallet.list',
@@ -165,6 +166,7 @@
       'wallet.balance.read',
       'extension.api.request',
       'http.request',
+      'nostr.publish',
       'ui.camera.preview',
       'ui.camera.scan_qr',
       'ext.download',

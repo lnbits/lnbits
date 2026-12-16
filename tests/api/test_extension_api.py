@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import httpx
+import nostr_sdk as sdk
 import pytest
 from fastapi import HTTPException
 from starlette.requests import Request
@@ -67,6 +68,8 @@ from lnbits.core.views.extension_api import (
     get_pay_to_enable_invoice,
     get_pay_to_install_invoice,
 )
+from lnbits.core.wasm_ext.api.host import ExtensionHostAPI
+from lnbits.core.wasm_ext.api.runtime import ExtensionAPIHost
 from lnbits.core.wasm_ext.wasm.invoke import _check_admin_extension_owner
 from lnbits.decorators import check_user_extension_access
 from lnbits.helpers import sha256s
@@ -665,6 +668,65 @@ async def test_extension_api_admin_updates_wasm_extension_permission_limits(
     ]
     assert stored is not None
     assert stored.permissions == response.extension_permissions
+
+
+@pytest.mark.anyio
+async def test_extension_api_approves_and_revokes_nostr_publication(
+    tmp_path,
+    settings,
+    monkeypatch,
+    http_client,
+    superuser_token,
+    user_headers_from,
+    mocker,
+):
+    ext_id = f"wasm_{uuid4().hex[:8]}"
+    monkeypatch.setattr(settings, "lnbits_wasm_extensions_path", str(tmp_path))
+    grant = {"id": "nostr.publish"}
+    _write_installed_wasm_config(ext_id, settings.wasm_extensions_dir, [grant])
+    await create_installed_extension(make_installable_extension(ext_id))
+    url = f"/api/v1/extension/{ext_id}/permissions"
+    admin = {"Authorization": f"Bearer {superuser_token}"}
+    event = sdk.EventBuilder(sdk.Kind(1), "hello").sign_with_keys(sdk.Keys.generate())
+    relay = "wss://relay.example"
+    connect = mocker.patch("lnbits.core.wasm_ext.client.nostr.safe_websocket")
+    connection = connect.return_value
+    socket = connection.__aenter__.return_value
+    socket.recv = mocker.AsyncMock(
+        return_value=json.dumps(["OK", event.id().to_hex(), True, ""])
+    )
+    socket.send = mocker.AsyncMock()
+
+    async def publish():
+        installed = await get_installed_extension(ext_id)
+        assert installed and not installed.is_admin_only
+        api = ExtensionAPIHost(
+            ExtensionHostAPI(ext_id, installed.permissions, user_id="alice")
+        )
+        return await api.invoke(
+            "nostr.publish_event", {"eventJson": event.as_json(), "relays": [relay]}
+        )
+
+    try:
+        body = {"permissions": [grant]}
+        denied = await http_client.put(url, headers=user_headers_from, json=body)
+        assert denied.status_code == 403
+        with pytest.raises(PermissionError, match="nostr.publish"):
+            await publish()
+        approved = await http_client.put(url, headers=admin, json=body)
+        assert approved.status_code == 200
+        assert await publish() == {
+            "eventId": event.id().to_hex(),
+            "results": [{"relay": relay, "status": "accepted"}],
+        }
+        revoked = await http_client.put(url, headers=admin, json={"permissions": []})
+        assert revoked.status_code == 200
+        with pytest.raises(PermissionError, match="nostr.publish"):
+            await publish()
+        connect.assert_called_once()
+        connection.__aexit__.assert_awaited_once()
+    finally:
+        await delete_installed_extension(ext_id=ext_id)
 
 
 @pytest.mark.anyio

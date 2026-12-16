@@ -778,6 +778,8 @@ window.localisation.en = {
   extension_permission_http_remove_host: 'Remove {host}',
   extension_permission_http_origin_hint:
     'Enter an HTTPS origin with an optional port. This grants the extension access to every path on that host and port for all users. Leave out paths, credentials and query strings.',
+  extension_permission_nostr_publish:
+    'Publish signed Nostr events to any public WSS relay',
   extension_permission_notifications_send_user_notification:
     'Send you notifications by email, Nostr or Telegram',
   extension_permission_utils_basic: 'Use basic LNbits utilities',
