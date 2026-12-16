@@ -22,6 +22,7 @@ async def test_onchain_schema_uses_wallets_and_addresses(
     try:
         async with db.connect() as conn:
             await migrations.m000_create_migrations_table(conn)
+            await migrations.m037_create_assets_table(conn)
             await conn.execute("""
                 CREATE TABLE system_settings (
                     id TEXT, value TEXT, tag TEXT, UNIQUE(id, tag)
