@@ -83,8 +83,10 @@ async def test_create_user_asset_validates_upload_constraints(
             filename="again.png",
             content_type="image/png",
         )
+        read = mocker.spy(blocked_by_count, "read")
         with pytest.raises(ValueError, match="Max upload count of 1 exceeded."):
             await create_user_asset(limited_user, blocked_by_count, is_public=False)
+        read.assert_not_called()
 
         settings.lnbits_max_asset_size_mb = 0.000001
         oversized_user = await _create_user()

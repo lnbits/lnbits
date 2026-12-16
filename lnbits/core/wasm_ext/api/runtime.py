@@ -63,17 +63,6 @@ class ExtensionAPIHost:
         response = handler(request)
         if inspect.isawaitable(response):
             response = await response
-        if method.namespace == "assets":
-            limit = self.api.runtime_limits.get("wasm_runtime_max_response_bytes")
-            if limit:
-                data = getattr(response, "data", None)
-                size = (
-                    len(data)
-                    if isinstance(data, bytes)
-                    else len(response.model_dump_json().encode())
-                )
-                if size > limit:
-                    raise ValueError("Asset exceeds WASM response limit.")
         return self._response_payload(method, response)
 
     def imports(self) -> dict[str, HostImport]:

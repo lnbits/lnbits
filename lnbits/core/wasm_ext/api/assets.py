@@ -3,7 +3,7 @@ from __future__ import annotations
 import base64
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -20,7 +20,9 @@ from lnbits.core.crud.extensions import get_installed_extension
 from lnbits.core.db import core_app_extra, db
 from lnbits.core.models.assets import AssetInfo
 from lnbits.core.services.assets import (
+    check_asset_quota,
     prepare_user_asset,
+    read_asset_upload,
     save_user_asset,
     thumbnail_media_type,
 )
@@ -31,7 +33,12 @@ from lnbits.settings import settings
 from .registry import extension_api_method
 
 if TYPE_CHECKING:
+    from fastapi import UploadFile
+
     from .host import ExtensionHostAPI
+
+
+_Response = TypeVar("_Response", bound=BaseModel)
 
 
 class AssetLookup(BaseModel):
@@ -109,7 +116,9 @@ class ExtensionAssetsAPI:
                 conn,
                 ext_id=self.ext_id,
             )
-        return AssetPage(items=[_metadata(row) for row in page.data], total=page.total)
+        return self._checked_response(
+            AssetPage(items=[_metadata(row) for row in page.data], total=page.total)
+        )
 
     @extension_api_method(
         method_id="assets.get",
@@ -123,7 +132,9 @@ class ExtensionAssetsAPI:
     )
     async def get(self, request: AssetLookup) -> AssetMetadata:
         async with self._access() as conn:
-            return _metadata(await self._owned(request.id, conn))
+            return self._checked_response(
+                _metadata(await self._owned(request.id, conn))
+            )
 
     @extension_api_method(
         method_id="assets.get_data",
@@ -147,7 +158,9 @@ class ExtensionAssetsAPI:
                 asset = await get_public_asset(request.id, conn)
         if not asset:
             raise KeyError("Asset not found.")
-        return AssetContent(mime_type=asset.mime_type, data=asset.data)
+        return self._checked_response(
+            AssetContent(mime_type=asset.mime_type, data=asset.data)
+        )
 
     @extension_api_method(
         method_id="assets.get_thumbnail",
@@ -171,9 +184,11 @@ class ExtensionAssetsAPI:
                 info = await get_public_asset_info(request.id, conn)
         if not info:
             raise KeyError("Asset not found.")
-        return AssetContent(
-            mime_type=thumbnail_media_type(),
-            data=base64.b64decode(info.thumbnail_base64 or ""),
+        return self._checked_response(
+            AssetContent(
+                mime_type=thumbnail_media_type(),
+                data=base64.b64decode(info.thumbnail_base64 or ""),
+            )
         )
 
     @extension_api_method(
@@ -191,17 +206,20 @@ class ExtensionAssetsAPI:
         limit = self.api.runtime_limits.get("wasm_runtime_max_request_bytes")
         if limit and len(request.data) > limit:
             raise ValueError("Image exceeds WASM request limit.")
-        asset = await prepare_user_asset(
-            user_id,
-            request.name,
-            request.mime_type,
-            request.data,
-            request.is_public is True,
-            ext_id=self.ext_id,
+        await self._check_upload_quota(user_id)
+        return await self._save_upload(user_id, request)
+
+    async def upload_file(self, file: UploadFile, is_public: bool) -> AssetMetadata:
+        self.api.require_permission("assets")
+        user_id = self._interactive_user()
+        await self._check_upload_quota(user_id)
+        request = AssetUpload(
+            name=file.filename or "unnamed",
+            mime_type=file.content_type or "",
+            data=await read_asset_upload(file),
+            is_public=is_public,
         )
-        async with self._access() as conn:
-            await save_user_asset(asset, conn)
-        return _metadata(asset)
+        return await self._save_upload(user_id, request)
 
     @extension_api_method(
         method_id="assets.update",
@@ -221,10 +239,11 @@ class ExtensionAssetsAPI:
                 asset.name = request.name
             if request.is_public is not None:
                 asset.is_public = request.is_public
+            response = self._checked_response(_metadata(asset))
             await update_user_asset_info(
                 asset, user_id=user_id, ext_id=self.ext_id, conn=conn
             )
-        return _metadata(asset)
+        return response
 
     @extension_api_method(
         method_id="assets.delete",
@@ -239,11 +258,43 @@ class ExtensionAssetsAPI:
     async def delete(self, request: AssetLookup) -> AssetDeleted:
         user_id = self._interactive_user()
         async with self._access() as conn:
+            response = self._checked_response(AssetDeleted())
             if not await delete_user_asset(
                 user_id, request.id, conn, ext_id=self.ext_id
             ):
                 raise KeyError("Asset not found.")
-        return AssetDeleted()
+        return response
+
+    async def _check_upload_quota(self, user_id: str) -> None:
+        async with self._access() as conn:
+            await check_asset_quota(user_id, conn)
+
+    async def _save_upload(self, user_id: str, request: AssetUpload) -> AssetMetadata:
+        asset = await prepare_user_asset(
+            user_id,
+            request.name,
+            request.mime_type,
+            request.data,
+            request.is_public is True,
+            ext_id=self.ext_id,
+        )
+        async with self._access() as conn:
+            response = self._checked_response(_metadata(asset))
+            await save_user_asset(asset, conn)
+        return response
+
+    def _checked_response(self, response: _Response) -> _Response:
+        # Mutations must check the exact response before the auto-committing write.
+        limit = self.api.runtime_limits.get("wasm_runtime_max_response_bytes")
+        if limit:
+            size = (
+                len(response.data)
+                if isinstance(response, AssetContent)
+                else len(response.model_dump_json().encode())
+            )
+            if size > limit:
+                raise ValueError("Asset exceeds WASM response limit.")
+        return response
 
     def _interactive_user(self) -> str:
         if not self.user_id:

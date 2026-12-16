@@ -53,6 +53,7 @@ THUMBNAIL_FORMAT_MIME_TYPES = {
 
 
 async def create_user_asset(user_id: str, file: UploadFile, is_public: bool) -> Asset:
+    await check_asset_quota(user_id)
     contents = await read_asset_upload(file)
     asset = await prepare_user_asset(
         user_id,
@@ -70,14 +71,19 @@ async def read_asset_upload(file: UploadFile) -> bytes:
     return await file.read(int(settings.lnbits_max_asset_size_mb * 1024 * 1024) + 1)
 
 
+async def check_asset_quota(user_id: str, conn: Connection | None = None) -> None:
+    if settings.is_unlimited_assets_user(user_id):
+        return
+    count = await get_user_assets_count(user_id, conn)
+    if count >= settings.lnbits_max_assets_per_user:
+        raise ValueError(
+            f"Max upload count of {settings.lnbits_max_assets_per_user} exceeded."
+        )
+
+
 async def save_user_asset(asset: Asset, conn: Connection) -> None:
-    # db.connect holds the core database lock across both count and insert.
-    if not settings.is_unlimited_assets_user(asset.user_id):
-        count = await get_user_assets_count(asset.user_id, conn)
-        if count >= settings.lnbits_max_assets_per_user:
-            raise ValueError(
-                f"Max upload count of {settings.lnbits_max_assets_per_user} exceeded."
-            )
+    # Other uploads can finish during decoding. Recheck under the insert lock.
+    await check_asset_quota(asset.user_id, conn)
     await create_asset(asset, conn)
 
 

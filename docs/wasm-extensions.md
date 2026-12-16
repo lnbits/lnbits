@@ -220,16 +220,19 @@ the replacement to manage previously saved images for that account. The ID
 identifies the namespace, not a publisher. Old page sessions do not transfer.
 
 - `lnbits_max_assets_per_user` counts all core and extension images together.
-  The normal unlimited-user exemptions apply. Core serializes the final count
-  and insert. Deleting a product record does not delete its image.
+  The normal unlimited-user exemptions apply. Core checks quota before image
+  processing and checks again under the database lock just before insertion.
+  Deleting a product record does not delete its image.
 - `lnbits_max_asset_size_mb`, `lnbits_assets_allowed_mime_types`, content
   verification and `lnbits_asset_thumbnail_*` settings apply unchanged. Use
   a matching image MIME type, for example `image/png`. A successful upload can
   have no thumbnail. In that case the thumbnail response has zero bytes.
 - Native calls consume host and storage calls and are unavailable inside
   storage transactions. Guest uploads and returned images also respect the
-  configured WASM request and response byte limits. Use the bridge for local
-  files up to the core limit, including files larger than the invocation limit.
+  configured WASM request and response byte limits. The host checks the size
+  of an upload, update or delete reply before changing the database. Use the
+  bridge for local files up to the core limit, including files larger than
+  the invocation limit.
 
 #### WIT and Rust
 

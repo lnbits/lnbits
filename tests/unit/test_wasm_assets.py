@@ -17,6 +17,7 @@ from lnbits.core.crud.extensions import (
 )
 from lnbits.core.db import core_app_extra
 from lnbits.core.models.extensions import ExtensionPermission
+from lnbits.core.services import assets
 from lnbits.core.services.assets import create_user_asset
 from lnbits.core.wasm_ext.api.host import ExtensionHostAPI
 from lnbits.core.wasm_ext.api.permissions import validate_wasm_extension_permissions
@@ -188,6 +189,62 @@ async def test_private_context_and_live_permissions(extensions):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("operation", ["upload", "update", "delete"])
+async def test_response_limit_prevents_mutation(extensions, operation):
+    user = uuid4().hex
+    ext = extensions[0]
+    limited = _host(ext, user, runtime_limits={"wasm_runtime_max_response_bytes": 1})
+    if operation == "upload":
+        with pytest.raises(ValueError, match="WASM response limit"):
+            await limited.invoke("assets.upload", _image())
+        assert await get_user_assets_count(user) == 0
+        return
+
+    original = await _host(ext, user).invoke("assets.upload", _image())
+    request = {"id": original["id"]}
+    if operation == "update":
+        request.update(name="published.png", isPublic=True)
+    with pytest.raises(ValueError, match="WASM response limit"):
+        await limited.invoke("assets." + operation, request)
+    saved = await get_user_asset(user, original["id"])
+    assert saved and saved.name == original["name"] and not saved.is_public
+    assert saved.data == get_png_bytes()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("limit", [0, 512])
+async def test_mutations_within_response_limit(extensions, limit):
+    user = uuid4().hex
+    host = _host(
+        extensions[0], user, runtime_limits={"wasm_runtime_max_response_bytes": limit}
+    )
+    item = await host.invoke("assets.upload", _image())
+    lookup = {"id": item["id"]}
+    updated = await host.invoke("assets.update", {**lookup, "isPublic": True})
+    assert updated["isPublic"] and await host.invoke("assets.get", lookup) == updated
+    assert await host.invoke("assets.delete", lookup) == {"ok": True}
+    assert await get_user_assets_count(user) == 0
+
+
+@pytest.mark.anyio
+async def test_full_account_skips_image_processing(extensions, settings, mocker):
+    user = uuid4().hex
+    settings.lnbits_max_assets_per_user = 1
+    await _core_upload(user)
+    host = _host(extensions[0], user)
+    detect = mocker.spy(assets, "detect_image_mime_type")
+    thumbnail = mocker.spy(assets, "thumbnail_from_bytes")
+    with pytest.raises(ValueError, match="Max upload count"):
+        await host.invoke("assets.upload", _image())
+    detect.assert_not_called()
+    thumbnail.assert_not_called()
+    settings.lnbits_assets_no_limit_users = [user]
+    await host.invoke("assets.upload", _image())
+    await _core_upload(user)
+    assert await get_user_assets_count(user) == 3
+
+
+@pytest.mark.anyio
 async def test_reject_decompression_warning(extensions, monkeypatch):
     monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 800)
     host = _host(extensions[0], uuid4().hex)
@@ -197,7 +254,7 @@ async def test_reject_decompression_warning(extensions, monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_limits_and_shared_quota(extensions, settings):
+async def test_limits_and_shared_quota(extensions, settings, monkeypatch):
     ext, other = extensions
     user = uuid4().hex
     host = _host(ext, user)
@@ -227,12 +284,15 @@ async def test_limits_and_shared_quota(extensions, settings):
     first = await host.invoke("assets.upload", _image())
     with pytest.raises(ValueError, match="WASM response"):
         await limited.invoke("assets.get_data", {"id": first["id"]})
-    outcomes = await asyncio.gather(
-        host.invoke("assets.upload", _image()),
-        _host(other, user).invoke("assets.upload", _image()),
-        _core_upload(user),
-        return_exceptions=True,
-    )
+    # All three uploads must pass the early check before any can insert.
+    monkeypatch.setattr(assets, "_image_workers", asyncio.Barrier(3))
+    async with asyncio.timeout(10):
+        outcomes = await asyncio.gather(
+            host.invoke("assets.upload", _image()),
+            _host(other, user).invoke("assets.upload", _image()),
+            _core_upload(user),
+            return_exceptions=True,
+        )
     assert (
         sum(
             isinstance(x, ValueError) and "Max upload count" in str(x) for x in outcomes

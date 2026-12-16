@@ -13,7 +13,6 @@ from fastapi import (
 from pydantic import BaseModel, ValidationError
 
 from lnbits.core.db import core_app_extra
-from lnbits.core.services.assets import read_asset_upload
 from lnbits.core.views.asset_api import asset_response
 from lnbits.decorators import check_access_token, check_account_exists
 from lnbits.utils.cache import cache
@@ -23,7 +22,6 @@ from ..api.assets import (
     AssetLookup,
     AssetMetadata,
     AssetQuery,
-    AssetUpload,
     ExtensionAssetsAPI,
 )
 from ..api.host import ExtensionHostAPI
@@ -75,14 +73,7 @@ async def upload_asset(
     file: UploadFile,
     public_asset: bool = False,
 ) -> AssetMetadata:
-    return await api.upload(
-        AssetUpload(
-            name=file.filename or "unnamed",
-            mime_type=file.content_type or "",
-            data=await read_asset_upload(file),
-            is_public=public_asset,
-        )
-    )
+    return await api.upload_file(file, public_asset)
 
 
 @asset_bridge_router.post("/{action}", response_model=None)

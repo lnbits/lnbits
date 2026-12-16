@@ -1,4 +1,5 @@
 import json
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -206,7 +207,7 @@ async def test_asset_api_validates_uploads_and_missing_assets(
 
 @pytest.mark.anyio
 async def test_wasm_asset_bridge(
-    client, user_headers_from, from_user, to_user, settings, tmp_path
+    client, user_headers_from, from_user, to_user, settings, tmp_path, monkeypatch
 ):
     settings.lnbits_extensions_deactivate_all = False
     ext = make_installable_extension("imagebridge")
@@ -246,6 +247,14 @@ async def test_wasm_asset_bridge(
         assert not item["is_public"] and "data" not in item
         asset = await get_user_asset(from_user.id, item["id"])
         assert asset and asset.ext_id == ext.id
+        with monkeypatch.context() as patch:
+            patch.setattr(settings, "lnbits_max_assets_per_user", 1)
+            read = AsyncMock(return_value=payload)
+            patch.setattr("starlette.datastructures.UploadFile.read", read)
+            blocked = await client.post(base + "/upload", headers=private, files=files)
+            assert blocked.status_code == 400
+            assert "Max upload count" in blocked.json()["detail"]
+            read.assert_not_awaited()
         assert (
             await client.post(base + "/get_data", headers=private, json=lookup)
         ).content == payload
