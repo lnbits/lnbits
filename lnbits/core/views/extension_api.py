@@ -22,6 +22,7 @@ from lnbits.core.models import (
     SimpleStatus,
 )
 from lnbits.core.models.extensions import (
+    LNURL_ADDRESS_HANDLER,
     CreateExtension,
     CreateExtensionReview,
     Extension,
@@ -63,6 +64,7 @@ from lnbits.core.services.extensions import (
     ExtensionPreflightError,
     activate_extension,
     deactivate_extension,
+    extension_lock,
     get_current_wasm_invocations,
     get_valid_extension,
     get_valid_extensions,
@@ -134,65 +136,66 @@ async def api_install_extension(data: CreateExtension):
         icon=release.icon,
     )
 
-    try:
-        extension = await install_extension(
-            ext_info,
-            granted_permissions=data.permissions,
-            allow_admin_policy_overrides=True,
-        )
+    async with extension_lock(data.ext_id):
+        try:
+            extension = await install_extension(
+                ext_info,
+                granted_permissions=data.permissions,
+                allow_admin_policy_overrides=True,
+            )
 
-    except (ExtensionDownloadError, ExtensionPreflightError) as exc:
-        raise HTTPException(HTTPStatus.BAD_REQUEST, str(exc)) from exc
-    except WasmCompilationError as exc:
-        # The compiler rejected the staged release before replacing installed files.
-        ext_info.zip_path.unlink(missing_ok=True)
-        logger.warning(exc)
-        raise HTTPException(HTTPStatus.BAD_REQUEST, str(exc)) from exc
-    except Exception as exc:
-        logger.warning(exc)
-        etype, _, tb = sys.exc_info()
-        traceback.print_exception(etype, exc, tb)
-        if isinstance(exc, ExtensionArchiveValidationError):
+        except (ExtensionDownloadError, ExtensionPreflightError) as exc:
+            raise HTTPException(HTTPStatus.BAD_REQUEST, str(exc)) from exc
+        except WasmCompilationError as exc:
+            # The compiler rejected the staged release before replacing installed files.
             ext_info.zip_path.unlink(missing_ok=True)
-        else:
-            try:
-                archive_config = ext_info.load_archive_config()
-            except ValueError:
-                archive_config = {}
-            if archive_config.get("extension_type") == "wasm":
-                ext_info.clean_wasm_extension_files()
+            logger.warning(exc)
+            raise HTTPException(HTTPStatus.BAD_REQUEST, str(exc)) from exc
+        except Exception as exc:
+            logger.warning(exc)
+            etype, _, tb = sys.exc_info()
+            traceback.print_exception(etype, exc, tb)
+            if isinstance(exc, ExtensionArchiveValidationError):
+                ext_info.zip_path.unlink(missing_ok=True)
             else:
-                ext_info.clean_extension_files()
-        detail = (
-            str(exc)
-            if isinstance(exc, (AssertionError, ValueError))
-            else f"Failed to install extension '{ext_info.id}'."
-            f"({ext_info.installed_version})."
-        )
-        raise HTTPException(
-            status_code=(
-                HTTPStatus.BAD_REQUEST
+                try:
+                    archive_config = ext_info.load_archive_config()
+                except ValueError:
+                    archive_config = {}
+                if archive_config.get("extension_type") == "wasm":
+                    ext_info.clean_wasm_extension_files()
+                else:
+                    ext_info.clean_extension_files()
+            detail = (
+                str(exc)
                 if isinstance(exc, (AssertionError, ValueError))
-                else HTTPStatus.INTERNAL_SERVER_ERROR
-            ),
-            detail=detail,
-        ) from exc
+                else f"Failed to install extension '{ext_info.id}'."
+                f"({ext_info.installed_version})."
+            )
+            raise HTTPException(
+                status_code=(
+                    HTTPStatus.BAD_REQUEST
+                    if isinstance(exc, (AssertionError, ValueError))
+                    else HTTPStatus.INTERNAL_SERVER_ERROR
+                ),
+                detail=detail,
+            ) from exc
 
-    try:
-        await activate_extension(extension)
-        return extension
-    except Exception as exc:
-        logger.warning(exc)
-        await deactivate_extension(extension.code)
-        detail = (
-            str(exc)
-            if isinstance(exc, (AssertionError, WasmCompilationError))
-            else f"Extension `{extension.code}` installed, but activation failed."
-        )
-        raise HTTPException(
-            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail=detail,
-        ) from exc
+        try:
+            await activate_extension(extension)
+            return extension
+        except Exception as exc:
+            logger.warning(exc)
+            await deactivate_extension(extension.code, preserve_address=True)
+            detail = (
+                str(exc)
+                if isinstance(exc, (AssertionError, WasmCompilationError))
+                else f"Extension `{extension.code}` installed, but activation failed."
+            )
+            raise HTTPException(
+                status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+                detail=detail,
+            ) from exc
 
 
 @extension_router.get(
@@ -330,14 +333,17 @@ async def api_update_pay_to_enable(
         raise HTTPException(
             HTTPStatus.BAD_REQUEST, "Wallet does not belong to this admin user."
         )
-    extension = await get_installed_extension(ext_id)
-    if not extension:
-        raise HTTPException(HTTPStatus.NOT_FOUND, f"Extension '{ext_id}' not found.")
-    if extension.meta:
-        extension.meta.pay_to_enable = data
-    else:
-        extension.meta = ExtensionMeta(pay_to_enable=data)
-    await update_installed_extension(extension)
+    async with extension_lock(ext_id):
+        extension = await get_installed_extension(ext_id)
+        if not extension:
+            raise HTTPException(
+                HTTPStatus.NOT_FOUND, f"Extension '{ext_id}' not found."
+            )
+        if extension.meta:
+            extension.meta.pay_to_enable = data
+        else:
+            extension.meta = ExtensionMeta(pay_to_enable=data)
+        await update_installed_extension(extension)
     return SimpleStatus(
         success=True, message=f"Payment info updated for '{ext_id}' extension."
     )
@@ -597,34 +603,35 @@ async def api_update_extension_permissions(
     ext_id: str,
     data: ExtensionPermissionsUpdate,
 ) -> ExtensionPermissionsResponse:
-    installed_ext = await get_installed_extension(ext_id)
-    if not installed_ext:
-        raise HTTPException(
-            HTTPStatus.NOT_FOUND, f"Extension '{ext_id}' is not installed."
-        )
-    if not installed_ext.is_wasm:
-        raise HTTPException(
-            HTTPStatus.BAD_REQUEST, f"Extension '{ext_id}' is not a WASM extension."
-        )
+    async with extension_lock(ext_id):
+        installed_ext = await get_installed_extension(ext_id)
+        if not installed_ext:
+            raise HTTPException(
+                HTTPStatus.NOT_FOUND, f"Extension '{ext_id}' is not installed."
+            )
+        if not installed_ext.is_wasm:
+            raise HTTPException(
+                HTTPStatus.BAD_REQUEST, f"Extension '{ext_id}' is not a WASM extension."
+            )
 
-    try:
-        extension_config = _load_installed_extension_config(installed_ext)
-        installed_ext.permissions = validate_wasm_extension_permissions(
-            installed_ext,
-            data.permissions,
-            extension_config,
-            allow_admin_policy_overrides=True,
-        )
-        await _save_wasm_permissions(installed_ext)
-        if not any(p.id == "websocket.listen" for p in installed_ext.permissions):
-            await inbound_websockets.stop(ext_id)
-        if not any(p.id == "websocket.connect" for p in installed_ext.permissions):
-            await outbound_websockets.stop(ext_id)
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=HTTPStatus.BAD_REQUEST,
-            detail=str(exc),
-        ) from exc
+        try:
+            extension_config = _load_installed_extension_config(installed_ext)
+            installed_ext.permissions = validate_wasm_extension_permissions(
+                installed_ext,
+                data.permissions,
+                extension_config,
+                allow_admin_policy_overrides=True,
+            )
+            await _save_wasm_permissions(installed_ext)
+            if not any(p.id == "websocket.listen" for p in installed_ext.permissions):
+                await inbound_websockets.stop(ext_id)
+            if not any(p.id == "websocket.connect" for p in installed_ext.permissions):
+                await outbound_websockets.stop(ext_id)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=HTTPStatus.BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
 
     return ExtensionPermissionsResponse(
         extension_permissions=validate_extension_permissions(
@@ -711,25 +718,28 @@ async def api_check_extension_permissions(
 
 @extension_router.put("/{ext_id}/activate", dependencies=[Depends(check_admin)])
 async def api_activate_extension(ext_id: str) -> SimpleStatus:
-    try:
-        logger.info(f"Activating extension: '{ext_id}'.")
+    async with extension_lock(ext_id):
+        try:
+            logger.info(f"Activating extension: '{ext_id}'.")
 
-        ext = await get_valid_extension(ext_id)
-        if not ext:
-            raise ValueError(f"Extension '{ext_id}' doesn't exist.")
+            ext = await get_valid_extension(ext_id)
+            if not ext:
+                raise ValueError(f"Extension '{ext_id}' doesn't exist.")
 
-        await activate_extension(ext)
-        return SimpleStatus(success=True, message=f"Extension '{ext_id}' activated.")
-    except WasmCompilationError as exc:
-        await deactivate_extension(ext_id)
-        raise HTTPException(HTTPStatus.BAD_REQUEST, str(exc)) from exc
-    except Exception as exc:
-        logger.warning(exc)
-        await deactivate_extension(ext_id)
-        raise HTTPException(
-            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail=(f"Failed to activate '{ext_id}'."),
-        ) from exc
+            await activate_extension(ext)
+            return SimpleStatus(
+                success=True, message=f"Extension '{ext_id}' activated."
+            )
+        except WasmCompilationError as exc:
+            await deactivate_extension(ext_id, preserve_address=True)
+            raise HTTPException(HTTPStatus.BAD_REQUEST, str(exc)) from exc
+        except Exception as exc:
+            logger.warning(exc)
+            await deactivate_extension(ext_id, preserve_address=True)
+            raise HTTPException(
+                status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+                detail=(f"Failed to activate '{ext_id}'."),
+            ) from exc
 
 
 @extension_router.put("/{ext_id}/deactivate", dependencies=[Depends(check_admin)])
@@ -741,7 +751,8 @@ async def api_deactivate_extension(ext_id: str) -> SimpleStatus:
         if not ext:
             raise ValueError(f"Extension '{ext_id}' doesn't exist.")
 
-        await deactivate_extension(ext_id)
+        async with extension_lock(ext_id):
+            await deactivate_extension(ext_id)
         return SimpleStatus(success=True, message=f"Extension '{ext_id}' deactivated.")
     except Exception as exc:
         logger.warning(exc)
@@ -780,7 +791,8 @@ async def api_uninstall_extension(ext_id: str) -> SimpleStatus:
             )
 
     try:
-        await uninstall_extension(ext_id)
+        async with extension_lock(ext_id):
+            await uninstall_extension(ext_id)
 
         logger.success(f"Extension '{ext_id}' uninstalled.")
         return SimpleStatus(success=True, message=f"Extension '{ext_id}' uninstalled.")
@@ -1146,31 +1158,42 @@ async def create_extension_review(
 
 
 async def _save_wasm_permissions(extension: InstallableExtension) -> None:
+    if extension.meta and not any(
+        p.id == LNURL_ADDRESS_HANDLER for p in extension.permissions
+    ):
+        extension.meta.lightning_address_pending = False
+    # Reserve the slot before persisting a grant. Dispatch also checks the
+    # stored permission, so a reservation alone cannot authorize a request.
+    redirects = _active_wasm_redirects(extension)
+    if redirects:
+        settings.set_extension_redirects(extension.id, redirects)
+    try:
+        await update_installed_extension(extension)
+    except BaseException:
+        # A write can commit before the caller sees an error or cancellation.
+        # Reconcile under the same lock using the actual persisted grant.
+        stored = await get_installed_extension(extension.id)
+        if stored:
+            _reconcile_wasm_redirects(stored)
+        raise
+    _reconcile_wasm_redirects(extension)
+
+
+def _active_wasm_redirects(extension: InstallableExtension) -> list[dict]:
     loaded = core_app_extra.wasm_extension_registry.get(extension.id)
     if (
         not loaded
         or not extension.active
         or extension.id in settings.lnbits_deactivated_extensions
     ):
-        return await update_installed_extension(extension)
+        return []
+    return loaded.config.extension_redirects(extension.permissions)
 
-    redirects = loaded.config.extension_redirects(extension.permissions)
-    current = settings.find_extension_redirect("/.well-known/lnurlp", [])
-    registered = current and current.ext_id == extension.id
-    if bool(registered) == bool(redirects):
-        return await update_installed_extension(extension)
-    # Reserve the slot before persisting a grant. Dispatch also checks the
-    # stored permission, so a reservation alone cannot authorize a request.
-    if redirects:
-        settings.set_extension_redirects(extension.id, redirects)
-    try:
-        await update_installed_extension(extension)
-    except BaseException:
-        if redirects:
-            settings.set_extension_redirects(extension.id, [])
-        raise
-    if not redirects:
-        settings.set_extension_redirects(extension.id, [])
+
+def _reconcile_wasm_redirects(extension: InstallableExtension) -> None:
+    settings.set_extension_redirects(extension.id, _active_wasm_redirects(extension))
+    if not any(p.id == LNURL_ADDRESS_HANDLER for p in extension.permissions):
+        settings.release_address_handler(extension.id)
 
 
 def _load_installed_extension_config(extension: InstallableExtension) -> dict:

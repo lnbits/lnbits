@@ -181,6 +181,7 @@ async def _require_address_handler(extension: WasmExtension) -> None:
     if (
         not installed
         or not installed.active
+        or settings.address_handler_reserved(extension.id)
         or not any(p.id == LNURL_ADDRESS_HANDLER for p in installed.permissions)
         or core_app_extra.wasm_extension_registry.get(extension.id) is not extension
     ):

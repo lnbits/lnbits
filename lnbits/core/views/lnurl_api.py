@@ -65,6 +65,8 @@ async def api_wallet_lightning_address_response(
     path = f"/.well-known/lnurlp/{quote(username, safe='+')}"
     redirect = settings.find_extension_redirect(path, request.get("headers", []))
     if redirect:
+        if settings.address_handler_reserved(redirect.ext_id):
+            return LnurlErrorResponse(reason="Lightning address handler unavailable.")
         resp = await _check_extension_well_known(redirect, path, username, request)
         if resp is not None and (resp.ok or redirect.wasm):
             return resp

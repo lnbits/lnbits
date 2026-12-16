@@ -550,6 +550,19 @@ the admin permissions API. Directory discovery alone cannot grant it.
 Deactivation, uninstall and revocation release the slot. Reactivation,
 restart and upgrade use the current manifest and saved grants.
 
+During an automatic update, LNbits reserves the slot for the current
+handler. While it is unavailable, lookups that reach the handler return
+an LNURL error, even if a core wallet has the same name. `core_first`
+still resolves existing core names first. Other extensions cannot claim
+the slot. An update that removes the handler requires administrator approval.
+
+If compilation fails before files are replaced, LNbits tries to restore
+the previous handler. If the update is interrupted or activation fails,
+the reservation survives restarts. An administrator can repair and
+reactivate the extension, or explicitly deactivate it, revoke the grant
+or uninstall it to release the slot. LNbits serializes permission changes
+with installation, activation and removal for each extension.
+
 ### Downloadable files
 
 Use an HTTP route to export a backup, a QR image or a receipt. Request

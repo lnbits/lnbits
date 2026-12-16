@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from threading import Event, RLock
 from typing import Any
 from uuid import uuid4
+from weakref import WeakValueDictionary
 
 from loguru import logger
 
@@ -44,7 +45,10 @@ from lnbits.core.wasm_ext.api.inbound_websockets import inbound_websockets
 from lnbits.core.wasm_ext.api.outbound_websockets import outbound_websockets
 from lnbits.core.wasm_ext.api.permissions import validate_wasm_extension_permissions
 from lnbits.core.wasm_ext.storage.transactions import StorageSession
-from lnbits.core.wasm_ext.wasm.component import warm_wasm_extension
+from lnbits.core.wasm_ext.wasm.component import (
+    WasmCompilationError,
+    warm_wasm_extension,
+)
 from lnbits.core.wasm_ext.wasm.config import parse_wasm_extension_config
 from lnbits.core.wasm_ext.wasm.loader import is_wasm_extension_id, load_wasm_extension
 from lnbits.core.wasm_ext.wasm.scheduler import ensure_wasm_extension_schedules
@@ -53,6 +57,7 @@ from lnbits.settings import WasmRuntimeLimits, settings
 from lnbits.utils.error import safe_error_message
 
 from ..models.extensions import (
+    LNURL_ADDRESS_HANDLER,
     Extension,
     ExtensionConfig,
     ExtensionMeta,
@@ -80,6 +85,9 @@ class WasmInvocationHandle:
 
 
 _wasm_invocation_lock = RLock()
+_extension_locks: WeakValueDictionary[
+    tuple[asyncio.AbstractEventLoop, str], asyncio.Lock
+] = WeakValueDictionary()
 _wasm_invocation_ready_lock = asyncio.Lock()
 _wasm_invocation_handles: dict[str, WasmInvocationHandle] = {}
 _wasm_capacity_changed = asyncio.Event()
@@ -227,6 +235,13 @@ async def update_wasm_extension_runtime_limits(
     return validated_limits
 
 
+def extension_lock(ext_id: str) -> asyncio.Lock:
+    # Keep lifecycle operations separate from guest storage locks. Stopping an
+    # extension may need to drain an invocation that holds a storage lock.
+    key = (asyncio.get_running_loop(), ext_id)
+    return _extension_locks.setdefault(key, asyncio.Lock())
+
+
 async def install_extension(
     ext_info: InstallableExtension,
     skip_download: bool | None = False,
@@ -246,6 +261,9 @@ async def install_extension(
     installed_ext = await get_installed_extension(ext_info.id)
     if installed_ext and installed_ext.meta:
         ext_info.meta.payments = installed_ext.meta.payments
+        ext_info.meta.lightning_address_pending = (
+            installed_ext.meta.lightning_address_pending
+        )
     if installed_ext:
         ext_info.wasm_runtime_limits = installed_ext.wasm_runtime_limits
 
@@ -308,16 +326,12 @@ async def auto_update_extensions(*, reload_active: bool = False) -> None:
             return
         try:
             release = await ext.find_latest_compatible_release()
-            if release:
-                extension = await _auto_update_extension(
-                    ext, release, reload_active=reload_active
-                )
-                if reload_active and ext.active:
-                    try:
-                        await activate_extension(extension)
-                    except (Exception, asyncio.CancelledError):
-                        await deactivate_extension(ext.id)
-                        raise
+            if not release:
+                continue
+            async with extension_lock(ext.id):
+                if settings.address_handler_reserved(ext.id):
+                    continue
+                await _apply_extension_update(ext, release, reload_active)
                 logger.info(f"Updated extension {ext.id} to {release.version}.")
         except Exception:
             logger.warning(f"Could not automatically update extension '{ext.id}'.")
@@ -749,6 +763,24 @@ async def uninstall_extension(ext_id: str):
         else:
             extension.clean_extension_files()
     await delete_installed_extension(ext_id=ext_id)
+    settings.release_address_handler(ext_id)
+
+
+async def save_address_handler_state(
+    ext_id: str, *, active: bool, pending: bool = False
+) -> None:
+    if not settings.address_handler_reserved(ext_id):
+        return
+    installed = await get_installed_extension(ext_id)
+    if not installed or not installed.meta:
+        raise ValueError("Missing address handler metadata.")
+    # Write both fields together, even if a failed activation already committed
+    # the release before the database call was interrupted.
+    installed.active = active
+    installed.meta.lightning_address_pending = pending
+    await update_installed_extension(installed)
+    if not pending:
+        settings.release_address_handler(ext_id)
 
 
 async def activate_extension(ext: Extension):
@@ -756,18 +788,22 @@ async def activate_extension(ext: Extension):
 
         await core_app_extra.register_new_wasm_ext_routes(ext.code)
         await update_installed_extension_state(ext_id=ext.code, active=True)
-        return await _ensure_wasm_extension_schedules(ext)
+        await _ensure_wasm_extension_schedules(ext)
+        return await save_address_handler_state(ext.code, active=True)
 
     core_app_extra.register_new_ext_routes(ext)
     await update_installed_extension_state(ext_id=ext.code, active=True)
     await start_extension_background_work(ext.code)
 
 
-async def deactivate_extension(ext_id: str):
+async def deactivate_extension(ext_id: str, *, preserve_address: bool = False):
     if is_wasm_extension_id(ext_id):
         await stop_wasm_extension_invocations(ext_id, reason="Extension deactivated.")
     settings.deactivate_extension_paths(ext_id)
-    await update_installed_extension_state(ext_id=ext_id, active=False)
+    if settings.address_handler_reserved(ext_id):
+        await save_address_handler_state(ext_id, active=False, pending=preserve_address)
+    else:
+        await update_installed_extension_state(ext_id=ext_id, active=False)
     await stop_extension_background_work(ext_id)
 
 
@@ -892,6 +928,26 @@ async def _ensure_wasm_extension_schedules(ext):
     return
 
 
+async def _apply_extension_update(
+    ext: InstallableExtension, release: ExtensionRelease, reload_active: bool
+) -> None:
+    try:
+        extension = await _auto_update_extension(
+            ext, release, reload_active=reload_active
+        )
+    except WasmCompilationError:
+        # Compilation failed before extraction replaced any installed files.
+        if settings.address_handler_reserved(ext.id):
+            await activate_extension(Extension.from_installable_ext(ext))
+        raise
+    if reload_active and ext.active:
+        try:
+            await activate_extension(extension)
+        except (Exception, asyncio.CancelledError):
+            await deactivate_extension(ext.id, preserve_address=True)
+            raise
+
+
 async def _auto_update_extension(
     ext: InstallableExtension, release: ExtensionRelease, *, reload_active: bool
 ) -> Extension:
@@ -930,11 +986,35 @@ async def _auto_update_extension(
             or settings.lnbits_extensions_deactivate_all
         ):
             raise ValueError("Extension auto-update stopped before installation.")
+        if current.active and any(
+            p.id == LNURL_ADDRESS_HANDLER for p in current.permissions
+        ):
+            if not any(p.id == LNURL_ADDRESS_HANDLER for p in permissions):
+                raise ValueError("Removing an address handler requires admin approval.")
+            # Persist the reservation before stopping the handler. From here on
+            # cancellation or a failed migration can leave partially updated files.
+            await _reserve_address_handler(current)
         try:
             return await _install_extension_update(updated, permissions, reload_active)
         except (Exception, asyncio.CancelledError):
-            await deactivate_extension(ext.id)
+            await deactivate_extension(ext.id, preserve_address=True)
             raise
+
+
+async def _reserve_address_handler(current: InstallableExtension) -> None:
+    if not current.meta:
+        raise ValueError("Missing address handler metadata.")
+    settings.reserve_address_handler(current.id)
+    current.meta.lightning_address_pending = True
+    try:
+        await update_installed_extension(current)
+    except (Exception, asyncio.CancelledError):
+        # The old routes and files are untouched. Keep serving them if the
+        # database confirms the reservation never committed.
+        stored = await get_installed_extension(current.id)
+        if stored and stored.meta and not stored.meta.lightning_address_pending:
+            settings.release_address_handler(current.id)
+        raise
 
 
 @asynccontextmanager
@@ -1017,7 +1097,7 @@ async def _install_extension_update(
     reload_active: bool,
 ) -> Extension:
     if reload_active and updated.active:
-        await deactivate_extension(updated.id)
+        await deactivate_extension(updated.id, preserve_address=True)
     # Migrations must import the updated code before activation reloads routes.
     clear_extension_module_cache(updated.module_name)
     return await install_extension(

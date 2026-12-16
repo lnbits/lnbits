@@ -6,6 +6,7 @@ import ipaddress
 import json
 import os
 import re
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from enum import Enum
 from os import path
@@ -237,6 +238,7 @@ class InstalledExtensionsSettings(LNbitsSettings):
     lnbits_deactivated_extensions: set[str] = Field(default=set())
     # list of redirects that extensions want to perform
     lnbits_extensions_redirects: list[RedirectPath] = Field(default=[])
+    lnbits_address_handler_reservation: RedirectPath | None = None
 
     # list of all extension ids
     lnbits_installed_extensions_ids: set[str] = Field(default=set())
@@ -248,7 +250,7 @@ class InstalledExtensionsSettings(LNbitsSettings):
         return next(
             (
                 r
-                for r in self.lnbits_extensions_redirects
+                for r in self._extension_redirects()
                 if r.redirect_matches(path, headers)
             ),
             None,
@@ -281,7 +283,7 @@ class InstalledExtensionsSettings(LNbitsSettings):
         ]
         existing_redirects = {
             r.ext_id
-            for r in self.lnbits_extensions_redirects
+            for r in self._extension_redirects()
             if r.find_in_conflict(ext_redirect_paths)
         }
 
@@ -291,6 +293,34 @@ class InstalledExtensionsSettings(LNbitsSettings):
                 f" Already mapped by {existing_redirects}."
             )
         return ext_redirect_paths
+
+    def reserve_address_handler(self, ext_id: str) -> None:
+        # A reservation participates in normal redirect conflicts, but survives
+        # route removal and replacement until the update has fully committed.
+        paths = self.validate_extension_redirects(
+            ext_id,
+            [
+                {
+                    "from_path": "/.well-known/lnurlp",
+                    "redirect_to_path": "",
+                    "wasm": True,
+                }
+            ],
+        )
+        self.lnbits_address_handler_reservation = paths[0]
+
+    def address_handler_reserved(self, ext_id: str) -> bool:
+        reservation = self.lnbits_address_handler_reservation
+        return reservation is not None and reservation.ext_id == ext_id
+
+    def release_address_handler(self, ext_id: str) -> None:
+        if self.address_handler_reserved(ext_id):
+            self.lnbits_address_handler_reservation = None
+
+    def _extension_redirects(self) -> Iterator[RedirectPath]:
+        if self.lnbits_address_handler_reservation:
+            yield self.lnbits_address_handler_reservation
+        yield from self.lnbits_extensions_redirects
 
     def _remove_extension_redirects(self, ext_id: str):
         self.lnbits_extensions_redirects = [

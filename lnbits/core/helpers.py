@@ -94,9 +94,13 @@ def to_valid_user_id(user_id: str) -> UUID:
 
 
 async def load_disabled_extension_list() -> None:
-    """Update list of extensions that have been explicitly disabled"""
-    inactive_extensions = await get_installed_extensions(active=False)
-    settings.lnbits_deactivated_extensions.update([e.id for e in inactive_extensions])
+    """Restore disabled extensions and interrupted address handler updates."""
+    for extension in await get_installed_extensions():
+        if extension.meta and extension.meta.lightning_address_pending:
+            settings.reserve_address_handler(extension.id)
+            settings.deactivate_extension_paths(extension.id)
+        elif not extension.active:
+            settings.lnbits_deactivated_extensions.add(extension.id)
 
 
 async def migrate_databases():
@@ -129,6 +133,8 @@ async def migrate_databases():
     await load_disabled_extension_list()
 
     for ext in await get_installed_extensions():
+        if settings.address_handler_reserved(ext.id):
+            continue
         current_version = next(
             (v for v in current_versions if v.db == ext.id),
             DbVersion(db=ext.id, version=0),

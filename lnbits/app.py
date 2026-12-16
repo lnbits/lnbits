@@ -32,6 +32,7 @@ from lnbits.core.services.extensions import (
     auto_update_extensions,
     deactivate_extension,
     get_valid_extensions,
+    save_address_handler_state,
 )
 from lnbits.core.services.funding_source import (
     check_balance_delta_changed,
@@ -310,7 +311,7 @@ async def check_installed_extensions(app: FastAPI):
                 )
         except Exception as e:
             logger.warning(e)
-            await deactivate_extension(ext.id)
+            await deactivate_extension(ext.id, preserve_address=True)
             logger.warning(
                 f"Failed to re-install extension: {ext.id} ({ext.installed_version})"
             )
@@ -581,13 +582,17 @@ async def check_and_register_extensions(app: FastAPI) -> None:
             if is_wasm_extension_id(ext.code):
                 await register_wasm_extension(app, ext.code)
                 await ensure_wasm_extension_schedules(ext.code)
+                await save_address_handler_state(ext.code, active=True)
                 continue
             register_ext_routes(app, ext)
             register_ext_tasks(ext)
         except Exception as exc:
             logger.error(f"Could not load extension `{ext.code}`: {exc!s}")
             settings.deactivate_extension_paths(ext.code)
-            await update_installed_extension_state(ext_id=ext.code, active=False)
+            if settings.address_handler_reserved(ext.code):
+                await save_address_handler_state(ext.code, active=False, pending=True)
+            else:
+                await update_installed_extension_state(ext_id=ext.code, active=False)
 
 
 def register_async_tasks() -> None:

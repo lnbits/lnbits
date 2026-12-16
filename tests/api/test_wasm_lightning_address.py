@@ -1,3 +1,4 @@
+import asyncio
 import json
 import zipfile
 from hashlib import sha256
@@ -26,19 +27,21 @@ from lnbits.core.crud.extensions import (
 from lnbits.core.crud.payments import get_wallet_payment
 from lnbits.core.crud.wallets import create_wallet
 from lnbits.core.db import core_app_extra
+from lnbits.core.helpers import load_disabled_extension_list
 from lnbits.core.models.extensions import (
     CreateExtension,
     Extension,
     ExtensionPermissionsUpdate,
     InstallableExtension,
 )
-from lnbits.core.services import lnurl
+from lnbits.core.services import extensions, lnurl
 from lnbits.core.services.extensions import (
     activate_extension,
     auto_update_extensions,
     deactivate_extension,
     uninstall_extension,
 )
+from lnbits.core.views import extension_api
 from lnbits.core.views.extension_api import (
     api_install_extension,
     api_update_extension_permissions,
@@ -54,6 +57,7 @@ from lnbits.core.wasm_ext.storage.crud import (
     storage_set_row,
 )
 from lnbits.core.wasm_ext.wasm import invoke
+from lnbits.core.wasm_ext.wasm.component import WasmCompilationError
 from lnbits.core.wasm_ext.wasm.loader import load_wasm_extension
 from lnbits.helpers import sha256s
 from lnbits.middleware import ExtensionsRedirectMiddleware, add_ratelimit_middleware
@@ -547,6 +551,242 @@ async def test_automatic_update_checks_conflicts_before_deactivation(
         assert redirect and redirect.ext_id == ext.id
     else:
         assert not redirect
+
+
+@pytest.mark.parametrize(
+    ("outcome", "release"),
+    [
+        ("success", None),
+        ("failure", "deactivate"),
+        ("cancel", "revoke"),
+        ("activation_failure", "uninstall"),
+    ],
+)
+async def test_auto_update_keeps_address_reserved(
+    handler, from_user, settings, mocker, monkeypatch, outcome, release
+):
+    router, client, ext, pay = handler
+    settings.lnbits_ln_address_mode = "extension_first"
+    settings.lnbits_autoupdate_extensions_interval_hours = 1
+    wallet = await create_wallet(user_id=from_user.id)
+    assert wallet.lightning_address
+    path = f"/.well-known/lnurlp/{wallet.lightning_address}"
+    assert (await client.get(path)).json()["callback"] == str(pay.callback)
+    _mock_release_download(mocker, ext, ext.id)
+    entered, resume = asyncio.Event(), asyncio.Event()
+    migrate = extensions.migrate_extension_database
+
+    async def paused_migration(candidate, version):
+        await migrate(candidate, version)
+        entered.set()
+        await resume.wait()
+        if outcome == "failure":
+            raise ValueError("migration failed")
+
+    monkeypatch.setattr(extensions, "migrate_extension_database", paused_migration)
+    if outcome == "activation_failure":
+        mocker.patch.object(
+            extensions, "ensure_wasm_extension_schedules", side_effect=ValueError
+        )
+    task = asyncio.create_task(auto_update_extensions(reload_active=True))
+    try:
+        await asyncio.wait_for(entered.wait(), 10)
+        assert (await client.get(path)).json()["status"] == "ERROR"
+        assert (await client.get(str(pay.callback))).status_code == 403
+        with pytest.raises(ValueError, match="Already mapped"):
+            settings.activate_extension_paths("python", PYTHON)
+        if outcome == "cancel":
+            task.cancel()
+    finally:
+        resume.set()
+        if outcome == "cancel":
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        else:
+            await task
+
+    stored = await get_installed_extension(ext.id)
+    assert stored and stored.meta
+    if outcome == "success":
+        assert stored.active and not stored.meta.lightning_address_pending
+        assert (await client.get(path)).json()["callback"] == str(pay.callback)
+        redirect = settings.find_extension_redirect(path, [])
+        assert redirect and redirect.redirect_to_path == "/v2/{username}"
+        return
+
+    assert not stored.active and stored.meta.lightning_address_pending
+    assert (await client.get(path)).json()["status"] == "ERROR"
+    # Rebuild the startup state from the real installed-extension record.
+    unregister_wasm_extension(router, ext.id)
+    settings.lnbits_address_handler_reservation = None
+    settings.lnbits_deactivated_extensions.discard(ext.id)
+    await load_disabled_extension_list()
+    assert ext.id in settings.lnbits_deactivated_extensions
+    assert (await client.get(path)).json()["status"] == "ERROR"
+    with pytest.raises(ValueError, match="Already mapped"):
+        settings.activate_extension_paths("python", PYTHON)
+    if release == "deactivate":
+        await deactivate_extension(ext.id)
+    elif release == "revoke":
+        await api_update_extension_permissions(ext.id, ExtensionPermissionsUpdate())
+    else:
+        await uninstall_extension(ext.id)
+    await load_disabled_extension_list()
+    assert not settings.find_extension_redirect(path, [])
+    assert (
+        (await client.get(path))
+        .json()["callback"]
+        .endswith(f"/wallet/{wallet.lightning_address}/cb")
+    )
+
+
+async def test_cancel_after_reservation_release_commit(handler, settings, mocker):
+    _, client, ext, pay = handler
+    settings.lnbits_autoupdate_extensions_interval_hours = 1
+    _mock_release_download(mocker, ext, ext.id)
+
+    async def cancel_after_release(candidate):
+        await update_installed_extension(candidate)
+        if candidate.active and not candidate.meta.lightning_address_pending:
+            raise asyncio.CancelledError
+
+    save = mocker.patch.object(
+        extensions, "update_installed_extension", side_effect=cancel_after_release
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await auto_update_extensions(reload_active=True)
+    mocker.stop(save)
+    stored = await get_installed_extension(ext.id)
+    assert stored and stored.meta and stored.meta.lightning_address_pending
+    assert not stored.active
+    assert (await client.get(LOOKUP)).json()["status"] == "ERROR"
+    await activate_extension(Extension.from_installable_ext(stored))
+    assert (await client.get(LOOKUP)).json()["callback"] == str(pay.callback)
+
+
+@pytest.mark.parametrize("failure", ["reserve", "compile"])
+async def test_auto_update_failure_before_replacement_restores_handler(
+    handler, settings, mocker, failure
+):
+    _, client, ext, pay = handler
+    settings.lnbits_autoupdate_extensions_interval_hours = 1
+    _mock_release_download(mocker, ext, ext.id)
+    if failure == "reserve":
+        failed = mocker.patch.object(
+            extensions, "update_installed_extension", side_effect=RuntimeError
+        )
+    else:
+        failed = mocker.patch.object(
+            extensions,
+            "warm_wasm_extension",
+            side_effect=WasmCompilationError("invalid"),
+        )
+    await auto_update_extensions(reload_active=True)
+    failed.assert_called_once()
+    stored = await get_installed_extension(ext.id)
+    assert stored and stored.active and stored.version == ext.version
+    assert (await client.get(LOOKUP)).json()["callback"] == str(pay.callback)
+
+
+@pytest.mark.parametrize("grant_first", [False, True])
+async def test_permission_writes_serialize_before_reading(
+    handler, mocker, monkeypatch, settings, grant_first
+):
+    _, _, ext, _ = handler
+    grant = ExtensionPermissionsUpdate(permissions=ext.permissions)
+    revoke = ExtensionPermissionsUpdate()
+    if grant_first:
+        await api_update_extension_permissions(ext.id, revoke)
+    first, second = (grant, revoke) if grant_first else (revoke, grant)
+    committed, resume, started = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    reads = mocker.spy(extension_api, "get_installed_extension")
+
+    async def save(candidate):
+        await update_installed_extension(candidate)
+        if not committed.is_set():
+            committed.set()
+            await resume.wait()
+
+    async def second_request():
+        started.set()
+        await api_update_extension_permissions(ext.id, second)
+
+    monkeypatch.setattr(extension_api, "update_installed_extension", save)
+    async with asyncio.TaskGroup() as group:
+        group.create_task(api_update_extension_permissions(ext.id, first))
+        await asyncio.wait_for(committed.wait(), 10)
+        group.create_task(second_request())
+        await started.wait()
+        assert reads.await_count == 1
+        resume.set()
+    stored = await get_installed_extension(ext.id)
+    assert stored and stored.permissions == second.permissions
+    assert bool(settings.find_extension_redirect(LOOKUP, [])) == bool(
+        second.permissions
+    )
+
+
+@pytest.mark.parametrize("grant", [False, True])
+@pytest.mark.parametrize("committed", [False, True])
+async def test_permission_write_failure_reconciles_persisted_state(
+    handler, monkeypatch, settings, grant, committed
+):
+    _, _, ext, _ = handler
+    if grant:
+        await api_update_extension_permissions(ext.id, ExtensionPermissionsUpdate())
+    data = ExtensionPermissionsUpdate(permissions=ext.permissions if grant else [])
+
+    async def interrupted(candidate):
+        if committed:
+            await update_installed_extension(candidate)
+            raise asyncio.CancelledError
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(extension_api, "update_installed_extension", interrupted)
+    with pytest.raises(asyncio.CancelledError if committed else RuntimeError):
+        await api_update_extension_permissions(ext.id, data)
+    stored = await get_installed_extension(ext.id)
+    assert stored and bool(stored.permissions) == (grant if committed else not grant)
+    assert bool(settings.find_extension_redirect(LOOKUP, [])) == bool(
+        stored.permissions
+    )
+
+
+async def test_concurrent_grants_are_exclusive_across_extensions(
+    handler, monkeypatch, settings
+):
+    router, _, first, pay = handler
+    grant = ExtensionPermissionsUpdate(permissions=first.permissions)
+    await api_update_extension_permissions(first.id, ExtensionPermissionsUpdate())
+    other = make_installable_extension(f"other_{uuid4().hex[:8]}")
+    _write_extension(other, pay.model_dump(mode="json"))
+    await create_installed_extension(other)
+    entered, resume = asyncio.Event(), asyncio.Event()
+
+    async def pause_first(candidate):
+        if candidate.id == first.id:
+            entered.set()
+            await resume.wait()
+        await update_installed_extension(candidate)
+
+    monkeypatch.setattr(extension_api, "update_installed_extension", pause_first)
+    try:
+        await activate_extension(Extension.from_installable_ext(other))
+        async with asyncio.TaskGroup() as group:
+            group.create_task(api_update_extension_permissions(first.id, grant))
+            await asyncio.wait_for(entered.wait(), 10)
+            with pytest.raises(HTTPException, match="Already mapped"):
+                await asyncio.wait_for(
+                    api_update_extension_permissions(other.id, grant), 10
+                )
+            resume.set()
+        current = settings.find_extension_redirect(LOOKUP, [])
+        assert current and current.ext_id == first.id
+        stored = await get_installed_extension(other.id)
+        assert stored and not stored.permissions
+    finally:
+        unregister_wasm_extension(router, other.id)
+        await delete_installed_extension(ext_id=other.id)
 
 
 def _mock_release_download(mocker, source, ext_id, version="2.0.0", archive_hash=None):

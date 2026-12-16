@@ -558,6 +558,8 @@ class ExtensionRelease(BaseModel):
 
 
 class ExtensionMeta(BaseModel):
+    # Remains set across restarts if a handler update did not finish.
+    lightning_address_pending: bool = Field(default=False, exclude_if=lambda v: not v)
     installed_release: ExtensionRelease | None = None
     latest_release: ExtensionRelease | None = None
     pay_to_enable: PayToEnableInfo | None = None

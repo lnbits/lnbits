@@ -33,6 +33,8 @@ async def register_wasm_extension(app: FastAPI, ext_id: str) -> WasmExtension:
         installed = await get_installed_extension(ext_id)
         if installed:
             redirects = loaded.config.extension_redirects(installed.permissions)
+    if settings.address_handler_reserved(ext_id) and not redirects:
+        raise ValueError("The reserved Lightning address handler is missing.")
     core_app_extra.wasm_extension_registry.require_available(loaded)
     module_size = _format_wasm_extension_size(loaded.module_path.stat().st_size)
     # Reject conflicts before publishing any routes. No awaits during registration.
