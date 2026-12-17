@@ -1,0 +1,110 @@
+name: WASM release compatibility
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  releases:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.registry.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          python-version: "3.12"
+      - name: Read compatible releases from extensions-dev.json
+        id: registry
+        run: |
+          matrix=$(.venv/bin/python .github/wasm/release_matrix.py)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  isolated:
+    name: wasm / ${{ matrix.id }}
+    needs: releases
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.releases.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          python-version: "3.12"
+          node-version: "24.x"
+          npm: true
+      - run: npm exec -- playwright install --with-deps chromium
+
+      - name: Check out the tests shipped with the release
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.repository }}
+          ref: refs/tags/${{ matrix.tag }}
+          path: .ci/extension
+          persist-credentials: false
+      - name: Stage the published ZIP for the extension's installer fixture
+        working-directory: .ci/extension
+        env:
+          ID: ${{ matrix.id }}
+          VERSION: ${{ matrix.version }}
+          ARCHIVE: ${{ matrix.archive }}
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          test "$(jq -r .id config.json)" = "$ID"
+          test "$(jq -r .version config.json)" = "$VERSION"
+          mkdir -p dist
+          zip="$ID-$VERSION.zip"
+          curl -fsSL --retry 3 --proto '=https' -o "dist/$zip" "$ARCHIVE"
+          echo "$SHA256  dist/$zip" | sha256sum --check -
+
+      - name: Check out the Blesk ATM device signer library
+        if: matrix.id == 'bleskatm'
+        uses: actions/checkout@v4
+        with:
+          repository: chill117/lnurl-platformio
+          ref: 1bf3bf4ef7eb6253dc50b6daed0b02b8817be227
+          path: .ci/lnurl
+          persist-credentials: false
+      - name: Build the Blesk ATM test signer
+        if: matrix.id == 'bleskatm'
+        run: make -C .ci/extension signer LNURL_SOURCE="$GITHUB_WORKSPACE/.ci/lnurl"
+      - name: Install the FOSSA ATM test proxy
+        if: matrix.id == 'fossaatm'
+        run: |
+          if ! command -v nginx >/dev/null && [ ! -x /usr/sbin/nginx ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends nginx
+          fi
+      - name: Install the Nostr Names QR reader
+        if: matrix.id == 'nostrnames'
+        working-directory: .ci/extension
+        run: npm ci --ignore-scripts
+
+      - name: Run the extension's FakeWallet and Playwright suite
+        working-directory: .ci/extension
+        env:
+          LNBITS_CORE_PATH: ${{ github.workspace }}
+        run: '"$LNBITS_CORE_PATH/.venv/bin/python" -u dev/host.py'
+
+  shared:
+    name: All releases on one FakeWallet instance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          python-version: "3.12"
+      - run: .venv/bin/python -u .github/wasm/shared.py
