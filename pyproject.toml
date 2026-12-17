@@ -1,6 +1,6 @@
 [project]
 name = "lnbits"
-version = "1.7.1"
+version = "1.8.0-rc1"
 requires-python = ">=3.11,<3.16"
 description = "LNbits, free and open-source Lightning wallet and accounts system."
 authors = [{ name = "Alan Bits", email = "alan@lnbits.com" }]

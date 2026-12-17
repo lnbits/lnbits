@@ -194,7 +194,7 @@ async def test_invoice_requires_trusted_trigger_and_owner(peer, invoice):
 async def test_rate_limits_share_owners_and_expire(peer, monkeypatch, invoice):
     monkeypatch.setattr(nostr, "USER_LIMIT", 2)
     monkeypatch.setattr(nostr, "EXTENSION_LIMIT", 3)
-    now = nostr.time.monotonic()
+    now = 1000.0
     monkeypatch.setattr(nostr, "time", SimpleNamespace(monotonic=lambda: now))
     await host().invoke(METHOD, peer.payload)
     await host(
