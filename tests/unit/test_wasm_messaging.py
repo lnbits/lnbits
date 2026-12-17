@@ -1,4 +1,5 @@
 import asyncio
+import json
 from collections import deque
 from pathlib import Path
 from runpy import run_path
@@ -13,6 +14,7 @@ from lnbits.core.services import extensions, notifications
 from lnbits.core.wasm_ext.api import ExtensionAPIHost, ExtensionHostAPI, messaging
 from lnbits.core.wasm_ext.api.permissions import validate_wasm_extension_permissions
 from lnbits.core.wasm_ext.api.registry import get_extension_api_method
+from lnbits.core.wasm_ext.client import nostr
 from lnbits.helpers import sha256s
 from tests.helpers import make_installable_extension
 from tests.unit.test_wasm_extension_permissions import _wasm_config
@@ -225,6 +227,37 @@ async def test_encrypted_dm_requires_relay_acceptance(protocol, settings, monkey
         )
     publish.return_value = ("id", {relay: "rejected"})
     assert await host().invoke(DM, request) == FAILED
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+async def test_dm_with_one_stalled_relay(accepted, settings, monkeypatch):
+    fast, slow = "wss://fast.example", "wss://slow.example"
+    monkeypatch.setattr(settings, "lnbits_running", True)
+    monkeypatch.setattr(settings, "lnbits_nostr_notifications_enabled", True)
+    monkeypatch.setattr(
+        settings,
+        "lnbits_nostr_notifications_private_key",
+        sdk.Keys.generate().secret_key().to_bech32(),
+    )
+    monkeypatch.setattr(settings, "lnbits_nostr_messaging_relays", [fast, slow])
+    monkeypatch.setattr(nostr, "_publications", {})
+    connections = {fast: AsyncMock(), slow: AsyncMock()}
+    monkeypatch.setattr(nostr, "safe_websocket", lambda url, **kw: connections[url])
+    responding = connections[fast].__aenter__.return_value
+    stalled = connections[slow].__aenter__.return_value
+
+    async def acknowledge(frame):
+        event = json.loads(frame)[1]
+        responding.recv.return_value = json.dumps(["OK", event["id"], accepted, ""])
+
+    responding.send.side_effect = acknowledge
+    stalled.recv.side_effect = asyncio.Event().wait
+    api = host(runtime_limits={"wasm_runtime_max_execution_ms": 300})
+    async with asyncio.timeout(2):
+        result = await api.invoke(DM, PAYLOADS[DM])
+    responding.recv.assert_awaited_once()
+    stalled.recv.assert_awaited_once()
+    assert result == (OK if accepted else {"success": False, "error": "timeout"})
 
 
 async def test_telegram_failure_and_timeout_are_sanitized(telegram, monkeypatch):

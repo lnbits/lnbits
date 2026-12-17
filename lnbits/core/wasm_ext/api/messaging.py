@@ -115,6 +115,7 @@ class ExtensionMessagingAPI:
             and bool(settings.lnbits_nostr_notifications_private_key)
             and bool(settings.lnbits_nostr_messaging_relays),
             lambda: self._send_dm(request),
+            provider_manages_timeout=True,
         )
 
     @extension_api_method(
@@ -152,6 +153,8 @@ class ExtensionMessagingAPI:
         configured: bool,
         deliver: Callable[[], Awaitable[bool]],
         recipients: int = 1,
+        *,
+        provider_manages_timeout: bool = False,
     ) -> SendMessageResponse:
         from lnbits.core.services.extensions import cancellable_wasm_host_call
 
@@ -173,7 +176,11 @@ class ExtensionMessagingAPI:
             if timeout <= 0:
                 return SendMessageResponse(success=False, error="timeout")
             try:
-                async with asyncio.timeout(timeout):
+                # The Nostr publisher needs to collect acknowledgements after
+                # timing out individual relays at the invocation deadline.
+                async with asyncio.timeout(
+                    None if provider_manages_timeout else timeout
+                ):
                     success = await deliver()
             except TimeoutError:
                 return SendMessageResponse(success=False, error="timeout")
@@ -207,7 +214,11 @@ class ExtensionMessagingAPI:
             settings.lnbits_nostr_messaging_relays,
             self.api.storage.execution_deadline,
         )
-        return "accepted" in statuses.values()
+        if "accepted" in statuses.values():
+            return True
+        if "timeout" in statuses.values():
+            raise TimeoutError
+        return False
 
 
 def _reserve(extension: str, owner: str, count: int) -> None:
