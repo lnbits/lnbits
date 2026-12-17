@@ -819,6 +819,69 @@ window.WasmExtensionComponent = {
         ? {value: entries[entryKey]?.value || ''}
         : {ok: true}
     },
+    async callAsset(message) {
+      const action = message.action
+      const binary = ['assets.get_data', 'assets.get_thumbnail'].includes(
+        action
+      )
+      if (
+        !this.hasBridgePermission('assets') ||
+        !this.bridge.assetFrame ||
+        (!binary &&
+          (this.bridge.public ||
+            ![
+              'assets.upload',
+              'assets.list',
+              'assets.get',
+              'assets.update',
+              'assets.delete'
+            ].includes(action)))
+      ) {
+        throw new Error('Asset action is not allowed.')
+      }
+
+      let path = '/api/v1/wasm-assets/' + action.slice(7)
+      const headers = {'X-LNbits-Asset-Frame': this.bridge.assetFrame}
+      let body
+      if (action === 'assets.upload') {
+        if (!(message.file instanceof Blob))
+          throw new Error('Expected an image file.')
+        body = new FormData()
+        body.append(
+          'file',
+          message.file,
+          message.name || message.file.name || 'image'
+        )
+        if (message.isPublic === true) path += '?public_asset=true'
+      } else {
+        headers['content-type'] = 'application/json'
+        const fields =
+          action === 'assets.list'
+            ? {limit: message.limit, offset: message.offset}
+            : {id: message.assetId}
+        if (action === 'assets.update') {
+          fields.name = message.name
+          fields.is_public = message.isPublic
+        }
+        body = JSON.stringify(fields)
+      }
+      const response = await fetch(path, {
+        method: 'POST',
+        credentials: 'same-origin',
+        redirect: 'error',
+        headers,
+        body
+      })
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}))
+        throw new Error(
+          typeof error.detail === 'string'
+            ? error.detail
+            : 'Asset request failed.'
+        )
+      }
+      return binary ? response.blob() : response.json()
+    },
     async callApi(message) {
       const method = String(message.method || 'GET').toUpperCase()
       const path = String(message.path || '')
@@ -1843,6 +1906,17 @@ window.WasmExtensionComponent = {
           this.sendResponse(reply, message.id, {
             ok: true,
             data: this.plainBridgeContext()
+          })
+          return
+        }
+
+        if (
+          typeof message.action === 'string' &&
+          message.action.startsWith('assets.')
+        ) {
+          this.sendResponse(reply, message.id, {
+            ok: true,
+            data: await this.callAsset(message)
           })
           return
         }

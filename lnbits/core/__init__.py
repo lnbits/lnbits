@@ -24,6 +24,7 @@ from .views.user_api import users_router
 from .views.wallet_api import wallet_router
 from .views.webpush_api import webpush_router
 from .views.websocket_api import extension_websocket_router, websocket_router
+from .wasm_ext.routes.asset_bridge import asset_bridge_router
 
 # backwards compatibility for extensions
 core_app = APIRouter(tags=["Core"])
@@ -52,6 +53,7 @@ def init_core_routers(app: FastAPI):
     app.include_router(audit_router)
     app.include_router(scheduler_router)
     app.include_router(asset_router)
+    app.include_router(asset_bridge_router)
     app.include_router(fiat_router)
     app.include_router(lnurl_router)
     app.include_router(blockexplorer_router)

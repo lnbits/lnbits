@@ -28,6 +28,7 @@ from lnbits.core.crud.audit import delete_expired_audit_entries
 from lnbits.core.crud.extensions import create_installed_extension
 from lnbits.core.helpers import clear_extension_module_cache, migrate_extension_database
 from lnbits.core.models.notifications import NotificationType
+from lnbits.core.services.assets import shutdown_asset_workers
 from lnbits.core.services.extensions import (
     auto_update_extensions,
     deactivate_extension,
@@ -164,6 +165,7 @@ async def shutdown():
     await outbound_websockets.stop()
     await stop_scheduler_safely()
     task_manager.cancel_all_tasks()
+    await shutdown_asset_workers()
 
     # Give cancelled tasks a chance to finish their cleanup.
     await asyncio.sleep(0.1)

@@ -259,7 +259,11 @@ async def update_wasm_invocation(
     invocation: WasmInvocation,
     conn: Connection | None = None,
 ) -> None:
-    await (conn or db).update("wasm_invocations", invocation)
+    where = "WHERE id = :id"
+    if invocation.status == "running":
+        # A cancelled host call can finish while the stop reason is being saved.
+        where += " AND status = 'running'"
+    await (conn or db).update("wasm_invocations", invocation, where)
 
 
 async def get_wasm_invocation(

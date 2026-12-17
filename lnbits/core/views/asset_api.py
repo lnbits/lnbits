@@ -1,4 +1,3 @@
-import base64
 from http import HTTPStatus
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
@@ -21,8 +20,8 @@ from lnbits.core.services.assets import (
     INLINE_ASSET_MIME_TYPES,
     content_disposition,
     create_user_asset,
+    decode_asset_thumbnail,
     normalize_media_type,
-    thumbnail_media_type,
 )
 from lnbits.db import Filters, Page
 from lnbits.decorators import (
@@ -104,15 +103,8 @@ async def api_get_asset_thumbnail(
     if not asset_info:
         raise HTTPException(HTTPStatus.NOT_FOUND, "Asset not found.")
 
-    return asset_response(
-        content=(
-            base64.b64decode(asset_info.thumbnail_base64)
-            if asset_info.thumbnail_base64
-            else b""
-        ),
-        media_type=thumbnail_media_type(),
-        filename=asset_info.name,
-    )
+    data, mime_type = decode_asset_thumbnail(asset_info.thumbnail_base64)
+    return asset_response(data, mime_type, asset_info.name)
 
 
 @asset_router.put(

@@ -53,9 +53,11 @@ class ExtensionAPIHost:
             request = self._request_model(method, payload)
         except Exception as exc:
             await storage.abort("host call rejected")
-            if method.namespace == "storage" and isinstance(exc, ValidationError):
+            if method.namespace in {"storage", "assets"} and isinstance(
+                exc, ValidationError
+            ):
                 # Pydantic embeds input values in its error descriptions.
-                raise ValueError("Invalid storage request.") from None
+                raise ValueError(f"Invalid {method.namespace} request.") from None
             raise
         handler = _resolve_attr_path(self.api, method.python_name)
         response = handler(request)

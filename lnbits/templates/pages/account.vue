@@ -1122,6 +1122,14 @@
                     <div class="q-pa-xs col-xs-12 col-sm-6 col-md-4">
                       <q-card class="q-ma-sm wallet-list-card text-center">
                         <q-card-section>
+                          <q-badge
+                            v-if="props.row.ext_id"
+                            outline
+                            class="q-mb-sm"
+                          >
+                            <q-icon name="extension" class="q-mr-xs" />
+                            <span v-text="props.row.ext_id"></span>
+                          </q-badge>
                           <a
                             v-if="props.row.thumbnail_base64"
                             target="_blank"
