@@ -1,0 +1,17 @@
+{
+  "bleskatm": "/options",
+  "cointoss": "/settings",
+  "delivery": "/settings",
+  "dnsshop": "/wallets",
+  "fossaatm": "/options",
+  "hashlottery": "/wallets",
+  "lndecode": "/version",
+  "nostrnames": "/wallets",
+  "offlinepos": "/metadata",
+  "opentabs": "/options",
+  "satpool": "/wallets",
+  "satroll": "/wallets",
+  "songqueue": "/wallets",
+  "timeslots": "/options",
+  "twentyone": "/wallets"
+}

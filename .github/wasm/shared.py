@@ -1,19 +1,13 @@
-"""Install the pinned releases together through the live development registry."""
+"""Install the selected releases together through the live development registry."""
 
 import asyncio
 import json
 import os
 import secrets
-from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import httpx
-
-REGISTRY = (
-    "https://raw.githubusercontent.com/lnbits/lnbits-extensions-wasm/"
-    "main/extensions-dev.json"
-)
-RELEASES = json.loads(Path(__file__).with_name("releases.json").read_text())
+from release_matrix import PROBES, REGISTRY, release_matrix
 
 
 async def main(data: str) -> None:
@@ -55,24 +49,23 @@ async def main(data: str) -> None:
         )
         token = login.raise_for_status().json()["access_token"]
         api.headers["Authorization"] = f"Bearer {token}"
-        for pin in RELEASES:
-            await _install(api, pin)
+        for entry in await release_matrix():
+            await _install(api, entry)
 
         # Check every route again with all extensions active in the same app.
-        for pin in RELEASES:
-            ext_id = pin["id"]
+        for ext_id, probe in PROBES.items():
             prefix = f"/api/v1/ext/{ext_id}"
             frame = await api.post(
                 f"{prefix}/_ui/frame", json={"path": f"/ext/{ext_id}"}
             )
             if frame.raise_for_status().json()["extension"]["id"] != ext_id:
                 raise RuntimeError(f"Unexpected UI for {ext_id}")
-            (await api.get(prefix + pin["probe"])).raise_for_status().json()
+            (await api.get(prefix + probe)).raise_for_status().json()
             print(f"Active: {ext_id}")
 
 
-async def _install(api: httpx.AsyncClient, pin: dict[str, str]) -> None:
-    ext_id, version = pin["id"], pin["version"]
+async def _install(api: httpx.AsyncClient, entry: dict[str, str]) -> None:
+    ext_id, version = entry["id"], entry["version"]
     manager = "/api/v1/extension"
     print(f"Installing {ext_id} {version}")
     response = await api.get(f"{manager}/{ext_id}/releases")
@@ -81,7 +74,11 @@ async def _install(api: httpx.AsyncClient, pin: dict[str, str]) -> None:
         for r in response.raise_for_status().json()
         if r["source_repo"] == REGISTRY and r["version"] == version
     ]
-    if len(releases) != 1 or releases[0]["hash"] != pin["sha256"]:
+    if (
+        len(releases) != 1
+        or releases[0]["hash"] != entry["sha256"]
+        or releases[0]["archive"] != entry["archive"]
+    ):
         raise RuntimeError(f"Missing or changed release for {ext_id} {version}")
     release = releases[0]
     if release["extension_type"] != "wasm":

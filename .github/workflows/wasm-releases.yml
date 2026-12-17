@@ -14,15 +14,18 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     outputs:
-      matrix: ${{ steps.pins.outputs.matrix }}
+      matrix: ${{ steps.registry.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          sparse-checkout: .github/wasm
-      - id: pins
+      - uses: ./.github/actions/prepare
+        with:
+          python-version: "3.12"
+      - name: Read compatible releases from extensions-dev.json
+        id: registry
         run: |
-          matrix=$(jq -ce . .github/wasm/releases.json)
+          matrix=$(.venv/bin/python .github/wasm/release_matrix.py)
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   isolated:
@@ -48,8 +51,8 @@ jobs:
       - name: Check out the tests shipped with the release
         uses: actions/checkout@v4
         with:
-          repository: lnbits/${{ matrix.id }}
-          ref: ${{ matrix.commit }}
+          repository: ${{ matrix.repository }}
+          ref: refs/tags/${{ matrix.tag }}
           path: .ci/extension
           persist-credentials: false
       - name: Stage the published ZIP for the extension's installer fixture
@@ -57,14 +60,14 @@ jobs:
         env:
           ID: ${{ matrix.id }}
           VERSION: ${{ matrix.version }}
+          ARCHIVE: ${{ matrix.archive }}
           SHA256: ${{ matrix.sha256 }}
         run: |
           test "$(jq -r .id config.json)" = "$ID"
           test "$(jq -r .version config.json)" = "$VERSION"
           mkdir -p dist
           zip="$ID-$VERSION.zip"
-          curl -fsSL --retry 3 --proto '=https' -o "dist/$zip" \
-            "https://github.com/lnbits/$ID/releases/download/v$VERSION/$zip"
+          curl -fsSL --retry 3 --proto '=https' -o "dist/$zip" "$ARCHIVE"
           echo "$SHA256  dist/$zip" | sha256sum --check -
 
       - name: Check out the Blesk ATM device signer library
