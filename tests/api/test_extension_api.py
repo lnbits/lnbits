@@ -638,7 +638,10 @@ async def test_lightning_address_extension_selection(
             second: "WASM Demo",
         }
         assert (await select(first, user_headers_from)).status_code == 403
-        assert (await select("unknown")).status_code == 400
+        assert (await select("x" * 256)).status_code == 200
+        assert settings.find_extension_redirect(path, []) is None
+        assert (await select("x" * 257)).status_code == 400
+        assert settings.lnbits_ln_address_extension == "x" * 256
         invoke = mocker.patch(
             "lnbits.core.wasm_ext.routes.api.invoke_wasm_extension_export",
             return_value=make_lnurl_pay_response().model_dump(mode="json"),

@@ -144,15 +144,6 @@ async def api_update_settings(
     payload: AccessTokenPayload = Depends(access_token_payload),
 ):
     _check_funding_settings_access(data.model_fields_set, account)
-    selected = data.lnbits_ln_address_extension
-    if (
-        selected
-        and selected != settings.lnbits_ln_address_extension
-        and selected not in await _ln_address_extensions()
-    ):
-        raise HTTPException(
-            HTTPStatus.BAD_REQUEST, "Invalid Lightning address extension."
-        )
     policy_changed = await validate_two_factor_policy(data, account.id, payload)
     if "lnbits_allow_onchain_payments" in data.model_fields_set:
         enabled = data.lnbits_allow_onchain_payments

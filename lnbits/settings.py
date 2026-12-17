@@ -61,7 +61,7 @@ class UsersSettings(LNbitsSettings):
     lnbits_ln_address_mode: Literal[
         "core_first", "extension_first", "extension_only"
     ] = Field(default="extension_first")
-    lnbits_ln_address_extension: str = ""
+    lnbits_ln_address_extension: str = Field(default="", max_length=256)
     lnbits_allow_custom_wallet_lightning_addresses: bool = Field(default=False)
     lnbits_charge_wallet_lightning_addresses: bool = Field(default=False)
     lnbits_wallet_lightning_address_price_sats: int = Field(default=1000, ge=0)
