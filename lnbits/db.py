@@ -201,6 +201,24 @@ class Connection(Compat):
             return dict_to_model(row, model)
         return row
 
+    async def table_has_column(self, table: str, column: str) -> bool:
+        """Check an unqualified table name in this connection's schema."""
+        if self.type == SQLITE:
+            schema = self.schema or "main"
+            query = """
+                SELECT 1 FROM pragma_table_info(:table, :schema)
+                WHERE name = :column
+            """
+        else:
+            schema = self.schema or "public"
+            query = """
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = :schema AND table_name = :table
+                AND column_name = :column
+            """
+        values = {"schema": schema, "table": table, "column": column}
+        return await self.fetchone(query, values) is not None
+
     async def update(
         self, table_name: str, model: BaseModel, where: str = "WHERE id = :id"
     ):

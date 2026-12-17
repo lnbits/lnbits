@@ -92,6 +92,18 @@ def test_datetime_filter_uses_database_timestamp_placeholder(
 
 
 @pytest.mark.anyio
+async def test_table_has_column(app, db):
+    async with db.connect() as conn:
+        assert await conn.table_has_column("wallets", "id")
+        assert not await conn.table_has_column("wallets", "missing_column")
+        assert not await conn.table_has_column("missing_table", "id")
+        assert not await conn.table_has_column("wallets", "id' OR '1'='1")
+
+        conn.schema = "temp" if conn.type == SQLITE else "pg_catalog"
+        assert not await conn.table_has_column("wallets", "id")
+
+
+@pytest.mark.anyio
 async def test_date_conversion(db):
     if db.type == POSTGRES:
         row = await db.fetchone("SELECT now()::date as now")
