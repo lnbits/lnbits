@@ -1,3 +1,4 @@
+import asyncio
 import json
 import sys
 import traceback
@@ -146,26 +147,14 @@ async def api_install_extension(data: CreateExtension):
 
         except (ExtensionDownloadError, ExtensionPreflightError) as exc:
             raise HTTPException(HTTPStatus.BAD_REQUEST, str(exc)) from exc
-        except WasmCompilationError as exc:
-            # The compiler rejected the staged release before replacing installed files.
-            ext_info.zip_path.unlink(missing_ok=True)
+        except (Exception, asyncio.CancelledError) as exc:
+            await _cleanup_failed_install(ext_info, exc)
+            if isinstance(exc, asyncio.CancelledError):
+                raise
             logger.warning(exc)
-            raise HTTPException(HTTPStatus.BAD_REQUEST, str(exc)) from exc
-        except Exception as exc:
-            logger.warning(exc)
-            etype, _, tb = sys.exc_info()
-            traceback.print_exception(etype, exc, tb)
-            if isinstance(exc, ExtensionArchiveValidationError):
-                ext_info.zip_path.unlink(missing_ok=True)
-            else:
-                try:
-                    archive_config = ext_info.load_archive_config()
-                except ValueError:
-                    archive_config = {}
-                if archive_config.get("extension_type") == "wasm":
-                    ext_info.clean_wasm_extension_files()
-                else:
-                    ext_info.clean_extension_files()
+            if not isinstance(exc, WasmCompilationError):
+                etype, _, tb = sys.exc_info()
+                traceback.print_exception(etype, exc, tb)
             detail = (
                 str(exc)
                 if isinstance(exc, (AssertionError, ValueError))
@@ -184,6 +173,10 @@ async def api_install_extension(data: CreateExtension):
         try:
             await activate_extension(extension)
             return extension
+        except asyncio.CancelledError:
+            if settings.address_handler_reserved(extension.code):
+                await deactivate_extension(extension.code, preserve_address=True)
+            raise
         except Exception as exc:
             logger.warning(exc)
             await deactivate_extension(extension.code, preserve_address=True)
@@ -1155,6 +1148,29 @@ async def create_extension_review(
         resp.raise_for_status()
         payment_request = resp.json()
         return ExtensionReviewPaymentRequest(**payment_request)
+
+
+async def _cleanup_failed_install(
+    extension: InstallableExtension, exc: Exception | asyncio.CancelledError
+) -> None:
+    if extension.meta and extension.meta.lightning_address_pending:
+        # Never delete an existing handler's files or its restored archive.
+        if settings.address_handler_reserved(extension.id):
+            await deactivate_extension(extension.id, preserve_address=True)
+        return
+    if isinstance(exc, asyncio.CancelledError):
+        return
+    if isinstance(exc, (ExtensionArchiveValidationError, WasmCompilationError)):
+        extension.zip_path.unlink(missing_ok=True)
+        return
+    try:
+        archive_config = extension.load_archive_config()
+    except ValueError:
+        archive_config = {}
+    if archive_config.get("extension_type") == "wasm":
+        extension.clean_wasm_extension_files()
+    else:
+        extension.clean_extension_files()
 
 
 async def _save_wasm_permissions(extension: InstallableExtension) -> None:

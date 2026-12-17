@@ -519,6 +519,33 @@ async def test_current_handler_can_upgrade(handler, settings, mocker):
     assert (await client.get(LOOKUP)).json()["callback"] == str(pay.callback)
 
 
+async def test_manual_upgrade_can_remove_address_grant(handler, settings, mocker):
+    _, client, ext, pay = handler
+    request = _mock_release_download(mocker, ext, ext.id)
+    request.permissions = []
+    await api_install_extension(request)
+    stored = await get_installed_extension(ext.id)
+    assert stored and stored.active and not stored.permissions
+    assert stored.meta and not stored.meta.lightning_address_pending
+    assert not settings.find_extension_redirect(LOOKUP, [])
+    assert (await client.get(str(pay.callback))).status_code == 403
+
+
+async def test_manual_upgrade_preflight_preserves_handler(handler, settings, mocker):
+    _, client, ext, pay = handler
+    before = await get_installed_extension(ext.id)
+    ext.zip_path.write_bytes(b"previous archive")
+    request = _mock_release_download(mocker, ext, ext.id)
+    request.permissions = ext.permissions * 2
+    with pytest.raises(HTTPException, match="duplicate"):
+        await api_install_extension(request)
+    assert await get_installed_extension(ext.id) == before
+    assert ext.zip_path.read_bytes() == b"previous archive"
+    assert load_wasm_extension(ext.id).version == ext.version
+    assert not settings.address_handler_reserved(ext.id)
+    assert (await client.get(LOOKUP)).json()["callback"] == str(pay.callback)
+
+
 @pytest.mark.parametrize("reload_active", [False, True])
 async def test_automatic_update_checks_conflicts_before_deactivation(
     handler, settings, mocker, reload_active
@@ -553,6 +580,7 @@ async def test_automatic_update_checks_conflicts_before_deactivation(
         assert not redirect
 
 
+@pytest.mark.parametrize("manual", [False, True], ids=["automatic", "manual"])
 @pytest.mark.parametrize(
     ("outcome", "release"),
     [
@@ -562,8 +590,8 @@ async def test_automatic_update_checks_conflicts_before_deactivation(
         ("activation_failure", "uninstall"),
     ],
 )
-async def test_auto_update_keeps_address_reserved(
-    handler, from_user, settings, mocker, monkeypatch, outcome, release
+async def test_upgrade_keeps_address_reserved(
+    handler, from_user, settings, mocker, monkeypatch, outcome, release, manual
 ):
     router, client, ext, pay = handler
     settings.lnbits_ln_address_mode = "extension_first"
@@ -572,7 +600,7 @@ async def test_auto_update_keeps_address_reserved(
     assert wallet.lightning_address
     path = f"/.well-known/lnurlp/{wallet.lightning_address}"
     assert (await client.get(path)).json()["callback"] == str(pay.callback)
-    _mock_release_download(mocker, ext, ext.id)
+    request = _mock_release_download(mocker, ext, ext.id)
     entered, resume = asyncio.Event(), asyncio.Event()
     migrate = extensions.migrate_extension_database
 
@@ -588,23 +616,33 @@ async def test_auto_update_keeps_address_reserved(
         mocker.patch.object(
             extensions, "ensure_wasm_extension_schedules", side_effect=ValueError
         )
-    task = asyncio.create_task(auto_update_extensions(reload_active=True))
+    task = asyncio.create_task(
+        api_install_extension(request)
+        if manual
+        else auto_update_extensions(reload_active=True)
+    )
     try:
         await asyncio.wait_for(entered.wait(), 10)
-        assert (await client.get(path)).json()["status"] == "ERROR"
-        assert (await client.get(str(pay.callback))).status_code == 403
+        during = (await client.get(path)).json()
+        callback_status = (await client.get(str(pay.callback))).status_code
         with pytest.raises(ValueError, match="Already mapped"):
             settings.activate_extension_paths("python", PYTHON)
+    finally:
         if outcome == "cancel":
             task.cancel()
-    finally:
         resume.set()
         if outcome == "cancel":
             with pytest.raises(asyncio.CancelledError):
                 await task
+        elif manual and outcome != "success":
+            with pytest.raises(HTTPException):
+                await task
         else:
             await task
 
+    assert during.get("status") == "ERROR" and "callback" not in during
+    assert callback_status == 403
+    assert ext.wasm_ext_dir.is_dir()
     stored = await get_installed_extension(ext.id)
     assert stored and stored.meta
     if outcome == "success":
@@ -640,10 +678,13 @@ async def test_auto_update_keeps_address_reserved(
     )
 
 
-async def test_cancel_after_reservation_release_commit(handler, settings, mocker):
+@pytest.mark.parametrize("manual", [False, True], ids=["automatic", "manual"])
+async def test_cancel_after_reservation_release_commit(
+    handler, settings, mocker, manual
+):
     _, client, ext, pay = handler
     settings.lnbits_autoupdate_extensions_interval_hours = 1
-    _mock_release_download(mocker, ext, ext.id)
+    request = _mock_release_download(mocker, ext, ext.id)
 
     async def cancel_after_release(candidate):
         await update_installed_extension(candidate)
@@ -654,7 +695,10 @@ async def test_cancel_after_reservation_release_commit(handler, settings, mocker
         extensions, "update_installed_extension", side_effect=cancel_after_release
     )
     with pytest.raises(asyncio.CancelledError):
-        await auto_update_extensions(reload_active=True)
+        if manual:
+            await api_install_extension(request)
+        else:
+            await auto_update_extensions(reload_active=True)
     mocker.stop(save)
     stored = await get_installed_extension(ext.id)
     assert stored and stored.meta and stored.meta.lightning_address_pending
@@ -664,13 +708,15 @@ async def test_cancel_after_reservation_release_commit(handler, settings, mocker
     assert (await client.get(LOOKUP)).json()["callback"] == str(pay.callback)
 
 
+@pytest.mark.parametrize("manual", [False, True], ids=["automatic", "manual"])
 @pytest.mark.parametrize("failure", ["reserve", "compile"])
-async def test_auto_update_failure_before_replacement_restores_handler(
-    handler, settings, mocker, failure
+async def test_upgrade_failure_before_replacement_restores_handler(
+    handler, settings, mocker, failure, manual
 ):
     _, client, ext, pay = handler
     settings.lnbits_autoupdate_extensions_interval_hours = 1
-    _mock_release_download(mocker, ext, ext.id)
+    ext.zip_path.write_bytes(b"previous archive")
+    request = _mock_release_download(mocker, ext, ext.id)
     if failure == "reserve":
         failed = mocker.patch.object(
             extensions, "update_installed_extension", side_effect=RuntimeError
@@ -681,10 +727,16 @@ async def test_auto_update_failure_before_replacement_restores_handler(
             "warm_wasm_extension",
             side_effect=WasmCompilationError("invalid"),
         )
-    await auto_update_extensions(reload_active=True)
+    if manual:
+        with pytest.raises(HTTPException):
+            await api_install_extension(request)
+    else:
+        await auto_update_extensions(reload_active=True)
     failed.assert_called_once()
     stored = await get_installed_extension(ext.id)
     assert stored and stored.active and stored.version == ext.version
+    assert ext.zip_path.read_bytes() == b"previous archive"
+    assert load_wasm_extension(ext.id).version == ext.version
     assert (await client.get(LOOKUP)).json()["callback"] == str(pay.callback)
 
 

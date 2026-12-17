@@ -8,6 +8,7 @@ from loguru import logger
 
 from lnbits.core.crud.extensions import get_installed_extension
 from lnbits.core.db import core_app_extra
+from lnbits.core.models.extensions import LNURL_ADDRESS_HANDLER
 from lnbits.core.services.extensions import get_wasm_runtime_limits_for_extension
 from lnbits.core.services.scheduler import scheduler
 from lnbits.settings import settings
@@ -29,12 +30,22 @@ async def register_wasm_extension(app: FastAPI, ext_id: str) -> WasmExtension:
     limits = await get_wasm_runtime_limits_for_extension(ext_id)
     await asyncio.to_thread(warm_wasm_extension, loaded, limits)
     redirects = []
-    if any(r.lightning_address_handler for r in loaded.config.api_routes):
+    reserved = settings.address_handler_reserved(ext_id)
+    if reserved or any(r.lightning_address_handler for r in loaded.config.api_routes):
         installed = await get_installed_extension(ext_id)
         if installed:
             redirects = loaded.config.extension_redirects(installed.permissions)
-    if settings.address_handler_reserved(ext_id) and not redirects:
-        raise ValueError("The reserved Lightning address handler is missing.")
+        # A manual upgrade may explicitly revoke the grant. Keep the reservation
+        # until activation succeeds, including when there is no replacement route.
+        if (
+            reserved
+            and not redirects
+            and (
+                not installed
+                or any(p.id == LNURL_ADDRESS_HANDLER for p in installed.permissions)
+            )
+        ):
+            raise ValueError("The reserved Lightning address handler is missing.")
     core_app_extra.wasm_extension_registry.require_available(loaded)
     module_size = _format_wasm_extension_size(loaded.module_path.stat().st_size)
     # Reject conflicts before publishing any routes. No awaits during registration.

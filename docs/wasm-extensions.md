@@ -550,11 +550,13 @@ the admin permissions API. Directory discovery alone cannot grant it.
 Deactivation, uninstall and revocation release the slot. Reactivation,
 restart and upgrade use the current manifest and saved grants.
 
-During an automatic update, LNbits reserves the slot for the current
+During manual and automatic upgrades, LNbits reserves the slot for the current
 handler. While it is unavailable, lookups that reach the handler return
 an LNURL error, even if a core wallet has the same name. `core_first`
 still resolves existing core names first. Other extensions cannot claim
-the slot. An update that removes the handler requires administrator approval.
+the slot. An automatic update cannot remove the handler. An administrator
+can remove the grant during a manual upgrade. The slot is released only
+after the new version activates successfully.
 
 If compilation fails before files are replaced, LNbits tries to restore
 the previous handler. If the update is interrupted or activation fails,

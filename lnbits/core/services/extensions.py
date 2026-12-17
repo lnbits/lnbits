@@ -275,29 +275,28 @@ async def install_extension(
         else _stage_extension_archive(ext_info, installed_ext)
     )
     async with archive:
-        try:
-            extension_config = ext_info.load_archive_config()
-            ext_info.validate_archive(extension_config)
-            if ext_info.meta.installed_release:
-                release = ext_info.meta.installed_release
-                release.admin_only = release.admin_only or extension_config.get(
-                    "admin_only", False
-                )
-            ext_info.permissions = _validate_install_permissions(
-                ext_info,
-                granted_permissions,
-                extension_config,
-                allow_admin_policy_overrides=allow_admin_policy_overrides,
-            )
-        except ValueError as exc:
-            if skip_download:
-                raise
-            raise ExtensionPreflightError(str(exc)) from exc
+        is_wasm = _preflight_install(
+            ext_info, granted_permissions, skip_download, allow_admin_policy_overrides
+        )
+        # Keep the old archive until the replacement handler has compiled.
+        # Automatic updates already reserved the slot before deactivation.
+        extracted = False
+        if (
+            is_wasm
+            and not skip_download
+            and installed_ext
+            and _active_address_handler(installed_ext)
+            and not ext_info.meta.lightning_address_pending
+        ):
+            ext_info.meta.lightning_address_pending = True
+            await _reserve_address_handler(installed_ext)
+            await _extract_wasm_archive(ext_info, restore_handler=True)
+            extracted = True
 
-    if extension_config.get("extension_type") == "wasm":
-        await _extract_wasm_archive(ext_info)
-    else:
+    if not is_wasm:
         ext_info.extract_archive()
+    elif not extracted:
+        await _extract_wasm_archive(ext_info)
 
     db_version = await get_db_version(ext_info.id)
     await migrate_extension_database(ext_info, db_version)
@@ -986,9 +985,7 @@ async def _auto_update_extension(
             or settings.lnbits_extensions_deactivate_all
         ):
             raise ValueError("Extension auto-update stopped before installation.")
-        if current.active and any(
-            p.id == LNURL_ADDRESS_HANDLER for p in current.permissions
-        ):
+        if _active_address_handler(current):
             if not any(p.id == LNURL_ADDRESS_HANDLER for p in permissions):
                 raise ValueError("Removing an address handler requires admin approval.")
             # Persist the reservation before stopping the handler. From here on
@@ -999,6 +996,12 @@ async def _auto_update_extension(
         except (Exception, asyncio.CancelledError):
             await deactivate_extension(ext.id, preserve_address=True)
             raise
+
+
+def _active_address_handler(extension: InstallableExtension) -> bool:
+    return bool(extension.active) and any(
+        p.id == LNURL_ADDRESS_HANDLER for p in extension.permissions
+    )
 
 
 async def _reserve_address_handler(current: InstallableExtension) -> None:
@@ -1046,6 +1049,32 @@ async def _stage_extension_archive(
             if backup.is_file():
                 backup.replace(zip_path)
             raise
+
+
+def _preflight_install(
+    ext: InstallableExtension,
+    grants: list[ExtensionPermission] | None,
+    skip_download: bool | None,
+    allow_admin_policy_overrides: bool,
+) -> bool:
+    """Validate the staged release and report whether it is WASM."""
+    try:
+        config = ext.load_archive_config()
+        ext.validate_archive(config)
+        if ext.meta and ext.meta.installed_release:
+            release = ext.meta.installed_release
+            release.admin_only = release.admin_only or config.get("admin_only", False)
+        ext.permissions = _validate_install_permissions(
+            ext,
+            grants,
+            config,
+            allow_admin_policy_overrides=allow_admin_policy_overrides,
+        )
+    except ValueError as exc:
+        if skip_download:
+            raise
+        raise ExtensionPreflightError(str(exc)) from exc
+    return config.get("extension_type") == "wasm"
 
 
 def _validate_install_permissions(
@@ -1108,9 +1137,12 @@ async def _install_extension_update(
     )
 
 
-async def _extract_wasm_archive(ext_info: InstallableExtension) -> None:
+async def _extract_wasm_archive(
+    ext_info: InstallableExtension, *, restore_handler: bool = False
+) -> None:
     limits = resolve_wasm_runtime_limits(ext_info)
     cancelled = Event()
+    replacing = Event()
 
     def prepare(extracted_dir: Path) -> None:
         if cancelled.is_set():
@@ -1119,6 +1151,7 @@ async def _extract_wasm_archive(ext_info: InstallableExtension) -> None:
         # A cancelled compile must not replace the installed files.
         if cancelled.is_set():
             raise asyncio.CancelledError
+        replacing.set()
 
     worker = asyncio.create_task(
         asyncio.to_thread(ext_info.extract_wasm_archive, prepare)
@@ -1135,6 +1168,11 @@ async def _extract_wasm_archive(ext_info: InstallableExtension) -> None:
         if not worker.cancelled():
             worker.exception()
         raise
+    finally:
+        # A manual upgrade leaves the old routes running until activation.
+        # Only the staged files were touched if preparation never finished.
+        if restore_handler and not replacing.is_set():
+            await save_address_handler_state(ext_info.id, active=True)
 
 
 def _release_wasm_invocation(invocation_id: str) -> WasmInvocationHandle | None:
