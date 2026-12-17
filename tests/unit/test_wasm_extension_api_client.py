@@ -3,6 +3,8 @@ from typing import cast
 
 import httpx
 import pytest
+from fastapi import FastAPI
+from pydantic import BaseModel
 from pytest_mock.plugin import MockerFixture
 
 from lnbits.core.wasm_ext.api.models import ExtensionApiRequest
@@ -118,7 +120,81 @@ async def test_wasm_extension_api_request_enforces_auth_policy_and_user_enableme
     assert (
         client.stream_kwargs["url"] == "http://127.0.0.1:5000/target/api/v1/run?value=1"
     )
+    assert client.stream_kwargs["headers"] == {
+        "Authorization": "Bearer access-token",
+        "Content-Type": "application/json",
+    }
+
+
+@pytest.mark.anyio
+async def test_wasm_extension_api_request_sends_no_content_type_without_a_body(
+    settings: Settings,
+    mocker: MockerFixture,
+):
+    settings.host = "127.0.0.1"
+    settings.port = 5000
+    _mock_enabled_target(mocker)
+    client = _FakeAsyncClient(_FakeStreamResponse(chunks=[b"[]"]))
+    mocker.patch(
+        "lnbits.core.wasm_ext.client.extensions.httpx.AsyncClient",
+        client.factory,
+    )
+
+    await extension_client.send_extension_api_request(
+        "caller",
+        [{"id": "target", "access": ["read"]}],
+        "user-id",
+        "access-token",
+        ExtensionApiRequest(
+            extension_id="target", method="GET", path="/api/v1/run", body=None
+        ),
+    )
+
     assert client.stream_kwargs["headers"] == {"Authorization": "Bearer access-token"}
+    assert client.stream_kwargs["content"] == b""
+
+
+class _RunData(BaseModel):
+    value: int
+
+
+@pytest.mark.anyio
+async def test_wasm_extension_api_request_body_reaches_a_json_body_endpoint(
+    settings: Settings,
+    mocker: MockerFixture,
+):
+    # FastAPI 0.132 and later leave a body without a Content-Type unparsed,
+    # so an endpoint with a Pydantic body answers 422 to it.
+    app = FastAPI()
+
+    @app.post("/target/api/v1/run")
+    async def run(data: _RunData) -> dict[str, int]:
+        return {"value": data.value}
+
+    settings.host = "127.0.0.1"
+    settings.port = 5000
+    _mock_enabled_target(mocker)
+    real_client = httpx.AsyncClient
+    mocker.patch(
+        "lnbits.core.wasm_ext.client.extensions.httpx.AsyncClient",
+        lambda **kwargs: real_client(transport=httpx.ASGITransport(app=app), **kwargs),
+    )
+
+    response = await extension_client.send_extension_api_request(
+        "caller",
+        [{"id": "target", "access": ["write"]}],
+        "user-id",
+        "access-token",
+        ExtensionApiRequest(
+            extension_id="target",
+            method="POST",
+            path="/api/v1/run",
+            body='{"value": 1}',
+        ),
+    )
+
+    assert response.status_code == 200
+    assert response.body == '{"value":1}'
 
 
 @pytest.mark.anyio
@@ -243,6 +319,17 @@ async def test_wasm_extension_api_request_hides_transport_errors(
                 body=None,
             ),
         )
+
+
+def _mock_enabled_target(mocker: MockerFixture) -> None:
+    mocker.patch(
+        "lnbits.core.wasm_ext.client.extensions.get_installed_extension",
+        mocker.AsyncMock(return_value=SimpleNamespace(active=True)),
+    )
+    mocker.patch(
+        "lnbits.core.wasm_ext.client.extensions.get_user_active_extensions_ids",
+        mocker.AsyncMock(return_value=["target"]),
+    )
 
 
 class _FakeAsyncClient:

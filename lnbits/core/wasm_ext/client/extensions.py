@@ -55,6 +55,10 @@ async def send_extension_api_request(
         raise ValueError("Extension API request body is too large.")
 
     url = f"http://{settings.host}:{settings.port}/{target_extension_id}{path}"
+    headers = {"Authorization": f"Bearer {access_token}"}
+    if body:
+        # Since FastAPI 0.132 a body without a Content-Type is not parsed as JSON.
+        headers["Content-Type"] = "application/json"
     try:
         async with httpx.AsyncClient(
             follow_redirects=False,
@@ -64,7 +68,7 @@ async def send_extension_api_request(
             async with client.stream(
                 request.method,
                 url,
-                headers={"Authorization": f"Bearer {access_token}"},
+                headers=headers,
                 content=body,
             ) as response:
                 response_body = await _read_limited_response(
