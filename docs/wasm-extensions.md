@@ -616,6 +616,51 @@ Sources: [API routing](../lnbits/core/wasm_ext/routes/api.py),
 [UI routing](../lnbits/core/wasm_ext/routes/ui.py),
 [OpenAPI metadata](../lnbits/core/wasm_ext/routes/open_api.py).
 
+### Lightning addresses
+
+Request `lnurl.address_handler` and mark one public GET route ending in
+`/{username}`. Declare both exports as public in `wasm.exports`.
+
+```json
+{
+  "permissions": [{"id": "lnurl.address_handler"}],
+  "api_routes": [
+    {
+      "method": "GET",
+      "path": "/well-known/{username}",
+      "export": "address",
+      "auth": "public",
+      "lightning_address_handler": true
+    },
+    {
+      "method": "GET",
+      "path": "/invoice/{username}",
+      "export": "invoice",
+      "auth": "public",
+      "openapi": "invoice.json"
+    }
+  ]
+}
+```
+
+An admin must enable the toggle during installation or in **Extension Permissions**.
+It starts off for new installs. Multiple extensions can be installed together.
+Revoke the previous WASM grant (even if inactive) or deactivate the Python handler
+before switching. The grant can redirect incoming payments for the whole domain,
+including built-in addresses in extension-first mode.
+
+For `alice@example.com`, the existing resolver dispatches
+`/.well-known/lnurlp/alice` to `/api/v1/ext/<id>/well-known/alice` and keeps its
+configured fallback behavior. Return a standard LUD-06 pay request with a callback,
+millisatoshi limits and a metadata string containing `text/plain` and the LUD-16
+`text/identifier`. The invoice must commit to the exact metadata string.
+
+For a local callback, use the configured LNbits base URL and include
+`{"x-lnbits-local-lnurl":true}` in the callback's `invoice.json` operation.
+This opts the route into existing same-instance dispatch. External callbacks
+use the normal LNURL destination checks. Invoice creation still needs its own
+permission.
+
 ### Downloadable files
 
 Use an HTTP route to export a backup, a QR image or a receipt. Request
@@ -1009,6 +1054,7 @@ closes its outbound WebSockets.
 | ------------------------------------------------ | -------------------------------------------------------------------------------------------- |
 | [Image assets](#product-images-in-lnbits-assets) | `assets` for the current extension and account, or public image reads by ID                  |
 | HTTP attachments                                 | `ext.download` on HTTP-mode routes, subject to the route's existing access checks            |
+| Lightning addresses                              | `lnurl.address_handler` on one public GET route, with exclusive admin approval               |
 | Private storage reads and writes                 | `ext.storage.read`, `ext.storage.write`; requires an owner                                   |
 | Atomic extension storage updates                 | `ext.storage.transaction` plus the storage permissions for each call                         |
 | Public reads and public append                   | `ext.storage.read_public`, `ext.storage.append_public`; explicit table/field/source policies |

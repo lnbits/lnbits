@@ -252,6 +252,7 @@ class ExtensionPermissionCheckResponse(BaseModel):
 
 class ExtensionPermissionsResponse(BaseModel):
     extension_permissions: list[ExtensionPermission] = Field(default_factory=list)
+    requests_address_handler: bool = False
     user_permissions: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
 
 
@@ -1048,7 +1049,12 @@ class InstallableExtension(BaseModel):
                     version=version,
                     short_description=config_json.get("short_description"),
                     icon=config_json.get("tile"),
-                    permissions=ExtensionPermission.list_from_config(config_json),
+                    # Handling domain payments always requires an explicit admin grant.
+                    permissions=[
+                        p
+                        for p in ExtensionPermission.list_from_config(config_json)
+                        if p.id != "lnurl.address_handler"
+                    ],
                     meta=ExtensionMeta(
                         installed_release=ExtensionRelease(
                             name=ext_id,

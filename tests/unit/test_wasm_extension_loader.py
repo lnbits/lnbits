@@ -172,6 +172,35 @@ def test_wasm_extension_config_accepts_supported_optional_sections():
     assert parsed.api_routes[0].openapi == "#/routes/render"
 
 
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"auth": "user"},
+        {"method": "POST"},
+        {"export": "unknown"},
+        {"path": "/well-known"},
+        {"path": "/{other}/{username}"},
+        {"path": "/../pay/{username}"},
+        {"lightning_address_handler": False},
+        {"lightning_address_handler": "true"},
+    ],
+)
+def test_wasm_lightning_address_requires_one_public_handler(overrides):
+    config = _wasm_config("demoext")
+    config["permissions"] = [{"id": "lnurl.address_handler"}]
+    config["wasm"]["exports"] = [{"name": "address", "visibility": "public"}]
+    route = {
+        "auth": "public",
+        "method": "GET",
+        "export": "address",
+        "path": "/well-known/{username}",
+        "lightning_address_handler": True,
+    }
+    config["api_routes"] = [{**route, **overrides}]
+    with pytest.raises(ValueError, match="Invalid WASM extension config"):
+        parse_wasm_extension_config("demoext", config)
+
+
 def test_wasm_extension_config_ignores_unknown_permission_fields():
     config = _wasm_config("demoext")
     config["permissions"] = [

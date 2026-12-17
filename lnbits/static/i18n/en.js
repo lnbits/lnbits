@@ -726,6 +726,11 @@ window.localisation.en = {
   extension_permission_risk_low: 'Low risk',
   extension_permission_risk_medium: 'Medium risk',
   extension_permission_risk_high: 'High risk',
+  extension_permission_lnurl_address_handler:
+    'Handle Lightning addresses for this domain',
+  extension_permission_warning_lnurl_address_handler:
+    'Can redirect incoming payments, including payments to built-in wallet addresses in extension-first mode.',
+  extension_permission_lnurl_taken: 'Already assigned to {name}.',
   extension_permission_warning_wallet_pay_invoice:
     'Can spend funds from wallets available to your account.',
   extension_permission_warning_wallet_pay_invoice_background:

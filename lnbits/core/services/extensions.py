@@ -1,7 +1,7 @@
 import asyncio
 import importlib
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager, suppress
+from collections.abc import AsyncIterator, Iterator, Mapping
+from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -48,11 +48,12 @@ from lnbits.core.wasm_ext.wasm.component import warm_wasm_extension
 from lnbits.core.wasm_ext.wasm.loader import is_wasm_extension_id, load_wasm_extension
 from lnbits.core.wasm_ext.wasm.scheduler import ensure_wasm_extension_schedules
 from lnbits.db import Connection
-from lnbits.settings import WasmRuntimeLimits, settings
+from lnbits.settings import RedirectPath, WasmRuntimeLimits, settings
 from lnbits.utils.error import safe_error_message
 
 from ..models.extensions import (
     Extension,
+    ExtensionArchiveValidationError,
     ExtensionConfig,
     ExtensionMeta,
     ExtensionPermission,
@@ -79,6 +80,7 @@ class WasmInvocationHandle:
 
 
 _wasm_invocation_lock = RLock()
+_address_handler_lock = asyncio.Lock()
 _wasm_invocation_ready_lock = asyncio.Lock()
 _wasm_invocation_handles: dict[str, WasmInvocationHandle] = {}
 _wasm_capacity_changed = asyncio.Event()
@@ -222,6 +224,35 @@ async def update_wasm_extension_runtime_limits(
     return validated_limits
 
 
+async def lightning_address_handler(ext_id: str = "") -> str | None:
+    # Deactivation removes the redirect but retains the administrator's grant.
+    for ext in await get_installed_extensions():
+        if ext.id != ext_id and any(
+            p.id == "lnurl.address_handler" for p in ext.permissions
+        ):
+            return ext.id
+    redirect = RedirectPath(
+        ext_id=ext_id, from_path="/.well-known/lnurlp", redirect_to_path=""
+    )
+    conflict = redirect.find_in_conflict(settings.lnbits_extensions_redirects)
+    return conflict.ext_id if conflict else None
+
+
+@asynccontextmanager
+async def check_address_handler_grant(ext: InstallableExtension) -> AsyncIterator[None]:
+    if not any(p.id == "lnurl.address_handler" for p in ext.permissions):
+        yield
+        return
+    # Serialize the conflict check and grant write on this server.
+    async with _address_handler_lock:
+        owner = await lightning_address_handler(ext.id)
+        if owner:
+            raise ExtensionArchiveValidationError(
+                f"Lightning addresses are already handled by '{owner}'."
+            )
+        yield
+
+
 async def install_extension(
     ext_info: InstallableExtension,
     skip_download: bool | None = False,
@@ -263,20 +294,19 @@ async def install_extension(
         allow_admin_policy_overrides=allow_admin_policy_overrides,
     )
 
-    if extension_config.get("extension_type") == "wasm":
-        await _extract_wasm_archive(ext_info)
-    else:
-        ext_info.extract_archive()
+    async with check_address_handler_grant(ext_info):
+        if extension_config.get("extension_type") == "wasm":
+            await _extract_wasm_archive(ext_info)
+        else:
+            ext_info.extract_archive()
 
-    db_version = await get_db_version(ext_info.id)
-    await migrate_extension_database(ext_info, db_version)
+        db_version = await get_db_version(ext_info.id)
+        await migrate_extension_database(ext_info, db_version)
 
-    # if the extensions does not exist in the installed extensions table, create it
-    # if it does exist, it will be activated later in the code
-    if not installed_ext:
-        await create_installed_extension(ext_info)
-    else:
-        await update_installed_extension(ext_info)
+        if not installed_ext:
+            await create_installed_extension(ext_info)
+        else:
+            await update_installed_extension(ext_info)
 
     if installed_ext and stop_background_work:
         await stop_extension_background_work(ext_info.id)
@@ -745,7 +775,8 @@ async def activate_extension(ext: Extension):
         await update_installed_extension_state(ext_id=ext.code, active=True)
         return await _ensure_wasm_extension_schedules(ext)
 
-    core_app_extra.register_new_ext_routes(ext)
+    async with _address_handler_lock:
+        core_app_extra.register_new_ext_routes(ext)
     await update_installed_extension_state(ext_id=ext.code, active=True)
     await start_extension_background_work(ext.code)
 

@@ -75,6 +75,7 @@ class WasmAPIRouteConfig(_StrictWasmModel):
     owner_context: WasmRouteOwnerContext | None = Field(None, alias="ownerContext")
     response_mode: Literal["json", "http"] = "json"
     openapi: StrictStr | None = None
+    lightning_address_handler: StrictBool = False
 
     @model_validator(mode="after")
     def validate_admin_owner(self):
@@ -110,6 +111,44 @@ class WasmExtensionConfig(_StrictWasmModel):
     permissions: list[ExtensionPermission] = Field(default_factory=list)
     schedules: list[SchedulePolicy] = Field(default_factory=list, max_length=100)
 
+    @property
+    def requests_address_handler(self) -> bool:
+        return any(p.id == "lnurl.address_handler" for p in self.permissions)
+
+    def redirects(self, granted: list[ExtensionPermission]) -> list[dict]:
+        if not any(p.id == "lnurl.address_handler" for p in granted):
+            return []
+        return [
+            {
+                "from_path": "/.well-known/lnurlp",
+                "redirect_to_path": route.path.removesuffix("/{username}"),
+                "is_wasm": True,
+            }
+            for route in self.api_routes
+            if route.lightning_address_handler
+        ]
+
+    @model_validator(mode="after")
+    def validate_lightning_address_handler(self):
+        handlers = [r for r in self.api_routes if r.lightning_address_handler]
+        if not handlers and not self.requests_address_handler:
+            return self
+        if not self.requests_address_handler or len(handlers) != 1:
+            raise ValueError("lnurl.address_handler requires exactly one handler.")
+        route = handlers[0]
+        if (
+            route.method != "GET"
+            or route.auth != "public"
+            or not route.path.endswith("/{username}")
+            or _route_params(route.path, "lightning_address_handler") != {"username"}
+            or not any(
+                e.name == route.export and e.visibility == "public"
+                for e in self.wasm.exports
+            )
+        ):
+            raise ValueError("Expected a public GET handler ending in /{username}.")
+        return self
+
     @model_validator(mode="after")
     def validate_web_manifests(self):
         for ui in self.ui_routes:
@@ -134,7 +173,7 @@ class WasmExtensionConfig(_StrictWasmModel):
                 )
             ):
                 raise ValueError("web_manifest must reference a public JSON GET route.")
-            if _manifest_params(ui.path) != _manifest_params(ui.web_manifest):
+            if _route_params(ui.path) != _route_params(ui.web_manifest):
                 raise ValueError(
                     "web_manifest must use the UI route's path parameters."
                 )
@@ -197,15 +236,15 @@ def validate_wasm_extension_config_id(
     return config_id
 
 
-def _manifest_params(path: str) -> set[str]:
+def _route_params(path: str, feature: str = "web_manifest") -> set[str]:
     # Only ordinary single-segment parameters can be shared by the two routes.
     params: set[str] = set()
     if not path.startswith("/"):
-        raise ValueError("Invalid web_manifest route path.")
+        raise ValueError(f"Invalid {feature} route path.")
     for part in path[1:].split("/"):
         match = re.fullmatch(r"\{([a-zA-Z_][a-zA-Z_0-9]*)\}", part)
         if match and match[1] not in params:
             params.add(match[1])
         elif part in {".", ".."} or not re.fullmatch(r"[a-zA-Z0-9_.~-]+", part):
-            raise ValueError("Invalid web_manifest route segment.")
+            raise ValueError(f"Invalid {feature} route segment.")
     return params
