@@ -618,8 +618,10 @@ Sources: [API routing](../lnbits/core/wasm_ext/routes/api.py),
 
 ### Lightning addresses
 
-Mark one public GET route ending in
-`/{username}`. Declare both exports as public in `wasm.exports`.
+Mark one public GET route ending in `/{username}`. No other GET route may
+match the same addresses. For example, `GET /well-known/status` would
+conflict with `/well-known/{username}` for the username `status`.
+Declare both exports in this example as public in `wasm.exports`.
 
 ```json
 {
@@ -647,10 +649,12 @@ extension under **Lightning Address Extension** and save. This applies to the
 next request. Only select a trusted extension, since it can redirect incoming
 payments for the whole domain, including built-in addresses in extension-first mode.
 
-The default keeps the existing Python handler, if available. WASM handlers
-require explicit selection. If the selected extension is unavailable, the
-resolution mode determines whether Core can answer. LNbits never switches to
-another extension automatically while a selection is set.
+By default, LNbits uses the sole Python handler and rejects conflicting Python
+handlers. WASM handlers require explicit selection. If you clear the selection
+while multiple Python handlers are active, none is chosen automatically.
+If the selected extension is unavailable, the resolution mode determines
+whether Core can answer. LNbits never switches to another extension
+automatically while a selection is set.
 
 For `alice@example.com`, the existing resolver dispatches
 `/.well-known/lnurlp/alice` to `/api/v1/ext/<id>/well-known/alice` and keeps its

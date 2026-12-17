@@ -12,6 +12,7 @@ from pydantic import (
     ValidationError,
     model_validator,
 )
+from starlette.routing import compile_path
 
 from lnbits.core.models.extensions import EXTENSION_ID_PATTERN, ExtensionPermission
 from lnbits.core.models.scheduler import SchedulePolicy
@@ -141,6 +142,13 @@ class WasmExtensionConfig(_StrictWasmModel):
             )
         ):
             raise ValueError("Expected a public GET handler ending in /{username}.")
+        for other in self.api_routes:
+            if other is route or other.method != "GET":
+                continue
+            if _overlaps_address_handler(route.path, other.path):
+                raise ValueError(
+                    f"GET {other.path} overlaps the Lightning address handler."
+                )
         return self
 
     @model_validator(mode="after")
@@ -228,6 +236,24 @@ def validate_wasm_extension_config_id(
             f"but config declares '{config_id}'."
         )
     return config_id
+
+
+def _overlaps_address_handler(handler: str, path: str) -> bool:
+    # Any nonempty final segment can be a username. Match the fixed prefix
+    # with the same path converters as the API router.
+    prefix = handler.removesuffix("{username}")
+    parent, _, last = path.rpartition("/")
+    if not last:
+        return False
+    pattern, _, _ = compile_path(parent + "/")
+    if pattern.fullmatch(prefix):
+        return True
+    # A trailing path converter can also consume parts of the prefix.
+    if ":path}" in last:
+        start, converter, _ = last.partition(":path}")
+        pattern, _, _ = compile_path(f"{parent}/{start}{converter}")
+        return bool(pattern.fullmatch(prefix))
+    return False
 
 
 def _route_params(path: str, feature: str = "web_manifest") -> set[str]:

@@ -117,7 +117,7 @@ lnurlp_redirect_path_with_headers: dict[str, Any] = {
 }
 
 lnaddress_redirect_path: dict[str, Any] = {
-    "from_path": "/.well-known/lnurlp/alice",
+    "from_path": "/.well-known/lnurlp",
     "redirect_to_path": "/api/v1/well-known",
 }
 
@@ -229,7 +229,6 @@ def test_redirect_path_find_no_conflict(
 def test_redirect_path_in_conflict_with_headers(
     lnurlp: RedirectPath, lnurlp_with_headers: RedirectPath
 ):
-    lnurlp.from_path = lnurlp_with_headers.from_path = "/.well-known/other"
     assert lnurlp.in_conflict(lnurlp_with_headers)
     assert lnurlp_with_headers.in_conflict(lnurlp)
 
@@ -407,6 +406,20 @@ def test_installed_extensions_settings_activate_and_deactivate_paths():
     assert installed.find_extension_redirect("/.well-known/lnurlp", []) is None
 
 
+def test_explicit_lightning_address_handler_survives_reregistration(
+    settings: Settings, lnurlp: RedirectPath
+):
+    path = "/.well-known/lnurlp/alice"
+    settings.lnbits_ln_address_extension = "lnurlp"
+    settings.activate_extension_paths("lnurlp", [lnurlp_redirect_path])
+    settings.activate_extension_paths("other", [lnurlp_redirect_path])
+    settings.activate_extension_paths("lnurlp", [lnurlp_redirect_path])
+    assert settings.find_extension_redirect(path, []) == lnurlp
+
+    settings.lnbits_ln_address_extension = ""
+    assert settings.find_extension_redirect(path, []) is None
+
+
 def test_lightning_address_handlers_do_not_fall_through(
     settings: Settings, lnurlp_with_headers: RedirectPath, lnurlp: RedirectPath
 ):
@@ -429,27 +442,18 @@ def test_public_settings_include_burger_menu_background(settings: Settings):
     assert UserUISettings.from_settings(settings).block_explorer_in_user_menu is True
 
 
-def test_installed_extensions_settings_detects_conflicting_redirects():
-    installed = InstalledExtensionsSettings(
-        lnbits_extensions_redirects=[
-            RedirectPath(
-                ext_id="ext_a",
-                from_path="/.well-known/other",
-                redirect_to_path="/api/v1/well-known",
-            )
-        ]
-    )
+@pytest.mark.parametrize("path", ["/.well-known/lnurlp", "/.well-known/other"])
+def test_installed_extensions_settings_detects_conflicting_redirects(path):
+    installed = InstalledExtensionsSettings()
+    redirects = [{"from_path": path, "redirect_to_path": "/api/v1/well-known"}]
+    installed.activate_extension_paths("ext_a", redirects)
 
     with pytest.raises(ValueError, match="Cannot redirect for extension 'ext_b'"):
-        installed.activate_extension_paths(
-            "ext_b",
-            ext_redirects=[
-                {
-                    "from_path": "/.well-known/other",
-                    "redirect_to_path": "/api/v1/well-known",
-                }
-            ],
-        )
+        installed.activate_extension_paths("ext_b", redirects)
+
+    installed.activate_extension_paths("ext_a", redirects)
+    redirect = installed.find_extension_redirect(f"{path}/alice", [])
+    assert redirect and redirect.ext_id == "ext_a"
 
 
 def test_settings_helper_methods(settings: Settings, mocker: MockerFixture):

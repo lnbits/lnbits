@@ -158,19 +158,26 @@ class RedirectPath(BaseModel):
     def is_duplicate_well_known(self) -> bool:
         return self.from_path in ["/.well-known/lnurlp"]
 
-    def in_conflict(self, other: RedirectPath) -> bool:
+    def in_conflict(
+        self, other: RedirectPath, *, ln_address_selected: bool = False
+    ) -> bool:
         if self.ext_id == other.ext_id:
             return False
-        # The resolver chooses one of the registered Lightning address handlers.
-        if self.is_duplicate_well_known() and other.is_duplicate_well_known():
+        if (
+            self.is_duplicate_well_known()
+            and other.is_duplicate_well_known()
+            and (ln_address_selected or self.is_wasm or other.is_wasm)
+        ):
             return False
         return self.redirect_matches(
             other.from_path, list(other.header_filters.items())
         ) or other.redirect_matches(self.from_path, list(self.header_filters.items()))
 
-    def find_in_conflict(self, others: list[RedirectPath]) -> RedirectPath | None:
+    def find_in_conflict(
+        self, others: list[RedirectPath], *, ln_address_selected: bool = False
+    ) -> RedirectPath | None:
         for other in others:
-            if self.in_conflict(other):
+            if self.in_conflict(other, ln_address_selected=ln_address_selected):
                 return other
         return None
 
@@ -247,14 +254,14 @@ class InstalledExtensionsSettings(LNbitsSettings):
         headers = [(k.decode(), v.decode()) for k, v in req_headers]
         selected = getattr(self, "lnbits_ln_address_extension", "")
         for redirect in self.lnbits_extensions_redirects:
+            if not redirect.redirect_matches(path, headers):
+                continue
             if redirect.is_duplicate_well_known():
-                # With no selection, preserve the first registered Python handler.
-                if not selected and not redirect.is_wasm:
-                    selected = redirect.ext_id
+                if selected == "":
+                    selected = self._default_ln_address_extension()
                 if redirect.ext_id != selected:
                     continue
-            if redirect.redirect_matches(path, headers):
-                return redirect
+            return redirect
         return None
 
     def activate_extension_paths(
@@ -272,14 +279,24 @@ class InstalledExtensionsSettings(LNbitsSettings):
         self.lnbits_deactivated_extensions.add(ext_id)
         self._remove_extension_redirects(ext_id)
 
+    def _default_ln_address_extension(self) -> str | None:
+        # Clearing an explicit selection can leave multiple Python handlers active.
+        handlers = {
+            r.ext_id
+            for r in self.lnbits_extensions_redirects
+            if r.is_duplicate_well_known() and not r.is_wasm
+        }
+        return handlers.pop() if len(handlers) == 1 else None
+
     def _activate_extension_redirects(self, ext_id: str, ext_redirects: list[dict]):
         ext_redirect_paths = [
             RedirectPath(**{"ext_id": ext_id, **er}) for er in ext_redirects
         ]
+        selected = bool(getattr(self, "lnbits_ln_address_extension", ""))
         existing_redirects = {
             r.ext_id
             for r in self.lnbits_extensions_redirects
-            if r.find_in_conflict(ext_redirect_paths)
+            if r.find_in_conflict(ext_redirect_paths, ln_address_selected=selected)
         }
 
         if len(existing_redirects) != 0:

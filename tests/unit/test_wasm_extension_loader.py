@@ -172,6 +172,23 @@ def test_wasm_extension_config_accepts_supported_optional_sections():
     assert parsed.api_routes[0].openapi == "#/routes/render"
 
 
+@pytest.fixture
+def address_config():
+    config = _wasm_config("demoext")
+    config["wasm"]["exports"] = [
+        {"name": name, "visibility": "public"} for name in ("address", "status")
+    ]
+    route = {
+        "auth": "public",
+        "method": "GET",
+        "export": "address",
+        "path": "/well-known/{username}",
+        "lightning_address_handler": True,
+    }
+    config["api_routes"] = [route]
+    return config
+
+
 @pytest.mark.parametrize(
     "overrides",
     [
@@ -184,19 +201,38 @@ def test_wasm_extension_config_accepts_supported_optional_sections():
         {"lightning_address_handler": "true"},
     ],
 )
-def test_wasm_lightning_address_requires_one_public_handler(overrides):
-    config = _wasm_config("demoext")
-    config["wasm"]["exports"] = [{"name": "address", "visibility": "public"}]
-    route = {
-        "auth": "public",
-        "method": "GET",
-        "export": "address",
-        "path": "/well-known/{username}",
-        "lightning_address_handler": True,
-    }
-    config["api_routes"] = [{**route, **overrides}]
+def test_wasm_lightning_address_requires_one_public_handler(address_config, overrides):
+    address_config["api_routes"][0].update(overrides)
     with pytest.raises(ValueError, match="Invalid WASM extension config"):
-        parse_wasm_extension_config("demoext", config)
+        parse_wasm_extension_config("demoext", address_config)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/well-known/status",
+        "/well-known/{name}",
+        "/well-known/{username}",
+        "/{prefix}/status",
+        "/{rest:path}",
+    ],
+)
+@pytest.mark.parametrize("position", [0, 1])
+def test_wasm_lightning_address_rejects_overlapping_get(address_config, path, position):
+    route = {"method": "GET", "path": path, "auth": "public", "export": "status"}
+    address_config["api_routes"].insert(position, route)
+    with pytest.raises(ValueError, match="overlaps the Lightning address handler"):
+        parse_wasm_extension_config("demoext", address_config)
+
+
+def test_wasm_lightning_address_allows_distinct_routes(address_config):
+    route = {"auth": "public", "export": "status"}
+    address_config["api_routes"] += [
+        {**route, "method": "POST", "path": "/well-known/status"},
+        {**route, "method": "GET", "path": "/well-known/{name}/invoice"},
+        {**route, "method": "GET", "path": "/other/{rest:path}"},
+    ]
+    parse_wasm_extension_config("demoext", address_config)
 
 
 def test_wasm_extension_config_ignores_unknown_permission_fields():
