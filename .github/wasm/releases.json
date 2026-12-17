@@ -1,0 +1,107 @@
+[
+  {
+    "id": "bleskatm",
+    "version": "0.1.1",
+    "commit": "8cb5c85c362049bf1c1025a2a32baa7ee43dfdc8",
+    "sha256": "8a2e4a15ac3cc8834ad66ba8677787841b4fdf373d93fdeb27a8984d21d77578",
+    "probe": "/options"
+  },
+  {
+    "id": "cointoss",
+    "version": "0.1.3",
+    "commit": "e168ad3e25975f45e6c593d12f3fc4cb403ba556",
+    "sha256": "3025a0a3eb82db64a34ec629d8e06fafd83c634c3e0524397ad12f60b52fb4b0",
+    "probe": "/settings"
+  },
+  {
+    "id": "delivery",
+    "version": "0.1.2",
+    "commit": "ade074b40bb6225b2f44dc20e1fef2f6bea41b27",
+    "sha256": "cc746bc521dd66770ea82982dc8dca0ab0a75ae617ff17a19f4632b6604204f0",
+    "probe": "/settings"
+  },
+  {
+    "id": "dnsshop",
+    "version": "0.1.1",
+    "commit": "c4f3308dc6176bcbb8e8ddc59d2a9b7ce6aa127e",
+    "sha256": "dff8ba446559aa8b4160ec4ccb436c7a00cb1f982cf203afdfddcac303a533b2",
+    "probe": "/wallets"
+  },
+  {
+    "id": "fossaatm",
+    "version": "0.1.2",
+    "commit": "d566989f1789434bcd48e925b2ba0c3765eea5ab",
+    "sha256": "cc69cbf846422b1d044573ced8109760fda10527ae14174417a522af5d20c1ca",
+    "probe": "/options"
+  },
+  {
+    "id": "hashlottery",
+    "version": "0.1.1",
+    "commit": "4bbdf438f0b66dc4fc2128bc7dd91e3a23acdb79",
+    "sha256": "8a1db9050328d81ed95768db030a9e2d0bf56397973d511aaa53a1c018c5b152",
+    "probe": "/wallets"
+  },
+  {
+    "id": "lndecode",
+    "version": "0.1.1",
+    "commit": "a480fefe0bb440490f40ad7b449edfd2a0a596f2",
+    "sha256": "c56ffce468b1338cc9ed81e0ac35c7ae646392c71bf76da65f5a1b168b2ffcb3",
+    "probe": "/version"
+  },
+  {
+    "id": "nostrnames",
+    "version": "0.1.1",
+    "commit": "f199872e0f2faec6025c34f533c66684d24f60f5",
+    "sha256": "b268e2b6c8747683c46b54080804f6b909b62a87719891042f13d6979faa8315",
+    "probe": "/wallets"
+  },
+  {
+    "id": "offlinepos",
+    "version": "0.1.2",
+    "commit": "1f95d2299235c69bb5f249d37edd06cedde12d02",
+    "sha256": "9be92131c18fee267fe39496ee24326ffa0bfef6bf86dc7141ed0fd5b1bd8da5",
+    "probe": "/metadata"
+  },
+  {
+    "id": "opentabs",
+    "version": "0.1.3",
+    "commit": "3cea75c3830607f6908437954748e4be6131c9c6",
+    "sha256": "b9e56e536a13a74ad09d319f3aa61c1b9153f32f29b1e8a8cdc2aa0bb708a2f2",
+    "probe": "/options"
+  },
+  {
+    "id": "satpool",
+    "version": "0.1.3",
+    "commit": "6efd0cda5e134fbb9d94d875e9993552e197bacb",
+    "sha256": "2f03d942194731bb3bfc2e23ca94ab6325b4dace36cdb559e2368199aa2f1789",
+    "probe": "/wallets"
+  },
+  {
+    "id": "satroll",
+    "version": "0.1.2",
+    "commit": "35726df7e2d95da4638a101d302c94c1309c13e1",
+    "sha256": "02680e6ba58eca0d730b84b6009c72712978bf21ef09237da02e70df232122f6",
+    "probe": "/wallets"
+  },
+  {
+    "id": "songqueue",
+    "version": "0.1.1",
+    "commit": "cf2b7f30122cfa4099144dd7f550eaa72ef10ebd",
+    "sha256": "144fc5d60ef3541ef652274ba4ea91bc8a0ca60ac92d1576799e57c9668c5148",
+    "probe": "/wallets"
+  },
+  {
+    "id": "timeslots",
+    "version": "0.1.2",
+    "commit": "523e2b7092463808baffee94c8685b27210958f0",
+    "sha256": "b23b993e8d98818aa5baa9ac25781a4dd17b1493b3b82089d1bfad0ef34961ee",
+    "probe": "/options"
+  },
+  {
+    "id": "twentyone",
+    "version": "0.1.1",
+    "commit": "d89edbb843ed1be985ba2eb75f377662501516d4",
+    "sha256": "eae2d2c40b1cb22017d2b376ad26e8fb2626641d52d8c84610a0d7bdfbebec90",
+    "probe": "/wallets"
+  }
+]
