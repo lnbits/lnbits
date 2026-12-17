@@ -6,7 +6,7 @@ import os
 import re
 import shutil
 import zipfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path, PurePosixPath
@@ -126,12 +126,17 @@ class ExtensionPermission(BaseModel):
         return value
 
     @staticmethod
-    def list_from_config(config_json: Mapping[str, Any]) -> list[ExtensionPermission]:
-        return [
-            ExtensionPermission.model_validate(permission)
-            for permission in config_json.get("permissions") or []
-            if isinstance(permission, dict) and permission.get("id")
-        ]
+    def list_from_config(
+        config_json: Mapping[str, Any], *, exclude_ids: Collection[str] = ()
+    ) -> list[ExtensionPermission]:
+        permissions = []
+        for item in config_json.get("permissions") or []:
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            permission = ExtensionPermission.model_validate(item)
+            if permission.id not in exclude_ids:
+                permissions.append(permission)
+        return permissions
 
 
 class ExtensionConfig(BaseModel):
@@ -1050,11 +1055,9 @@ class InstallableExtension(BaseModel):
                     short_description=config_json.get("short_description"),
                     icon=config_json.get("tile"),
                     # Handling domain payments always requires an explicit admin grant.
-                    permissions=[
-                        p
-                        for p in ExtensionPermission.list_from_config(config_json)
-                        if p.id != "lnurl.address_handler"
-                    ],
+                    permissions=ExtensionPermission.list_from_config(
+                        config_json, exclude_ids=["lnurl.address_handler"]
+                    ),
                     meta=ExtensionMeta(
                         installed_release=ExtensionRelease(
                             name=ext_id,
