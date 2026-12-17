@@ -517,6 +517,7 @@ class NotificationsSettings(LNbitsSettings):
     )
     lnbits_nostr_notifications_private_key: str = Field(default="")
     lnbits_nostr_notifications_identifiers: list[str] = Field(default=[])
+    lnbits_nostr_messaging_relays: list[str] = Field(default=[], max_length=10)
     lnbits_telegram_notifications_enabled: bool = Field(default=False)
     lnbits_telegram_notifications_access_token: str = Field(default="")
     lnbits_telegram_notifications_chat_id: str = Field(default="")

@@ -722,7 +722,7 @@ window.localisation.en = {
   user_permissions_no_editable_settings: 'This grant has no editable settings.',
   extension_permissions_grant_install: 'Grant and install',
   extension_permissions_high_risk_warning:
-    'This extension requests permissions that can move funds.',
+    'Review the high-risk permissions below before granting access.',
   extension_permission_risk_low: 'Low risk',
   extension_permission_risk_medium: 'Medium risk',
   extension_permission_risk_high: 'High risk',
@@ -786,6 +786,14 @@ window.localisation.en = {
     'Publish signed Nostr events to any public WSS relay',
   extension_permission_notifications_send_user_notification:
     'Send you notifications by email, Nostr or Telegram',
+  extension_permission_messaging_send_email:
+    'Send email to addresses chosen by the extension',
+  extension_permission_messaging_send_nostr_dm:
+    'Send Nostr direct messages to public keys chosen by the extension',
+  extension_permission_messaging_send_telegram_message:
+    'Send messages to Telegram chats chosen by the extension',
+  extension_permission_warning_messaging:
+    'The extension can contact external recipients using this server’s identity. Only grant this to extensions you trust.',
   extension_permission_utils_basic: 'Use basic LNbits utilities',
   extension_permission_ui_camera_preview:
     'Offer a local camera preview behind the extension, controlled by the viewer',

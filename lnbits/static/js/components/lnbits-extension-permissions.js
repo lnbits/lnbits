@@ -77,6 +77,9 @@
   }
 
   function permissionRiskForPermission(permission, extensions, translateFn) {
+    if (permission.id.startsWith('messaging.')) {
+      return highRisk(translateFn, 'extension_permission_warning_messaging')
+    }
     if (permission.id === 'wallet.create_and_spend') {
       return highRisk(
         translateFn,
@@ -164,6 +167,9 @@
       'wallet.pay_invoice',
       'wallet.pay_invoice_background',
       'wallet.create_and_spend',
+      'messaging.send_email',
+      'messaging.send_nostr_dm',
+      'messaging.send_telegram_message',
       'wallet.payments.watch',
       'wallet.list',
       'wallet.balance.read',

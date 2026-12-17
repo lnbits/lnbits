@@ -190,9 +190,13 @@ async def send_telegram_notification(chat_id: str, message: str) -> dict:
     )
 
 
-async def send_telegram_message(token: str, chat_id: str, message: str) -> dict:
+async def send_telegram_message(
+    token: str, chat_id: str, message: str, *, markdown: bool = True
+) -> dict:
     url = f"https://api.telegram.org/bot{token}/sendMessage"
-    payload = {"chat_id": chat_id, "text": message, "parse_mode": "markdown"}
+    payload = {"chat_id": chat_id, "text": message}
+    if markdown:
+        payload["parse_mode"] = "markdown"
     async with httpx.AsyncClient() as client:
         response = await client.post(url, data=payload)
         response.raise_for_status()
@@ -230,6 +234,9 @@ async def send_email(
     to_emails: list[str],
     subject: str,
     message: str,
+    *,
+    hide_recipients: bool = False,
+    timeout: float | None = None,
 ) -> bool:
     if not is_valid_email_address(from_email):
         raise ValueError(f"Invalid from email address: {from_email}")
@@ -240,22 +247,27 @@ async def send_email(
             raise ValueError(f"Invalid email address: {email}")
     msg = MIMEMultipart()
     msg["From"] = from_email
-    msg["To"] = ", ".join(to_emails)
+    msg["To"] = "undisclosed-recipients:;" if hide_recipients else ", ".join(to_emails)
     msg["Subject"] = subject
     msg.attach(MIMEText(message, "plain"))
     username = username if len(username) > 0 else from_email
 
     def _send() -> bool:
-        with smtplib.SMTP(server, port) as smtp_server:
+        smtp = (
+            smtplib.SMTP(server, port, timeout=timeout)
+            if timeout is not None
+            else smtplib.SMTP(server, port)
+        )
+        with smtp as smtp_server:
             smtp_server.starttls()
             smtp_server.login(username, password)
-            smtp_server.sendmail(from_email, to_emails, msg.as_string())
-        return True
+            refused = smtp_server.sendmail(from_email, to_emails, msg.as_string())
+        return not refused
 
     try:
         return await asyncio.to_thread(_send)
     except Exception as e:
-        logger.warning(f"Sending Email failed. {e!s}")
+        logger.warning(f"Sending email failed: {type(e).__name__}")
         return False
 
 

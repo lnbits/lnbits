@@ -369,18 +369,7 @@ class ExtensionNostrAPI:
             and api.owner_id == f"extension:{api.extension_id}"
         ):
             return None
-        # Public owner-context routes also use "event". Only the invoice
-        # dispatcher supplies this trusted trigger and wallet binding.
-        if (
-            api.context == "event"
-            and invocation
-            and invocation.extension_id == api.extension_id
-            and invocation.trigger_type == "event"
-            and invocation.event_type == "invoice_paid"
-            and invocation.wallet_id
-            and api.owner_id
-            and invocation.user_id == api.owner_id
-        ):
+        if api.is_invoice_paid_event(invocation):
             return api.owner_id
         raise PermissionError("Nostr publication is unavailable in this context.")
 

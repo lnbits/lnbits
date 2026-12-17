@@ -671,6 +671,38 @@ async def test_extension_api_admin_updates_wasm_extension_permission_limits(
 
 
 @pytest.mark.anyio
+async def test_extension_api_admin_grants_messaging_per_channel(
+    tmp_path, settings, monkeypatch, http_client, superuser_token, user_headers_from
+):
+    ext_id = f"wasm_{uuid4().hex[:8]}"
+    monkeypatch.setattr(settings, "lnbits_wasm_extensions_path", str(tmp_path))
+    grants = [
+        {"id": "messaging.send_email"},
+        {"id": "messaging.send_telegram_message"},
+        {"id": "messaging.send_nostr_dm"},
+    ]
+    _write_installed_wasm_config(ext_id, settings.wasm_extensions_dir, grants)
+    await create_installed_extension(make_installable_extension(ext_id))
+    url = f"/api/v1/extension/{ext_id}/permissions"
+    admin = {"Authorization": f"Bearer {superuser_token}"}
+    try:
+        denied = await http_client.put(
+            url, headers=user_headers_from, json={"permissions": grants}
+        )
+        assert denied.status_code == 403
+        for selected in (grants, grants[:1], []):
+            response = await http_client.put(
+                url, headers=admin, json={"permissions": selected}
+            )
+            assert response.status_code == 200
+            installed = await get_installed_extension(ext_id)
+            assert installed and not installed.is_admin_only
+            assert {p.id for p in installed.permissions} == {p["id"] for p in selected}
+    finally:
+        await delete_installed_extension(ext_id=ext_id)
+
+
+@pytest.mark.anyio
 async def test_extension_api_approves_and_revokes_nostr_publication(
     tmp_path,
     settings,
