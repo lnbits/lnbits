@@ -258,6 +258,7 @@ class ExtensionPermissionCheckResponse(BaseModel):
 class ExtensionPermissionsResponse(BaseModel):
     extension_permissions: list[ExtensionPermission] = Field(default_factory=list)
     requests_address_handler: bool = False
+    address_handler_owner: str | None = None
     user_permissions: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
 
 
@@ -418,6 +419,9 @@ class ExtensionRelease(BaseModel):
     extension_type: str | None = None
     manifest_type: ExtensionManifestType | None = Field(default=None, exclude=True)
     permissions: list[ExtensionPermission] = []
+    address_handler_owner: str | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     admin_only: StrictBool = False
 
     paid_features: str | None = None

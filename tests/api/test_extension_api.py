@@ -599,7 +599,12 @@ async def test_wasm_lightning_address_dispatch(
 
 @pytest.mark.anyio
 async def test_wasm_lightning_address_exclusive_grant(
-    install_address_handler, settings, http_client, superuser_token, user_headers_from
+    install_address_handler,
+    settings,
+    http_client,
+    superuser_token,
+    user_headers_from,
+    mocker,
 ):
     grant = [{"id": "lnurl.address_handler"}]
     headers = {"Authorization": f"Bearer {superuser_token}"}
@@ -616,6 +621,17 @@ async def test_wasm_lightning_address_exclusive_grant(
     python_redirect = [{"from_path": "/.well-known/lnurlp", "redirect_to_path": "/pay"}]
     try:
         settings.activate_extension_paths("pydemo", python_redirect)
+        release = make_extension_release(ids[0])
+        release.permissions = [ExtensionPermission(id="lnurl.address_handler")]
+        github_release = make_extension_release(ids[0])
+        github_release.is_github_release = True
+        releases = mocker.patch.object(InstallableExtension, "get_extension_releases")
+        for candidate in (release, github_release):
+            releases.return_value = [candidate]
+            response = await http_client.get(
+                f"/api/v1/extension/{ids[0]}/releases", headers=headers
+            )
+            assert response.json()[0]["address_handler_owner"] == "pydemo"
         with pytest.raises(HTTPException, match="pydemo"):
             await install_address_handler(ids[0], grant)
         for ext_id in ids:
@@ -637,9 +653,13 @@ async def test_wasm_lightning_address_exclusive_grant(
         assert sorted(statuses) == [200, 400]
         owner, other = ids[statuses.index(200)], ids[statuses.index(400)]
         current = await http_client.get(
-            "/api/v1/extension/lnurl/address-handler", headers=headers
+            f"/api/v1/extension/{other}/permissions", headers=headers
         )
-        assert current.json() == owner
+        assert current.json()["address_handler_owner"] == owner
+        user_info = await http_client.get(
+            f"/api/v1/extension/{other}/permissions", headers=user_headers_from
+        )
+        assert user_info.json()["address_handler_owner"] is None
         with pytest.raises(ValueError, match=owner):
             settings.activate_extension_paths("pydemo", python_redirect)
 
@@ -650,8 +670,9 @@ async def test_wasm_lightning_address_exclusive_grant(
             f"/api/v1/extension/{owner}/permissions", headers=headers
         )
         assert info.json()["requests_address_handler"]
-        assert (await update(owner, [])).status_code == 200
-        assert (await update(other, grant)).status_code == 200
+        assert info.json()["address_handler_owner"] == owner
+        assert (await update(owner, [])).json()["address_handler_owner"] is None
+        assert (await update(other, grant)).json()["address_handler_owner"] == other
         assert settings.find_extension_redirect(path, []).ext_id == other
         assert (await update(other, [])).status_code == 200
         assert settings.find_extension_redirect(path, []) is None

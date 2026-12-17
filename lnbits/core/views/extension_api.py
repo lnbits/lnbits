@@ -576,11 +576,6 @@ async def api_grant_wallet_payments_watch_permission(
     return {"permission": WALLET_PAYMENTS_WATCH_PERMISSION, "grant": grant}
 
 
-@extension_router.get("/lnurl/address-handler", dependencies=[Depends(check_admin)])
-async def api_lightning_address_handler() -> str | None:
-    return await lightning_address_handler()
-
-
 @extension_router.get("/{ext_id}/permissions")
 async def api_get_extension_permissions(
     ext_id: str,
@@ -593,10 +588,14 @@ async def api_get_extension_permissions(
         installed_ext.id, installed_ext.permissions, strict=False
     )
     config = load_wasm_extension_config(ext_id) if account_id.is_admin_id else None
+    requests_handler = bool(config and config.requests_address_handler)
     user_ext = await get_user_extension(account_id.id, ext_id)
     return ExtensionPermissionsResponse(
         extension_permissions=extension_permissions,
-        requests_address_handler=bool(config and config.requests_address_handler),
+        requests_address_handler=requests_handler,
+        address_handler_owner=(
+            await lightning_address_handler() if requests_handler else None
+        ),
         user_permissions=_safe_user_extension_permissions(
             user_ext.permissions if user_ext else {}
         ),
@@ -645,6 +644,11 @@ async def api_update_extension_permissions(
 
     return ExtensionPermissionsResponse(
         requests_address_handler=extension_config.requests_address_handler,
+        address_handler_owner=(
+            await lightning_address_handler()
+            if extension_config.requests_address_handler
+            else None
+        ),
         extension_permissions=validate_extension_permissions(
             installed_ext.id, installed_ext.permissions, strict=False
         ),
@@ -814,7 +818,15 @@ async def get_extension_releases(ext_id: str) -> list[ExtensionRelease]:
         extension_releases: list[ExtensionRelease] = (
             await InstallableExtension.get_extension_releases(ext_id)
         )
+        # GitHub releases load their requested permissions later in the dialog.
+        needs_owner = any(
+            r.is_github_release
+            or any(p.id == "lnurl.address_handler" for p in r.permissions)
+            for r in extension_releases
+        )
+        owner = await lightning_address_handler() if needs_owner else None
         for release in extension_releases:
+            release.address_handler_owner = owner
             release.permissions = validate_extension_permissions(
                 ext_id, release.permissions
             )

@@ -251,18 +251,21 @@ test('Lightning addresses require an explicit, available grant', async () => {
   const {page, requests} = manager()
   page.selectedExtension = {id: 'demo'}
   const id = 'lnurl.address_handler'
-  for (const owner of [null, 'other']) {
-    const approval = page.confirmExtensionPermissions([{id, enabled: true}])
-    requests.at(-1).resolve({data: owner})
-    await nextTurn()
+  for (const owner of [null, 'demo', 'other']) {
+    const approval = page.resolveExtensionPermissionGrant({
+      extension_type: 'wasm',
+      permissions: [{id, enabled: true}],
+      address_handler_owner: owner
+    })
+    assert.equal(requests.length, 0)
     const permission = page.permissionGrant.permissions[0]
-    assert.equal(permission.enabled, false)
-    assert.equal(permission.blockedBy, owner)
+    assert.equal(permission.enabled, owner === 'demo')
+    assert.equal(permission.blockedBy, owner === 'other' ? owner : null)
     permission.enabled = true
     page.grantExtensionPermissions()
     assert.deepEqual(
       Array.from(await approval, p => p.id),
-      owner ? [] : [id]
+      owner === 'other' ? [] : [id]
     )
   }
 })
@@ -271,11 +274,14 @@ test('an installed handler can be enabled and revoked without reinstalling', asy
   const {page, requests, open} = manager()
   await open('demo')
   requests.at(-1).resolve({
-    data: {extension_permissions: [], requests_address_handler: true}
+    data: {
+      extension_permissions: [],
+      requests_address_handler: true,
+      address_handler_owner: null
+    }
   })
   await nextTurn()
-  requests.at(-1).resolve({data: null})
-  await nextTurn()
+  assert.equal(requests.length, 1)
   for (const enabled of [true, false]) {
     const editor = page.managedExtensionPermissions
     assert.equal(editor.extensionPermissions[0].enabled, !enabled)
@@ -287,8 +293,15 @@ test('an installed handler can be enabled and revoked without reinstalling', asy
       Array.from(put.body.permissions, p => p.id),
       enabled ? ['lnurl.address_handler'] : []
     )
-    put.resolve({data: {extension_permissions: put.body.permissions}})
+    put.resolve({
+      data: {
+        extension_permissions: put.body.permissions,
+        requests_address_handler: true,
+        address_handler_owner: enabled ? 'demo' : null
+      }
+    })
     await saving
+    assert.equal(editor.extensionPermissions[0].enabled, enabled)
   }
 })
 

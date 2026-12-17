@@ -531,17 +531,7 @@ window.PageExtensions = {
           `/api/v1/extension/${extensionId}/permissions`
         )
         if (!this.isCurrentPermissionEditor(editor, extensionId)) return
-        const permissions = this.cloneEditableExtensionPermissions(
-          data.extension_permissions || []
-        )
-        if (data.requests_address_handler) {
-          if (!permissions.some(p => p.id === ADDRESS_HANDLER)) {
-            permissions.push({id: ADDRESS_HANDLER})
-          }
-          await this.prepareAddressHandler(permissions, extensionId)
-          if (!this.isCurrentPermissionEditor(editor, extensionId)) return
-        }
-        editor.extensionPermissions = permissions
+        this.setManagedExtensionPermissions(editor, data)
         editor.userPermissions = this.cloneUserPermissions(
           data.user_permissions || {}
         )
@@ -555,12 +545,23 @@ window.PageExtensions = {
           editor.loading = false
       }
     },
-    async prepareAddressHandler(permissions, extensionId) {
-      const permission = permissions.find(p => p.id === ADDRESS_HANDLER)
-      const {data: owner} = await LNbits.api.request(
-        'GET',
-        '/api/v1/extension/lnurl/address-handler'
+    setManagedExtensionPermissions(editor, data) {
+      const permissions = this.cloneEditableExtensionPermissions(
+        data.extension_permissions || []
       )
+      if (data.requests_address_handler) {
+        editor.addressHandlerOwner = data.address_handler_owner
+        if (!permissions.some(p => p.id === ADDRESS_HANDLER)) {
+          permissions.push({id: ADDRESS_HANDLER})
+        }
+        this.prepareAddressHandler(permissions, editor.addressHandlerOwner)
+      }
+      editor.extensionPermissions = permissions
+    },
+    prepareAddressHandler(permissions, owner) {
+      const permission = permissions.find(p => p.id === ADDRESS_HANDLER)
+      if (!permission) return
+      const extensionId = this.selectedExtension.id
       permission.enabled = owner === extensionId
       permission.blockedBy = owner && owner !== extensionId ? owner : null
     },
@@ -722,16 +723,7 @@ window.PageExtensions = {
           }
         )
         if (!this.isCurrentPermissionEditor(editor, extensionId)) return
-        const saved = this.cloneEditableExtensionPermissions(
-          data.extension_permissions || []
-        )
-        const handler = permissions.find(p => p.id === ADDRESS_HANDLER)
-        if (handler) {
-          const granted = saved.find(p => p.id === ADDRESS_HANDLER)
-          if (granted) granted.enabled = true
-          else saved.push({...handler, enabled: false})
-        }
-        editor.extensionPermissions = saved
+        this.setManagedExtensionPermissions(editor, data)
         Quasar.Notify.create({
           type: 'positive',
           message: 'Permission updated.'
@@ -1261,8 +1253,12 @@ window.PageExtensions = {
       if (release.grantedPermissions) {
         return release.grantedPermissions
       }
-      const grantedPermissions =
-        await this.confirmExtensionPermissions(permissions)
+      const {addressHandlerOwner = release.address_handler_owner} =
+        this.managedExtensionPermissions
+      const grantedPermissions = await this.confirmExtensionPermissions(
+        permissions,
+        addressHandlerOwner
+      )
       if (!grantedPermissions) {
         return null
       }
@@ -1278,20 +1274,11 @@ window.PageExtensions = {
         this.selectedExtension?.isWasm === true
       )
     },
-    async confirmExtensionPermissions(permissions) {
-      const draft = this.cloneEditableExtensionPermissions(permissions)
-      if (draft.some(p => p.id === ADDRESS_HANDLER)) {
-        const id = this.selectedExtension.id
-        try {
-          await this.prepareAddressHandler(draft, id)
-        } catch (error) {
-          LNbits.utils.notifyApiError(error)
-          return null
-        }
-        if (this.selectedExtension?.id !== id) return null
-      }
+    confirmExtensionPermissions(permissions, addressHandlerOwner) {
       return new Promise(resolve => {
         this.selectedRelease = null
+        const draft = this.cloneEditableExtensionPermissions(permissions)
+        this.prepareAddressHandler(draft, addressHandlerOwner)
         const http = draft.find(permission => permission.id === 'http.request')
         // A manifest can request access, but only the admin can check the box.
         const requestsAnyHttps = http?.allow_any_https === true
