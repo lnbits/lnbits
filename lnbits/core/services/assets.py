@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import io
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
 from uuid import uuid4
@@ -49,11 +50,6 @@ ASSET_SECURITY_HEADERS = {
         "object-src 'none'; base-uri 'none'"
     ),
 }
-THUMBNAIL_FORMAT_MIME_TYPES = {
-    "jpg": "image/jpeg",
-    "jpeg": "image/jpeg",
-    "png": "image/png",
-}
 
 
 async def shutdown_asset_workers() -> None:
@@ -94,9 +90,13 @@ async def check_asset_quota(user_id: str, conn: Connection | None = None) -> Non
         )
 
 
-async def save_user_asset(asset: Asset, conn: Connection) -> None:
+async def save_user_asset(
+    asset: Asset, conn: Connection, *, before_insert: Callable[[], None] | None = None
+) -> None:
     # Other uploads can finish during decoding. Recheck under the insert lock.
     await check_asset_quota(asset.user_id, conn)
+    if before_insert:
+        before_insert()
     await create_asset(asset, conn)
 
 
@@ -148,9 +148,16 @@ def normalize_media_type(media_type: str) -> str:
     return media_type.split(";", 1)[0].strip().lower() or "application/octet-stream"
 
 
-def thumbnail_media_type() -> str:
-    thumbnail_format = (settings.lnbits_asset_thumbnail_format or "png").strip().lower()
-    return THUMBNAIL_FORMAT_MIME_TYPES.get(thumbnail_format, "application/octet-stream")
+def decode_asset_thumbnail(thumbnail_base64: str | None) -> tuple[bytes, str]:
+    try:
+        data = base64.b64decode(thumbnail_base64 or "", validate=True)
+    except ValueError:
+        data = b""
+    # Only inspect the stored signature. The configured format can change.
+    mime_type = filetype.guess_mime(data) if data else None
+    if not mime_type or mime_type not in PIL_IMAGE_FORMAT_MIME_TYPES.values():
+        return data, "application/octet-stream"
+    return data, mime_type
 
 
 def content_disposition(disposition: str, filename: str) -> str:

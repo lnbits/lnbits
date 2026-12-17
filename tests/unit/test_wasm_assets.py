@@ -1,9 +1,10 @@
 import asyncio
 import base64
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from pathlib import Path
 from runpy import run_path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -15,16 +16,19 @@ from lnbits.core.crud.assets import get_user_asset, get_user_assets_count
 from lnbits.core.crud.extensions import (
     create_installed_extension,
     delete_installed_extension,
+    get_wasm_invocation,
     update_installed_extension,
 )
-from lnbits.core.db import core_app_extra
+from lnbits.core.db import core_app_extra, db
 from lnbits.core.models.extensions import ExtensionPermission
 from lnbits.core.services import assets
+from lnbits.core.services import extensions as invocations
 from lnbits.core.services.assets import create_user_asset
 from lnbits.core.wasm_ext.api.host import ExtensionHostAPI
 from lnbits.core.wasm_ext.api.permissions import validate_wasm_extension_permissions
 from lnbits.core.wasm_ext.api.registry import extension_api_contract
 from lnbits.core.wasm_ext.api.runtime import ExtensionAPIHost
+from lnbits.core.wasm_ext.wasm import invoke
 from lnbits.core.wasm_ext.wasm.host import add_extension_host_imports
 from lnbits.db import DB_TYPE, SQLITE, Database
 from tests.helpers import get_png_bytes, make_installable_extension, make_upload_file
@@ -50,7 +54,8 @@ async def extensions(app, settings):
 
 
 @pytest.mark.anyio
-async def test_existing_asset_migration(tmp_path, settings):
+@pytest.mark.parametrize("stage", ["fresh", "column", "index"])
+async def test_existing_asset_migration(tmp_path, settings, stage):
     if DB_TYPE != SQLITE:
         pytest.skip("Temporary database is SQLite-only")
     settings.lnbits_data_folder = str(tmp_path)
@@ -66,9 +71,25 @@ async def test_existing_asset_migration(tmp_path, settings):
                    VALUES ('legacy','alice','image/png','photo',:size,:thumb,:data)""",
                 {"size": len(data), "thumb": thumbnail, "data": data},
             )
+            if stage != "fresh":
+                await conn.execute(
+                    "ALTER TABLE assets ADD COLUMN ext_id TEXT DEFAULT NULL"
+                )
+                await conn.execute(
+                    "UPDATE assets SET ext_id = 'gallery', is_public = true"
+                )
+            if stage == "index":
+                await conn.execute(
+                    "CREATE INDEX idx_assets_user_ext ON assets (user_id, ext_id)"
+                )
             await migrations.m060_add_asset_extension(conn)
+            await migrations.m060_add_asset_extension(conn)
+            columns = await conn.fetchall("PRAGMA index_info(idx_assets_user_ext)")
+            assert [col["name"] for col in columns] == ["user_id", "ext_id"]
             asset = await get_user_asset("alice", "legacy", conn)
-            assert asset and asset.ext_id is None and asset.data == data
+            assert asset and asset.user_id == "alice" and asset.data == data
+            assert asset.ext_id == (None if stage == "fresh" else "gallery")
+            assert asset.is_public == (stage != "fresh")
             assert asset.thumbnail_base64 == thumbnail
     finally:
         await database.engine.dispose()
@@ -102,6 +123,54 @@ async def test_image_lifecycle_and_pagination(extensions):
     assert changed["name"] == "item" and not changed["isPublic"]
     assert await host.invoke("assets.delete", lookup) == {"ok": True}
     assert not await get_user_asset(user, first["id"])
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "stored, expected",
+    [
+        ("PNG", "image/png"),
+        ("JPEG", "image/jpeg"),
+        (None, "application/octet-stream"),
+        ("", "application/octet-stream"),
+        ("invalid!", "application/octet-stream"),
+        ("YWJj", "application/octet-stream"),
+    ],
+)
+async def test_stored_thumbnail_type(extensions, client, settings, stored, expected):
+    user = uuid4().hex
+    host = _host(extensions[0], user)
+    settings.lnbits_asset_thumbnail_format = (
+        stored if stored in ("PNG", "JPEG") else "PNG"
+    )
+    item = await host.invoke("assets.upload", {**_image(), "isPublic": True})
+    lookup = {"id": item["id"]}
+    if stored in ("PNG", "JPEG"):
+        asset = await get_user_asset(user, item["id"])
+        assert asset and asset.thumbnail_base64
+        thumbnail = base64.b64decode(asset.thumbnail_base64)
+    else:
+        await db.execute(
+            "UPDATE assets SET thumbnail_base64 = :thumb WHERE id = :id",
+            {**lookup, "thumb": stored},
+        )
+        thumbnail = b"abc" if stored == "YWJj" else b""
+    settings.lnbits_asset_thumbnail_format = "PNG" if stored == "JPEG" else "JPEG"
+    path = f"/api/v1/assets/{item['id']}"
+    core = await client.get(path + "/thumbnail")
+    assert core.status_code == 200 and core.content == thumbnail
+    assert core.headers["content-type"] == expected
+    assert await host.invoke("assets.get_thumbnail", lookup) == {
+        "mimeType": expected,
+        "data": thumbnail,
+    }
+    original = await client.get(path + "/data")
+    assert original.headers["content-type"] == "image/png"
+    assert original.content == get_png_bytes()
+    assert await host.invoke("assets.get_data", lookup) == {
+        "mimeType": "image/png",
+        "data": original.content,
+    }
 
 
 @pytest.mark.anyio
@@ -191,6 +260,115 @@ async def test_private_context_and_live_permissions(extensions):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("interrupt", ["stop", "timeout"])
+async def test_interrupted_upload_does_not_save(
+    extensions, settings, mocker, interrupt
+):
+    ext = extensions[0]
+    user = uuid4().hex
+    settings.lnbits_max_assets_per_user = 1
+    settings.wasm_runtime_max_execution_ms = 1000 if interrupt == "timeout" else 0
+    registry = core_app_extra.wasm_extension_registry
+    registry.unregister(ext.id)
+    registry.register(SimpleNamespace(id=ext.id, exports=[]))
+    loop = asyncio.get_running_loop()
+    entered = asyncio.Event()
+    release = threading.Event()
+    validate = assets._validate_and_thumbnail
+
+    def blocked_decode(*args):
+        loop.call_soon_threadsafe(entered.set)
+        if not release.wait(6):
+            raise TimeoutError("Image worker was not released.")
+        return validate(*args)
+
+    def guest(_ext, _export, _payload, api, event_loop, _id, _limits):
+        upload = ExtensionAPIHost(api).invoke("assets.upload", _image())
+        future = asyncio.run_coroutine_threadsafe(upload, event_loop)
+        try:
+            return future.result(timeout=7)
+        except CancelledError:
+            return {"cancelled": True}
+
+    mocker.patch.object(assets, "_validate_and_thumbnail", blocked_decode)
+    mocker.patch.object(invoke, "_invoke_wasm_extension_export_sync", guest)
+    task = asyncio.create_task(
+        invoke.invoke_wasm_extension_export(
+            ext.id, "upload", user=SimpleNamespace(id=user)
+        )
+    )
+    try:
+        async with asyncio.timeout(5):
+            await entered.wait()
+            (active,) = invocations.get_current_wasm_invocations(ext.id)
+            if interrupt == "stop":
+                await invocations.stop_wasm_invocation(active.id)
+            assert await task == {"cancelled": True}
+            finished = await get_wasm_invocation(active.id)
+            assert finished and finished.status == (
+                "timeout" if interrupt == "timeout" else "stopped"
+            )
+    finally:
+        release.set()
+        await asyncio.gather(task, return_exceptions=True)
+    async with asyncio.timeout(5):
+        async with assets._image_workers, assets._image_workers:
+            assert await get_user_assets_count(user) == 0
+    assert await _host(ext, user).invoke("assets.upload", _image())
+
+
+@pytest.fixture
+async def running_host(extensions):
+    ext = extensions[0]
+    user = uuid4().hex
+    invocation = await invocations.start_wasm_invocation(
+        extension_id=ext.id, export_name="edit", user_id=user
+    )
+    try:
+        yield _host(ext, user, invocation_id=invocation.id)
+    finally:
+        status = "stopped" if invocation.stop_reason else "completed"
+        await invocations.finish_wasm_invocation(invocation.id, status=status)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("operation", ["upload", "update", "delete"])
+@pytest.mark.parametrize("state", ["stopped", "expired"])
+async def test_inactive_invocation_cannot_mutate(running_host, operation, state):
+    host = running_host
+    user = host.api.user_id
+    item = await host.invoke("assets.upload", _image())
+    request = {"id": item["id"]}
+    if operation == "update":
+        request.update(name="published.png", isPublic=True)
+    if state == "stopped":
+        await invocations.stop_wasm_invocation(host.api.invocation_id)
+    else:
+        host.api.storage.execution_deadline = 0
+    with pytest.raises(PermissionError if state == "stopped" else TimeoutError):
+        await host.invoke(
+            "assets." + operation, _image() if operation == "upload" else request
+        )
+    saved = await get_user_asset(user, item["id"])
+    assert saved and saved.name == item["name"] and not saved.is_public
+    assert await get_user_assets_count(user) == 1
+
+
+@pytest.mark.anyio
+async def test_upload_expires_during_final_quota_check(running_host, mocker):
+    check = assets.check_asset_quota
+
+    async def expire(user_id, conn):
+        await check(user_id, conn)
+        running_host.api.storage.execution_deadline = 0
+
+    mocker.patch.object(assets, "check_asset_quota", side_effect=expire)
+    with pytest.raises(TimeoutError):
+        await running_host.invoke("assets.upload", _image())
+    assert await get_user_assets_count(running_host.api.user_id) == 0
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("operation", ["upload", "update", "delete"])
 async def test_response_limit_prevents_mutation(extensions, operation):
     user = uuid4().hex
@@ -215,11 +393,10 @@ async def test_response_limit_prevents_mutation(extensions, operation):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("limit", [0, 512])
-async def test_mutations_within_response_limit(extensions, limit):
-    user = uuid4().hex
-    host = _host(
-        extensions[0], user, runtime_limits={"wasm_runtime_max_response_bytes": limit}
-    )
+async def test_mutations_within_response_limit(running_host, limit):
+    host = running_host
+    user = host.api.user_id
+    host.api.runtime_limits["wasm_runtime_max_response_bytes"] = limit
     item = await host.invoke("assets.upload", _image())
     lookup = {"id": item["id"]}
     updated = await host.invoke("assets.update", {**lookup, "isPublic": True})

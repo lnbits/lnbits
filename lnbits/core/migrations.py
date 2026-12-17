@@ -6,7 +6,7 @@ from loguru import logger
 from sqlalchemy.exc import OperationalError
 
 from lnbits import bolt11
-from lnbits.db import Connection
+from lnbits.db import SQLITE, Connection
 
 
 async def m000_create_migrations_table(db: Connection):
@@ -1084,5 +1084,17 @@ async def m059_add_admin_extension_access(db: Connection):
 
 
 async def m060_add_asset_extension(db: Connection):
-    await db.execute("ALTER TABLE assets ADD COLUMN ext_id TEXT DEFAULT NULL")
-    await db.execute("CREATE INDEX idx_assets_user_ext ON assets (user_id, ext_id)")
+    # Each DDL statement can commit before the migration version is recorded.
+    if db.type == SQLITE:
+        query = "SELECT name FROM pragma_table_info('assets') WHERE name = 'ext_id'"
+    else:
+        query = """
+            SELECT column_name FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'assets'
+            AND column_name = 'ext_id'
+        """
+    if await db.fetchone(query) is None:
+        await db.execute("ALTER TABLE assets ADD COLUMN ext_id TEXT DEFAULT NULL")
+    await db.execute("""
+        CREATE INDEX IF NOT EXISTS idx_assets_user_ext ON assets (user_id, ext_id)
+    """)

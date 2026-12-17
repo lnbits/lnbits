@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import base64
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+import time
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from typing import TYPE_CHECKING, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -21,10 +21,10 @@ from lnbits.core.db import core_app_extra, db
 from lnbits.core.models.assets import AssetInfo
 from lnbits.core.services.assets import (
     check_asset_quota,
+    decode_asset_thumbnail,
     prepare_user_asset,
     read_asset_upload,
     save_user_asset,
-    thumbnail_media_type,
 )
 from lnbits.db import Connection, Filters
 from lnbits.decorators import check_user_extension_access
@@ -184,12 +184,8 @@ class ExtensionAssetsAPI:
                 info = await get_public_asset_info(request.id, conn)
         if not info:
             raise KeyError("Asset not found.")
-        return self._checked_response(
-            AssetContent(
-                mime_type=thumbnail_media_type(),
-                data=base64.b64decode(info.thumbnail_base64 or ""),
-            )
-        )
+        data, mime_type = decode_asset_thumbnail(info.thumbnail_base64)
+        return self._checked_response(AssetContent(mime_type=mime_type, data=data))
 
     @extension_api_method(
         method_id="assets.upload",
@@ -206,8 +202,9 @@ class ExtensionAssetsAPI:
         limit = self.api.runtime_limits.get("wasm_runtime_max_request_bytes")
         if limit and len(request.data) > limit:
             raise ValueError("Image exceeds WASM request limit.")
-        await self._check_upload_quota(user_id)
-        return await self._save_upload(user_id, request)
+        with self._mutation():
+            await self._check_upload_quota(user_id)
+            return await self._save_upload(user_id, request)
 
     async def upload_file(self, file: UploadFile, is_public: bool) -> AssetMetadata:
         self.api.require_permission("assets")
@@ -233,16 +230,18 @@ class ExtensionAssetsAPI:
     )
     async def update(self, request: AssetChange) -> AssetMetadata:
         user_id = self._interactive_user()
-        async with self._access() as conn:
-            asset = await self._owned(request.id, conn)
-            if request.name is not None:
-                asset.name = request.name
-            if request.is_public is not None:
-                asset.is_public = request.is_public
-            response = self._checked_response(_metadata(asset))
-            await update_user_asset_info(
-                asset, user_id=user_id, ext_id=self.ext_id, conn=conn
-            )
+        with self._mutation():
+            async with self._access() as conn:
+                asset = await self._owned(request.id, conn)
+                if request.name is not None:
+                    asset.name = request.name
+                if request.is_public is not None:
+                    asset.is_public = request.is_public
+                response = self._checked_response(_metadata(asset))
+                self._check_write()
+                await update_user_asset_info(
+                    asset, user_id=user_id, ext_id=self.ext_id, conn=conn
+                )
         return response
 
     @extension_api_method(
@@ -257,13 +256,34 @@ class ExtensionAssetsAPI:
     )
     async def delete(self, request: AssetLookup) -> AssetDeleted:
         user_id = self._interactive_user()
-        async with self._access() as conn:
-            response = self._checked_response(AssetDeleted())
-            if not await delete_user_asset(
-                user_id, request.id, conn, ext_id=self.ext_id
-            ):
-                raise KeyError("Asset not found.")
+        with self._mutation():
+            async with self._access() as conn:
+                response = self._checked_response(AssetDeleted())
+                self._check_write()
+                if not await delete_user_asset(
+                    user_id, request.id, conn, ext_id=self.ext_id
+                ):
+                    raise KeyError("Asset not found.")
         return response
+
+    @contextmanager
+    def _mutation(self) -> Iterator[None]:
+        from lnbits.core.services.extensions import cancellable_wasm_host_call
+
+        with cancellable_wasm_host_call(self.api.invocation_id):
+            self._check_write()
+            yield
+
+    def _check_write(self) -> None:
+        if not self.api.invocation_id:
+            return
+        from lnbits.core.services.extensions import wasm_invocation_stop_requested
+
+        if wasm_invocation_stop_requested(self.api.invocation_id):
+            raise PermissionError("WASM invocation has stopped.")
+        deadline = self.api.storage.execution_deadline
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError("WASM execution time limit exceeded.")
 
     async def _check_upload_quota(self, user_id: str) -> None:
         async with self._access() as conn:
@@ -280,7 +300,7 @@ class ExtensionAssetsAPI:
         )
         async with self._access() as conn:
             response = self._checked_response(_metadata(asset))
-            await save_user_asset(asset, conn)
+            await save_user_asset(asset, conn, before_insert=self._check_write)
         return response
 
     def _checked_response(self, response: _Response) -> _Response:

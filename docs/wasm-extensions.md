@@ -227,12 +227,17 @@ identifies the namespace, not a publisher. Old page sessions do not transfer.
   verification and `lnbits_asset_thumbnail_*` settings apply unchanged. Use
   a matching image MIME type, for example `image/png`. A successful upload can
   have no thumbnail. In that case the thumbnail response has zero bytes.
+  The response identifies PNG and JPEG thumbnails from their stored bytes,
+  even after a format change. Missing or unknown formats use
+  `application/octet-stream`.
 - Native calls consume host and storage calls and are unavailable inside
   storage transactions. Guest uploads and returned images also respect the
   configured WASM request and response byte limits. The host checks the size
-  of an upload, update or delete reply before changing the database. Use the
-  bridge for local files up to the core limit, including files larger than
-  the invocation limit.
+  of an upload, update or delete reply before changing the database. Stopping
+  an invocation or reaching its deadline prevents pending writes. An image
+  already being processed can finish decoding. Cancellation cannot undo
+  committed writes. Use the bridge for local files up to the core limit,
+  including files larger than the invocation limit.
 
 #### WIT and Rust
 
