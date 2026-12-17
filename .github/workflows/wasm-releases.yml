@@ -43,7 +43,7 @@ jobs:
           python-version: "3.12"
           node-version: "24.x"
           npm: true
-      - run: npm exec playwright install --with-deps chromium
+      - run: npm exec -- playwright install --with-deps chromium
 
       - name: Check out the tests shipped with the release
         uses: actions/checkout@v4
