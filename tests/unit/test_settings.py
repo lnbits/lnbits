@@ -420,6 +420,34 @@ def test_explicit_lightning_address_handler_survives_reregistration(
     assert settings.find_extension_redirect(path, []) is None
 
 
+@pytest.mark.parametrize("order", [("a", "b"), ("b", "a")])
+def test_lightning_address_defaults_respect_host_filters(settings, order):
+    path = "/.well-known/lnurlp/alice"
+    routes = {
+        code: [{**lnurlp_redirect_path, "header_filters": {"host": f"{code}.example"}}]
+        for code in order
+    }
+    for code in order:
+        settings.activate_extension_paths(code, routes[code])
+
+    def resolve(host):
+        return settings.find_extension_redirect(path, [(b"host", host)])
+
+    assert resolve(b"a.example").ext_id == "a"
+    assert resolve(b"b.example").ext_id == "b"
+    assert resolve(b"other.example") is None
+    settings.lnbits_ln_address_extension = "a"
+    assert resolve(b"b.example") is None
+    settings.deactivate_extension_paths("a")
+    assert resolve(b"a.example") is None
+    assert resolve(b"b.example") is None
+    settings.lnbits_ln_address_extension = ""
+    assert resolve(b"b.example").ext_id == "b"
+    settings.activate_extension_paths("a", routes["a"])
+    assert resolve(b"a.example").ext_id == "a"
+    assert resolve(b"b.example").ext_id == "b"
+
+
 def test_lightning_address_handlers_do_not_fall_through(
     settings: Settings, lnurlp_with_headers: RedirectPath, lnurlp: RedirectPath
 ):

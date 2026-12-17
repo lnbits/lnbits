@@ -556,7 +556,8 @@ async def install_address_handler(tmp_path, settings, mocker, monkeypatch):
 
     yield install
     for ext_id in installed:
-        await uninstall_extension(ext_id)
+        if await get_installed_extension(ext_id):
+            await uninstall_extension(ext_id)
 
 
 @pytest.mark.anyio
@@ -659,6 +660,15 @@ async def test_lightning_address_extension_selection(
         info = (await http_client.get(url, headers=headers)).json()
         assert info["lnbits_ln_address_extension"] == second
         assert second not in info["ln_address_extensions"]
+        assert (await select("")).status_code == 200
+        assert settings.find_extension_redirect(path, []).ext_id == python_ext.id
+
+        await api_activate_extension(second)
+        assert settings.find_extension_redirect(path, []).ext_id == python_ext.id
+        assert (await select(second)).status_code == 200
+        assert settings.find_extension_redirect(path, []).ext_id == second
+        await api_uninstall_extension(second)
+        assert settings.find_extension_redirect(path, []) is None
         assert (await select("")).status_code == 200
         assert settings.find_extension_redirect(path, []).ext_id == python_ext.id
     finally:

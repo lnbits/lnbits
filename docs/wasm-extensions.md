@@ -649,9 +649,11 @@ extension under **Lightning Address Extension** and save. This applies to the
 next request. Only select a trusted extension, since it can redirect incoming
 payments for the whole domain, including built-in addresses in extension-first mode.
 
-By default, LNbits uses the sole Python handler and rejects conflicting Python
-handlers. WASM handlers require explicit selection. If you clear the selection
-while multiple Python handlers are active, none is chosen automatically.
+By default, LNbits uses Python redirects and respects their header filters.
+For example, two extensions can handle different hosts. WASM handlers require
+explicit selection. LNbits rejects new conflicting Python handlers by default.
+If you clear a selection while conflicting handlers are active, neither handles
+those addresses, even after a restart. Both extensions remain available.
 If the selected extension is unavailable, the resolution mode determines
 whether Core can answer. LNbits never switches to another extension
 automatically while a selection is set.

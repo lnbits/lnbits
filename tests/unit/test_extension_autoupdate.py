@@ -328,6 +328,38 @@ async def test_periodic_autoupdate_reloads_only_active_python_extensions(
 
 
 @pytest.mark.anyio
+async def test_periodic_update_does_not_transfer_lightning_addresses(
+    update_context, settings, mocker
+):
+    ctx = update_context
+    ctx.ext.active = True
+    path = "/.well-known/lnurlp/alice"
+    routes = [{"from_path": "/.well-known/lnurlp", "redirect_to_path": "/pay"}]
+    settings.lnbits_ln_address_extension = ctx.ext.id
+    settings.activate_extension_paths(ctx.ext.id, routes)
+    settings.activate_extension_paths("other", routes)
+    settings.lnbits_ln_address_extension = ""
+    during_update = []
+    ctx.stop.side_effect = lambda _: during_update.append(
+        settings.find_extension_redirect(path, [])
+    )
+    mocker.patch.object(
+        services.core_app_extra,
+        "register_new_ext_routes",
+        side_effect=lambda ext: settings.activate_extension_paths(ext.code, routes),
+    )
+    mocker.patch.object(services, "start_extension_background_work")
+
+    await services.auto_update_extensions(reload_active=True)
+
+    assert during_update == [None]
+    assert ctx.ext.id not in settings.lnbits_deactivated_extensions
+    assert settings.find_extension_redirect(path, []) is None
+    settings.lnbits_ln_address_extension = ctx.ext.id
+    assert settings.find_extension_redirect(path, []).ext_id == ctx.ext.id
+
+
+@pytest.mark.anyio
 async def test_periodic_autoupdate_reloads_wasm_routes_and_schedules(
     update_context, mocker
 ):

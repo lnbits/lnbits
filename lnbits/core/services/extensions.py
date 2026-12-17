@@ -750,10 +750,10 @@ async def activate_extension(ext: Extension):
     await start_extension_background_work(ext.code)
 
 
-async def deactivate_extension(ext_id: str):
+async def deactivate_extension(ext_id: str, *, updating: bool = False):
     if is_wasm_extension_id(ext_id):
         await stop_wasm_extension_invocations(ext_id, reason="Extension deactivated.")
-    settings.deactivate_extension_paths(ext_id)
+    settings.deactivate_extension_paths(ext_id, updating=updating)
     await update_installed_extension_state(ext_id=ext_id, active=False)
     await stop_extension_background_work(ext_id)
 
@@ -965,7 +965,7 @@ async def _install_extension_update(
     reload_active: bool,
 ) -> Extension:
     if reload_active and updated.active:
-        await deactivate_extension(updated.id)
+        await deactivate_extension(updated.id, updating=True)
     # Migrations must import the updated code before activation reloads routes.
     clear_extension_module_cache(updated.module_name)
     return await install_extension(

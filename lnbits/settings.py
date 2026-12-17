@@ -159,14 +159,14 @@ class RedirectPath(BaseModel):
         return self.from_path in ["/.well-known/lnurlp"]
 
     def in_conflict(
-        self, other: RedirectPath, *, ln_address_selected: bool = False
+        self, other: RedirectPath, *, allow_shared_lnurlp: bool = False
     ) -> bool:
         if self.ext_id == other.ext_id:
             return False
         if (
             self.is_duplicate_well_known()
             and other.is_duplicate_well_known()
-            and (ln_address_selected or self.is_wasm or other.is_wasm)
+            and (allow_shared_lnurlp or self.is_wasm or other.is_wasm)
         ):
             return False
         return self.redirect_matches(
@@ -174,10 +174,10 @@ class RedirectPath(BaseModel):
         ) or other.redirect_matches(self.from_path, list(self.header_filters.items()))
 
     def find_in_conflict(
-        self, others: list[RedirectPath], *, ln_address_selected: bool = False
+        self, others: list[RedirectPath], *, allow_shared_lnurlp: bool = False
     ) -> RedirectPath | None:
         for other in others:
-            if self.in_conflict(other, ln_address_selected=ln_address_selected):
+            if self.in_conflict(other, allow_shared_lnurlp=allow_shared_lnurlp):
                 return other
         return None
 
@@ -257,10 +257,16 @@ class InstalledExtensionsSettings(LNbitsSettings):
             if not redirect.redirect_matches(path, headers):
                 continue
             if redirect.is_duplicate_well_known():
-                if selected == "":
-                    selected = self._default_ln_address_extension()
-                if redirect.ext_id != selected:
+                if redirect.ext_id in self.lnbits_deactivated_extensions:
                     continue
+                if selected and redirect.ext_id != selected:
+                    continue
+                if not selected and redirect.is_wasm:
+                    continue
+                if not selected and redirect.find_in_conflict(
+                    self.lnbits_extensions_redirects
+                ):
+                    return None
             return redirect
         return None
 
@@ -268,35 +274,39 @@ class InstalledExtensionsSettings(LNbitsSettings):
         self,
         ext_id: str,
         ext_redirects: list[dict] | None = None,
+        *,
+        restoring: bool = False,
     ):
         if ext_redirects is not None:
-            self._activate_extension_redirects(ext_id, ext_redirects)
+            self._activate_extension_redirects(ext_id, ext_redirects, restoring)
 
         self.lnbits_deactivated_extensions.discard(ext_id)
         self.lnbits_installed_extensions_ids.add(ext_id)
 
-    def deactivate_extension_paths(self, ext_id: str):
+    def deactivate_extension_paths(self, ext_id: str, *, updating: bool = False):
         self.lnbits_deactivated_extensions.add(ext_id)
-        self._remove_extension_redirects(ext_id)
+        self._remove_extension_redirects(ext_id, updating=updating)
 
-    def _default_ln_address_extension(self) -> str | None:
-        # Clearing an explicit selection can leave multiple Python handlers active.
-        handlers = {
-            r.ext_id
-            for r in self.lnbits_extensions_redirects
-            if r.is_duplicate_well_known() and not r.is_wasm
-        }
-        return handlers.pop() if len(handlers) == 1 else None
-
-    def _activate_extension_redirects(self, ext_id: str, ext_redirects: list[dict]):
+    def _activate_extension_redirects(
+        self, ext_id: str, ext_redirects: list[dict], restoring: bool
+    ):
         ext_redirect_paths = [
             RedirectPath(**{"ext_id": ext_id, **er}) for er in ext_redirects
         ]
-        selected = bool(getattr(self, "lnbits_ln_address_extension", ""))
+        # A restart or reload must restore previously active handlers even if
+        # the administrator has since cleared the selection.
+        allow_overlap = (
+            restoring
+            or bool(getattr(self, "lnbits_ln_address_extension", ""))
+            or any(
+                r.ext_id == ext_id and r.is_duplicate_well_known()
+                for r in self.lnbits_extensions_redirects
+            )
+        )
         existing_redirects = {
             r.ext_id
             for r in self.lnbits_extensions_redirects
-            if r.find_in_conflict(ext_redirect_paths, ln_address_selected=selected)
+            if r.find_in_conflict(ext_redirect_paths, allow_shared_lnurlp=allow_overlap)
         }
 
         if len(existing_redirects) != 0:
@@ -308,9 +318,12 @@ class InstalledExtensionsSettings(LNbitsSettings):
         self._remove_extension_redirects(ext_id)
         self.lnbits_extensions_redirects += ext_redirect_paths
 
-    def _remove_extension_redirects(self, ext_id: str):
+    def _remove_extension_redirects(self, ext_id: str, *, updating: bool = False):
+        # An update pauses dispatch, but must not make another handler the default.
         self.lnbits_extensions_redirects = [
-            er for er in self.lnbits_extensions_redirects if er.ext_id != ext_id
+            er
+            for er in self.lnbits_extensions_redirects
+            if er.ext_id != ext_id or (updating and er.is_duplicate_well_known())
         ]
 
 
