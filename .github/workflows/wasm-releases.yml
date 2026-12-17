@@ -3,15 +3,12 @@ name: WASM release compatibility
 on:
   workflow_call:
   workflow_dispatch:
-  schedule:
-    - cron: "23 2 * * *"
 
 permissions:
   contents: read
 
 jobs:
   releases:
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.registry.outputs.matrix }}
@@ -101,7 +98,6 @@ jobs:
 
   shared:
     name: All releases on one FakeWallet instance
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
