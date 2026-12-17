@@ -247,64 +247,6 @@ test('installing a manifest requesting any HTTPS starts unchecked every time', a
   }
 })
 
-test('Lightning addresses require an explicit, available grant', async () => {
-  const {page, requests} = manager()
-  page.selectedExtension = {id: 'demo'}
-  const id = 'lnurl.address_handler'
-  for (const owner of [null, 'demo', 'other']) {
-    const approval = page.resolveExtensionPermissionGrant({
-      extension_type: 'wasm',
-      permissions: [{id, enabled: true}],
-      address_handler_owner: owner
-    })
-    assert.equal(requests.length, 0)
-    const permission = page.permissionGrant.permissions[0]
-    assert.equal(permission.enabled, owner === 'demo')
-    assert.equal(permission.blockedBy, owner === 'other' ? owner : null)
-    permission.enabled = true
-    page.grantExtensionPermissions()
-    assert.deepEqual(
-      Array.from(await approval, p => p.id),
-      owner === 'other' ? [] : [id]
-    )
-  }
-})
-
-test('an installed handler can be enabled and revoked without reinstalling', async () => {
-  const {page, requests, open} = manager()
-  await open('demo')
-  requests.at(-1).resolve({
-    data: {
-      extension_permissions: [],
-      requests_address_handler: true,
-      address_handler_owner: null
-    }
-  })
-  await nextTurn()
-  assert.equal(requests.length, 1)
-  for (const enabled of [true, false]) {
-    const editor = page.managedExtensionPermissions
-    assert.equal(editor.extensionPermissions[0].enabled, !enabled)
-    editor.extensionPermissions[0].enabled = enabled
-    const saving = page.saveManagedExtensionPermissions()
-    const put = requests.at(-1)
-    assert.equal(put.method, 'PUT')
-    assert.deepEqual(
-      Array.from(put.body.permissions, p => p.id),
-      enabled ? ['lnurl.address_handler'] : []
-    )
-    put.resolve({
-      data: {
-        extension_permissions: put.body.permissions,
-        requests_address_handler: true,
-        address_handler_owner: enabled ? 'demo' : null
-      }
-    })
-    await saving
-    assert.equal(editor.extensionPermissions[0].enabled, enabled)
-  }
-})
-
 function response(host) {
   return {
     data: {

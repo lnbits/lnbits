@@ -6,7 +6,7 @@ import os
 import re
 import shutil
 import zipfile
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path, PurePosixPath
@@ -126,17 +126,12 @@ class ExtensionPermission(BaseModel):
         return value
 
     @staticmethod
-    def list_from_config(
-        config_json: Mapping[str, Any], *, exclude_ids: Collection[str] = ()
-    ) -> list[ExtensionPermission]:
-        permissions = []
-        for item in config_json.get("permissions") or []:
-            if not isinstance(item, dict) or not item.get("id"):
-                continue
-            permission = ExtensionPermission.model_validate(item)
-            if permission.id not in exclude_ids:
-                permissions.append(permission)
-        return permissions
+    def list_from_config(config_json: Mapping[str, Any]) -> list[ExtensionPermission]:
+        return [
+            ExtensionPermission.model_validate(permission)
+            for permission in config_json.get("permissions") or []
+            if isinstance(permission, dict) and permission.get("id")
+        ]
 
 
 class ExtensionConfig(BaseModel):
@@ -257,8 +252,6 @@ class ExtensionPermissionCheckResponse(BaseModel):
 
 class ExtensionPermissionsResponse(BaseModel):
     extension_permissions: list[ExtensionPermission] = Field(default_factory=list)
-    requests_address_handler: bool = False
-    address_handler_owner: str | None = None
     user_permissions: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
 
 
@@ -419,9 +412,6 @@ class ExtensionRelease(BaseModel):
     extension_type: str | None = None
     manifest_type: ExtensionManifestType | None = Field(default=None, exclude=True)
     permissions: list[ExtensionPermission] = []
-    address_handler_owner: str | None = Field(
-        default=None, exclude_if=lambda v: v is None
-    )
     admin_only: StrictBool = False
 
     paid_features: str | None = None
@@ -1058,10 +1048,7 @@ class InstallableExtension(BaseModel):
                     version=version,
                     short_description=config_json.get("short_description"),
                     icon=config_json.get("tile"),
-                    # Handling domain payments always requires an explicit admin grant.
-                    permissions=ExtensionPermission.list_from_config(
-                        config_json, exclude_ids=["lnurl.address_handler"]
-                    ),
+                    permissions=ExtensionPermission.list_from_config(config_json),
                     meta=ExtensionMeta(
                         installed_release=ExtensionRelease(
                             name=ext_id,

@@ -181,13 +181,11 @@ def test_wasm_extension_config_accepts_supported_optional_sections():
         {"path": "/well-known"},
         {"path": "/{other}/{username}"},
         {"path": "/../pay/{username}"},
-        {"lightning_address_handler": False},
         {"lightning_address_handler": "true"},
     ],
 )
 def test_wasm_lightning_address_requires_one_public_handler(overrides):
     config = _wasm_config("demoext")
-    config["permissions"] = [{"id": "lnurl.address_handler"}]
     config["wasm"]["exports"] = [{"name": "address", "visibility": "public"}]
     route = {
         "auth": "public",

@@ -311,6 +311,7 @@ window.PageAdmin = {
       const data = _.omit(this.formData, [
         'is_super_user',
         'lnbits_allowed_funding_sources',
+        'ln_address_extensions',
         'touch'
       ])
       this.isSaving = true

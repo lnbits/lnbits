@@ -35,21 +35,6 @@
               ></q-badge>
             </div>
           </div>
-          <q-item-label
-            v-if="permission.owner"
-            caption
-            v-text="
-              $t('extension_permission_lnurl_taken', {name: permission.owner})
-            "
-          ></q-item-label>
-        </q-item-section>
-        <q-item-section v-if="permission.handler" side>
-          <q-toggle
-            v-model="permission.handler.enabled"
-            :disable="!!permission.owner"
-            :aria-label="permission.label"
-            @click.stop
-          ></q-toggle>
         </q-item-section>
       </template>
 

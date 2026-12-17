@@ -6,7 +6,6 @@ from time import perf_counter
 from fastapi import FastAPI
 from loguru import logger
 
-from lnbits.core.crud.extensions import get_installed_extension
 from lnbits.core.db import core_app_extra
 from lnbits.core.services.extensions import get_wasm_runtime_limits_for_extension
 from lnbits.core.services.scheduler import scheduler
@@ -28,12 +27,6 @@ async def register_wasm_extension(app: FastAPI, ext_id: str) -> WasmExtension:
     loaded = load_wasm_extension(ext_id)
     limits = await get_wasm_runtime_limits_for_extension(ext_id)
     await asyncio.to_thread(warm_wasm_extension, loaded, limits)
-    redirects = []
-    if loaded.config.requests_address_handler:
-        # An admin may have revoked the grant while the module was compiling.
-        installed = await get_installed_extension(ext_id)
-        if installed:
-            redirects = loaded.config.redirects(installed.permissions)
     core_app_extra.wasm_extension_registry.require_available(loaded)
     module_size = _format_wasm_extension_size(loaded.module_path.stat().st_size)
     mount_wasm_extension_static(app, loaded)
@@ -43,7 +36,7 @@ async def register_wasm_extension(app: FastAPI, ext_id: str) -> WasmExtension:
     core_app_extra.wasm_extension_registry.register(loaded)
     register_wasm_schedule_handlers(loaded)
 
-    settings.activate_extension_paths(ext_id, redirects)
+    settings.activate_extension_paths(ext_id, loaded.config.redirects())
     load_seconds = perf_counter() - load_started_at
     logger.info(
         f"Loaded WASM extension '{loaded.id}' "

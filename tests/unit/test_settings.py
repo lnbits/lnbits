@@ -117,7 +117,7 @@ lnurlp_redirect_path_with_headers: dict[str, Any] = {
 }
 
 lnaddress_redirect_path: dict[str, Any] = {
-    "from_path": "/.well-known/lnurlp",
+    "from_path": "/.well-known/lnurlp/alice",
     "redirect_to_path": "/api/v1/well-known",
 }
 
@@ -229,6 +229,7 @@ def test_redirect_path_find_no_conflict(
 def test_redirect_path_in_conflict_with_headers(
     lnurlp: RedirectPath, lnurlp_with_headers: RedirectPath
 ):
+    lnurlp.from_path = lnurlp_with_headers.from_path = "/.well-known/other"
     assert lnurlp.in_conflict(lnurlp_with_headers)
     assert lnurlp_with_headers.in_conflict(lnurlp)
 
@@ -406,6 +407,16 @@ def test_installed_extensions_settings_activate_and_deactivate_paths():
     assert installed.find_extension_redirect("/.well-known/lnurlp", []) is None
 
 
+def test_lightning_address_handlers_do_not_fall_through(
+    settings: Settings, lnurlp_with_headers: RedirectPath, lnurlp: RedirectPath
+):
+    settings.lnbits_extensions_redirects = [lnurlp_with_headers, lnurlp]
+    path = "/.well-known/lnurlp/alice"
+    assert settings.find_extension_redirect(path, []) is None
+    settings.lnbits_ln_address_extension = lnurlp.ext_id
+    assert settings.find_extension_redirect(path, []) == lnurlp
+
+
 def test_public_settings_include_burger_menu_background(settings: Settings):
     settings.lnbits_default_burger_menu_background = False
     settings.lnbits_blockexplorer_public_api = True
@@ -423,7 +434,7 @@ def test_installed_extensions_settings_detects_conflicting_redirects():
         lnbits_extensions_redirects=[
             RedirectPath(
                 ext_id="ext_a",
-                from_path="/.well-known/lnurlp",
+                from_path="/.well-known/other",
                 redirect_to_path="/api/v1/well-known",
             )
         ]
@@ -434,7 +445,7 @@ def test_installed_extensions_settings_detects_conflicting_redirects():
             "ext_b",
             ext_redirects=[
                 {
-                    "from_path": "/.well-known/lnurlp",
+                    "from_path": "/.well-known/other",
                     "redirect_to_path": "/api/v1/well-known",
                 }
             ],

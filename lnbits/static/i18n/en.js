@@ -726,11 +726,6 @@ window.localisation.en = {
   extension_permission_risk_low: 'Low risk',
   extension_permission_risk_medium: 'Medium risk',
   extension_permission_risk_high: 'High risk',
-  extension_permission_lnurl_address_handler:
-    'Handle Lightning addresses for this domain',
-  extension_permission_warning_lnurl_address_handler:
-    'Can redirect incoming payments, including payments to built-in wallet addresses in extension-first mode.',
-  extension_permission_lnurl_taken: 'Already assigned to {name}.',
   extension_permission_warning_wallet_pay_invoice:
     'Can spend funds from wallets available to your account.',
   extension_permission_warning_wallet_pay_invoice_background:
@@ -1167,10 +1162,15 @@ window.localisation.en = {
   enable_lightning_address: 'Enable Lightning Addresses',
   ln_address_mode: 'Lightning Address Resolution Mode',
   ln_address_core_first: 'Resolve from LNbits Core first',
-  ln_address_extension_first: 'Resolve from Pay Links extension first',
-  ln_address_extension_only: 'Resolve from Pay Links extension only',
+  ln_address_extension_first: 'Resolve from extension first',
+  ln_address_extension_only: 'Resolve from extension only',
   ln_address_mode_hint:
-    'Choose how LNbits should resolve Lightning Addresses. Using both LNbits Core and the Pay Links extension will have a small impact on performance.',
+    'Choose the order in which LNbits checks Core and the selected extension.',
+  ln_address_extension: 'Lightning Address Extension',
+  ln_address_default: 'Default (Python extension, if available)',
+  ln_address_extension_unavailable: '{id} (unavailable)',
+  ln_address_extension_hint:
+    'Only select a trusted extension. It can redirect incoming payments for this domain.',
   enable_lightning_address_for_all_wallets:
     'Enable Lightning Addresses for all LNbits wallets',
   allow_users_specify_lightning_addresses:

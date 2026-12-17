@@ -61,7 +61,6 @@ from lnbits.core.models.users import Account, AccountId
 from lnbits.core.services import check_transaction_status, create_invoice
 from lnbits.core.services.extensions import (
     activate_extension,
-    check_address_handler_grant,
     deactivate_extension,
     get_current_wasm_invocations,
     get_valid_extension,
@@ -69,7 +68,6 @@ from lnbits.core.services.extensions import (
     get_wasm_invocation_history,
     get_wasm_invocation_summary,
     install_extension,
-    lightning_address_handler,
     resolve_wasm_runtime_limits,
     stop_wasm_invocation,
     uninstall_extension,
@@ -83,7 +81,6 @@ from lnbits.core.wasm_ext.api.permissions import (
     validate_wasm_extension_permissions,
 )
 from lnbits.core.wasm_ext.wasm.component import WasmCompilationError
-from lnbits.core.wasm_ext.wasm.loader import load_wasm_extension_config
 from lnbits.db import Page
 from lnbits.decorators import (
     check_account_exists,
@@ -581,21 +578,13 @@ async def api_get_extension_permissions(
     ext_id: str,
     account_id: AccountId = Depends(check_account_id_exists),
 ) -> ExtensionPermissionsResponse:
-    installed_ext = await _require_active_wasm_extension(
-        ext_id, allow_inactive=account_id.is_admin_id
-    )
+    installed_ext = await _require_active_wasm_extension(ext_id)
     extension_permissions = validate_extension_permissions(
         installed_ext.id, installed_ext.permissions, strict=False
     )
-    config = load_wasm_extension_config(ext_id) if account_id.is_admin_id else None
-    requests_handler = bool(config and config.requests_address_handler)
     user_ext = await get_user_extension(account_id.id, ext_id)
     return ExtensionPermissionsResponse(
         extension_permissions=extension_permissions,
-        requests_address_handler=requests_handler,
-        address_handler_owner=(
-            await lightning_address_handler() if requests_handler else None
-        ),
         user_permissions=_safe_user_extension_permissions(
             user_ext.permissions if user_ext else {}
         ),
@@ -612,26 +601,20 @@ async def api_update_extension_permissions(
         raise HTTPException(
             HTTPStatus.NOT_FOUND, f"Extension '{ext_id}' is not installed."
         )
+    if not installed_ext.is_wasm:
+        raise HTTPException(
+            HTTPStatus.BAD_REQUEST, f"Extension '{ext_id}' is not a WASM extension."
+        )
+
     try:
-        extension_config = load_wasm_extension_config(ext_id)
-        if not extension_config:
-            raise ValueError(f"Extension '{ext_id}' is not a WASM extension.")
+        extension_config = _load_installed_extension_config(installed_ext)
         installed_ext.permissions = validate_wasm_extension_permissions(
             installed_ext,
             data.permissions,
             extension_config,
             allow_admin_policy_overrides=True,
         )
-        async with check_address_handler_grant(installed_ext):
-            await update_installed_extension(installed_ext)
-            if (
-                extension_config.requests_address_handler
-                and installed_ext.active
-                and not settings.lnbits_extensions_deactivate_all
-            ):
-                settings.set_extension_redirects(
-                    ext_id, extension_config.redirects(installed_ext.permissions)
-                )
+        await update_installed_extension(installed_ext)
         if not any(p.id == "websocket.listen" for p in installed_ext.permissions):
             await inbound_websockets.stop(ext_id)
         if not any(p.id == "websocket.connect" for p in installed_ext.permissions):
@@ -643,15 +626,9 @@ async def api_update_extension_permissions(
         ) from exc
 
     return ExtensionPermissionsResponse(
-        requests_address_handler=extension_config.requests_address_handler,
-        address_handler_owner=(
-            await lightning_address_handler()
-            if extension_config.requests_address_handler
-            else None
-        ),
         extension_permissions=validate_extension_permissions(
             installed_ext.id, installed_ext.permissions, strict=False
-        ),
+        )
     )
 
 
@@ -818,15 +795,7 @@ async def get_extension_releases(ext_id: str) -> list[ExtensionRelease]:
         extension_releases: list[ExtensionRelease] = (
             await InstallableExtension.get_extension_releases(ext_id)
         )
-        # GitHub releases load their requested permissions later in the dialog.
-        needs_owner = any(
-            r.is_github_release
-            or any(p.id == "lnurl.address_handler" for p in r.permissions)
-            for r in extension_releases
-        )
-        owner = await lightning_address_handler() if needs_owner else None
         for release in extension_releases:
-            release.address_handler_owner = owner
             release.permissions = validate_extension_permissions(
                 ext_id, release.permissions
             )
@@ -1175,6 +1144,21 @@ async def create_extension_review(
         return ExtensionReviewPaymentRequest(**payment_request)
 
 
+def _load_installed_extension_config(extension: InstallableExtension) -> dict:
+    ext_dir = extension.wasm_ext_dir if extension.is_wasm else extension.ext_dir
+    config_path = ext_dir / "config.json"
+    if not config_path.is_file():
+        raise ValueError(f"Extension '{extension.id}' config file is missing.")
+    try:
+        with open(config_path, encoding="utf-8") as config_file:
+            config = json.load(config_file)
+    except Exception as exc:
+        raise ValueError(f"Cannot read extension config for '{extension.id}'.") from exc
+    if not isinstance(config, dict):
+        raise ValueError(f"Extension '{extension.id}' config file is invalid.")
+    return config
+
+
 def _extension_access_grant(
     ext_id: str, user: ExtensionAccessUser
 ) -> ExtensionAccessGrant:
@@ -1205,11 +1189,9 @@ def _check_extension_user_access(
         )
 
 
-async def _require_active_wasm_extension(
-    ext_id: str, *, allow_inactive: bool = False
-) -> InstallableExtension:
+async def _require_active_wasm_extension(ext_id: str) -> InstallableExtension:
     installed_ext = await get_installed_extension(ext_id)
-    if not installed_ext or not (allow_inactive or installed_ext.active):
+    if not installed_ext or not installed_ext.active:
         raise HTTPException(
             HTTPStatus.NOT_FOUND, f"Extension '{ext_id}' is not active."
         )

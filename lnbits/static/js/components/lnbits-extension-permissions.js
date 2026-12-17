@@ -80,12 +80,6 @@
     if (permission.id.startsWith('messaging.')) {
       return highRisk(translateFn, 'extension_permission_warning_messaging')
     }
-    if (permission.id === 'lnurl.address_handler') {
-      return highRisk(
-        translateFn,
-        'extension_permission_warning_lnurl_address_handler'
-      )
-    }
     if (permission.id === 'wallet.create_and_spend') {
       return highRisk(
         translateFn,
@@ -176,7 +170,6 @@
 
   function permissionOrderIndex(permissionId) {
     const order = [
-      'lnurl.address_handler',
       'wallet.pay_invoice',
       'wallet.pay_invoice_background',
       'wallet.create_and_spend',
@@ -378,15 +371,6 @@
         key: group.table,
         label: group.table
       }))
-    }
-    if (
-      permission.id === 'lnurl.address_handler' &&
-      permission.enabled !== undefined
-    ) {
-      item.handler = permission
-      if (permission.blockedBy) {
-        item.owner = extensionDisplayName(extensions, permission.blockedBy)
-      }
     }
 
     if (permission.id === 'extension.api.request') {

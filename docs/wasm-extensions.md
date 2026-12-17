@@ -618,12 +618,11 @@ Sources: [API routing](../lnbits/core/wasm_ext/routes/api.py),
 
 ### Lightning addresses
 
-Request `lnurl.address_handler` and mark one public GET route ending in
+Mark one public GET route ending in
 `/{username}`. Declare both exports as public in `wasm.exports`.
 
 ```json
 {
-  "permissions": [{"id": "lnurl.address_handler"}],
   "api_routes": [
     {
       "method": "GET",
@@ -643,11 +642,15 @@ Request `lnurl.address_handler` and mark one public GET route ending in
 }
 ```
 
-An admin must enable the toggle during installation or in **Extension Permissions**.
-It starts off for new installs. Multiple extensions can be installed together.
-Revoke the previous WASM grant (even if inactive) or deactivate the Python handler
-before switching. The grant can redirect incoming payments for the whole domain,
-including built-in addresses in extension-first mode.
+In **Admin Settings → Payments → Lightning Addresses**, select the active
+extension under **Lightning Address Extension** and save. This applies to the
+next request. Only select a trusted extension, since it can redirect incoming
+payments for the whole domain, including built-in addresses in extension-first mode.
+
+The default keeps the existing Python handler, if available. WASM handlers
+require explicit selection. If the selected extension is unavailable, the
+resolution mode determines whether Core can answer. LNbits never switches to
+another extension automatically while a selection is set.
 
 For `alice@example.com`, the existing resolver dispatches
 `/.well-known/lnurlp/alice` to `/api/v1/ext/<id>/well-known/alice` and keeps its
@@ -1054,7 +1057,6 @@ closes its outbound WebSockets.
 | ------------------------------------------------ | -------------------------------------------------------------------------------------------- |
 | [Image assets](#product-images-in-lnbits-assets) | `assets` for the current extension and account, or public image reads by ID                  |
 | HTTP attachments                                 | `ext.download` on HTTP-mode routes, subject to the route's existing access checks            |
-| Lightning addresses                              | `lnurl.address_handler` on one public GET route, with exclusive admin approval               |
 | Private storage reads and writes                 | `ext.storage.read`, `ext.storage.write`; requires an owner                                   |
 | Atomic extension storage updates                 | `ext.storage.transaction` plus the storage permissions for each call                         |
 | Public reads and public append                   | `ext.storage.read_public`, `ext.storage.append_public`; explicit table/field/source policies |

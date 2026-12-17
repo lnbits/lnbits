@@ -61,6 +61,7 @@ class UsersSettings(LNbitsSettings):
     lnbits_ln_address_mode: Literal[
         "core_first", "extension_first", "extension_only"
     ] = Field(default="extension_first")
+    lnbits_ln_address_extension: str = ""
     lnbits_allow_custom_wallet_lightning_addresses: bool = Field(default=False)
     lnbits_charge_wallet_lightning_addresses: bool = Field(default=False)
     lnbits_wallet_lightning_address_price_sats: int = Field(default=1000, ge=0)
@@ -160,6 +161,9 @@ class RedirectPath(BaseModel):
     def in_conflict(self, other: RedirectPath) -> bool:
         if self.ext_id == other.ext_id:
             return False
+        # The resolver chooses one of the registered Lightning address handlers.
+        if self.is_duplicate_well_known() and other.is_duplicate_well_known():
+            return False
         return self.redirect_matches(
             other.from_path, list(other.header_filters.items())
         ) or other.redirect_matches(self.from_path, list(self.header_filters.items()))
@@ -241,14 +245,17 @@ class InstalledExtensionsSettings(LNbitsSettings):
         self, path: str, req_headers: list[tuple[bytes, bytes]]
     ) -> RedirectPath | None:
         headers = [(k.decode(), v.decode()) for k, v in req_headers]
-        return next(
-            (
-                r
-                for r in self.lnbits_extensions_redirects
-                if r.redirect_matches(path, headers)
-            ),
-            None,
-        )
+        selected = getattr(self, "lnbits_ln_address_extension", "")
+        for redirect in self.lnbits_extensions_redirects:
+            if redirect.is_duplicate_well_known():
+                # With no selection, preserve the first registered Python handler.
+                if not selected and not redirect.is_wasm:
+                    selected = redirect.ext_id
+                if redirect.ext_id != selected:
+                    continue
+            if redirect.redirect_matches(path, headers):
+                return redirect
+        return None
 
     def activate_extension_paths(
         self,
@@ -256,7 +263,7 @@ class InstalledExtensionsSettings(LNbitsSettings):
         ext_redirects: list[dict] | None = None,
     ):
         if ext_redirects is not None:
-            self.set_extension_redirects(ext_id, ext_redirects)
+            self._activate_extension_redirects(ext_id, ext_redirects)
 
         self.lnbits_deactivated_extensions.discard(ext_id)
         self.lnbits_installed_extensions_ids.add(ext_id)
@@ -265,7 +272,7 @@ class InstalledExtensionsSettings(LNbitsSettings):
         self.lnbits_deactivated_extensions.add(ext_id)
         self._remove_extension_redirects(ext_id)
 
-    def set_extension_redirects(self, ext_id: str, ext_redirects: list[dict]):
+    def _activate_extension_redirects(self, ext_id: str, ext_redirects: list[dict]):
         ext_redirect_paths = [
             RedirectPath(**{"ext_id": ext_id, **er}) for er in ext_redirects
         ]
@@ -1647,6 +1654,7 @@ class SuperSettings(EditableSettings):
 class AdminSettings(EditableSettings):
     is_super_user: bool
     lnbits_allowed_funding_sources: list[str] | None = None
+    ln_address_extensions: dict[str, str] = Field(default_factory=dict)
 
 
 class SettingsField(BaseModel):

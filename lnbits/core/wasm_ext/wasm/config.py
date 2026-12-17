@@ -111,13 +111,7 @@ class WasmExtensionConfig(_StrictWasmModel):
     permissions: list[ExtensionPermission] = Field(default_factory=list)
     schedules: list[SchedulePolicy] = Field(default_factory=list, max_length=100)
 
-    @property
-    def requests_address_handler(self) -> bool:
-        return any(p.id == "lnurl.address_handler" for p in self.permissions)
-
-    def redirects(self, granted: list[ExtensionPermission]) -> list[dict]:
-        if not any(p.id == "lnurl.address_handler" for p in granted):
-            return []
+    def redirects(self) -> list[dict]:
         return [
             {
                 "from_path": "/.well-known/lnurlp",
@@ -131,10 +125,10 @@ class WasmExtensionConfig(_StrictWasmModel):
     @model_validator(mode="after")
     def validate_lightning_address_handler(self):
         handlers = [r for r in self.api_routes if r.lightning_address_handler]
-        if not handlers and not self.requests_address_handler:
+        if not handlers:
             return self
-        if not self.requests_address_handler or len(handlers) != 1:
-            raise ValueError("lnurl.address_handler requires exactly one handler.")
+        if len(handlers) > 1:
+            raise ValueError("Only one Lightning address handler is allowed.")
         route = handlers[0]
         if (
             route.method != "GET"

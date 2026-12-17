@@ -13,7 +13,6 @@ from .models import ExtensionAPIMethod, ExtensionAPIMethodExport
 _EXTENSION_API_METHOD_ATTR = "__lnbits_extension_api_method__"
 _EXTENSION_RUNTIME_PERMISSION_IDS = {
     "ext.download",
-    "lnurl.address_handler",
     "scheduler.user",
     "scheduler.extension",
     "ui.camera.preview",

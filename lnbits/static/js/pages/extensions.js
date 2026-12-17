@@ -1,7 +1,6 @@
 const EXTENSION_PERMISSION_DEFAULT_MAX_ROWS_PER_SOURCE = 10000
 const EXTENSION_PERMISSION_MAX_ROWS_PER_SOURCE_LIMIT = 1000000
 const EXTENSION_PERMISSION_MAX_MESSAGES_PER_SECOND_LIMIT = 100
-const ADDRESS_HANDLER = 'lnurl.address_handler'
 
 window.PageExtensions = {
   template: '#page-extensions',
@@ -531,7 +530,9 @@ window.PageExtensions = {
           `/api/v1/extension/${extensionId}/permissions`
         )
         if (!this.isCurrentPermissionEditor(editor, extensionId)) return
-        this.setManagedExtensionPermissions(editor, data)
+        editor.extensionPermissions = this.cloneEditableExtensionPermissions(
+          data.extension_permissions || []
+        )
         editor.userPermissions = this.cloneUserPermissions(
           data.user_permissions || {}
         )
@@ -544,31 +545,6 @@ window.PageExtensions = {
         if (this.isCurrentPermissionEditor(editor, extensionId))
           editor.loading = false
       }
-    },
-    setManagedExtensionPermissions(editor, data) {
-      const permissions = this.cloneEditableExtensionPermissions(
-        data.extension_permissions || []
-      )
-      if (data.requests_address_handler) {
-        editor.addressHandlerOwner = data.address_handler_owner
-        if (!permissions.some(p => p.id === ADDRESS_HANDLER)) {
-          permissions.push({id: ADDRESS_HANDLER})
-        }
-        this.prepareAddressHandler(permissions, editor.addressHandlerOwner)
-      }
-      editor.extensionPermissions = permissions
-    },
-    prepareAddressHandler(permissions, owner) {
-      const permission = permissions.find(p => p.id === ADDRESS_HANDLER)
-      if (!permission) return
-      const extensionId = this.selectedExtension.id
-      permission.enabled = owner === extensionId
-      permission.blockedBy = owner && owner !== extensionId ? owner : null
-    },
-    selectedPermissions(permissions) {
-      return this.cloneEditableExtensionPermissions(permissions)
-        .filter(p => p.id !== ADDRESS_HANDLER || (p.enabled && !p.blockedBy))
-        .map(p => (p.id === ADDRESS_HANDLER ? {id: ADDRESS_HANDLER} : p))
     },
     cloneEditableExtensionPermissions(permissions) {
       return (permissions || [])
@@ -690,12 +666,9 @@ window.PageExtensions = {
           (permission?.id === 'ext.storage.append_public' &&
             Array.isArray(permission.policies) &&
             permission.policies.length > 0) ||
-          [
-            'http.request',
-            'websocket.publish',
-            'scheduler.user',
-            ADDRESS_HANDLER
-          ].includes(permission?.id)
+          ['http.request', 'websocket.publish', 'scheduler.user'].includes(
+            permission?.id
+          )
       )
     },
     async saveManagedExtensionPermissions() {
@@ -719,11 +692,13 @@ window.PageExtensions = {
           `/api/v1/extension/${extensionId}/permissions`,
           this.g.user.wallets[0].adminkey,
           {
-            permissions: this.selectedPermissions(permissions)
+            permissions: this.cloneEditableExtensionPermissions(permissions)
           }
         )
         if (!this.isCurrentPermissionEditor(editor, extensionId)) return
-        this.setManagedExtensionPermissions(editor, data)
+        editor.extensionPermissions = this.cloneEditableExtensionPermissions(
+          data.extension_permissions || []
+        )
         Quasar.Notify.create({
           type: 'positive',
           message: 'Permission updated.'
@@ -1253,12 +1228,8 @@ window.PageExtensions = {
       if (release.grantedPermissions) {
         return release.grantedPermissions
       }
-      const {addressHandlerOwner = release.address_handler_owner} =
-        this.managedExtensionPermissions
-      const grantedPermissions = await this.confirmExtensionPermissions(
-        permissions,
-        addressHandlerOwner
-      )
+      const grantedPermissions =
+        await this.confirmExtensionPermissions(permissions)
       if (!grantedPermissions) {
         return null
       }
@@ -1274,11 +1245,10 @@ window.PageExtensions = {
         this.selectedExtension?.isWasm === true
       )
     },
-    confirmExtensionPermissions(permissions, addressHandlerOwner) {
+    confirmExtensionPermissions(permissions) {
       return new Promise(resolve => {
         this.selectedRelease = null
         const draft = this.cloneEditableExtensionPermissions(permissions)
-        this.prepareAddressHandler(draft, addressHandlerOwner)
         const http = draft.find(permission => permission.id === 'http.request')
         // A manifest can request access, but only the admin can check the box.
         const requestsAnyHttps = http?.allow_any_https === true
@@ -1301,7 +1271,7 @@ window.PageExtensions = {
         return
       }
       this.resolveExtensionPermissionDialog(
-        this.selectedPermissions(this.permissionGrant.permissions)
+        this.cloneEditableExtensionPermissions(this.permissionGrant.permissions)
       )
     },
     cancelExtensionPermissions() {

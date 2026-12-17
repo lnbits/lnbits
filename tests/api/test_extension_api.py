@@ -1,4 +1,3 @@
-import asyncio
 import json
 import zipfile
 from pathlib import Path
@@ -78,7 +77,11 @@ from lnbits.decorators import check_user_extension_access
 from lnbits.helpers import sha256s
 from lnbits.settings import Settings
 from lnbits.utils.safe_http import SafeHttpClient
-from tests.helpers import make_extension_release, make_installable_extension
+from tests.helpers import (
+    make_extension_release,
+    make_installable_extension,
+    make_lnurl_pay_response,
+)
 
 
 @pytest.mark.anyio
@@ -506,14 +509,15 @@ async def install_address_handler(tmp_path, settings, mocker, monkeypatch):
     mocker.patch.object(InstallableExtension, "download_archive", mocker.AsyncMock())
     installed = []
 
-    async def install(ext_id, permissions):
+    async def install(ext_id):
         release = make_extension_release(ext_id)
         mocker.patch.object(
             InstallableExtension,
             "get_extension_release",
             mocker.AsyncMock(return_value=release),
         )
-        config = _wasm_config(ext_id, [{"id": "lnurl.address_handler"}])
+        config = _wasm_config(ext_id)
+        config.pop("permissions")
         config["wasm"]["exports"] = [
             {"name": name, "visibility": "public"} for name in ("address", "invoice")
         ]
@@ -545,7 +549,6 @@ async def install_address_handler(tmp_path, settings, mocker, monkeypatch):
                 archive=release.archive,
                 source_repo=release.source_repo,
                 version=release.version,
-                permissions=permissions,
             )
         )
 
@@ -561,7 +564,8 @@ async def test_wasm_lightning_address_dispatch(
     install_address_handler, settings, mocker, http_client
 ):
     owner = f"wasm_{uuid4().hex[:8]}"
-    await install_address_handler(owner, [{"id": "lnurl.address_handler"}])
+    await install_address_handler(owner)
+    settings.lnbits_ln_address_extension = owner
     path = "/.well-known/lnurlp/Alice"
     callback = f"{settings.lnbits_baseurl}/api/v1/ext/{owner}/invoice/alice"
     pay = {
@@ -598,7 +602,7 @@ async def test_wasm_lightning_address_dispatch(
 
 
 @pytest.mark.anyio
-async def test_wasm_lightning_address_exclusive_grant(
+async def test_lightning_address_extension_selection(
     install_address_handler,
     settings,
     http_client,
@@ -606,78 +610,57 @@ async def test_wasm_lightning_address_exclusive_grant(
     user_headers_from,
     mocker,
 ):
-    grant = [{"id": "lnurl.address_handler"}]
     headers = {"Authorization": f"Bearer {superuser_token}"}
+    url = "/admin/api/v1/settings"
     path = "/.well-known/lnurlp/alice"
-    ids = [f"wasm_{uuid4().hex[:8]}" for _ in range(2)]
+    first, second = [f"wasm_{uuid4().hex[:8]}" for _ in range(2)]
+    python_ext = make_installable_extension(f"py_{uuid4().hex[:8]}")
 
-    async def update(ext_id, permissions):
+    async def select(ext_id, auth=headers):
         return await http_client.put(
-            f"/api/v1/extension/{ext_id}/permissions",
-            headers=headers,
-            json={"permissions": permissions},
+            url, headers=auth, json={"lnbits_ln_address_extension": ext_id}
         )
 
-    python_redirect = [{"from_path": "/.well-known/lnurlp", "redirect_to_path": "/pay"}]
+    await install_address_handler(first)
+    await install_address_handler(second)
+    assert settings.find_extension_redirect(path, []) is None
+    await create_installed_extension(python_ext)
     try:
-        settings.activate_extension_paths("pydemo", python_redirect)
-        release = make_extension_release(ids[0])
-        release.permissions = [ExtensionPermission(id="lnurl.address_handler")]
-        github_release = make_extension_release(ids[0])
-        github_release.is_github_release = True
-        releases = mocker.patch.object(InstallableExtension, "get_extension_releases")
-        for candidate in (release, github_release):
-            releases.return_value = [candidate]
-            response = await http_client.get(
-                f"/api/v1/extension/{ids[0]}/releases", headers=headers
-            )
-            assert response.json()[0]["address_handler_owner"] == "pydemo"
-        with pytest.raises(HTTPException, match="pydemo"):
-            await install_address_handler(ids[0], grant)
-        for ext_id in ids:
-            await install_address_handler(ext_id, [])
-            discovered = InstallableExtension.from_wasm_ext_dir(ext_id)
-            assert discovered and not discovered.permissions
-        assert (await update(ids[0], grant)).status_code == 400
-        settings.deactivate_extension_paths("pydemo")
-        assert settings.find_extension_redirect(path, []) is None
+        settings.activate_extension_paths(
+            python_ext.id,
+            [{"from_path": "/.well-known/lnurlp", "redirect_to_path": "/pay"}],
+        )
+        assert settings.find_extension_redirect(path, []).ext_id == python_ext.id
+        info = (await http_client.get(url, headers=headers)).json()
+        assert info["ln_address_extensions"] == {
+            python_ext.id: python_ext.name,
+            first: "WASM Demo",
+            second: "WASM Demo",
+        }
+        assert (await select(first, user_headers_from)).status_code == 403
+        assert (await select("unknown")).status_code == 400
+        invoke = mocker.patch(
+            "lnbits.core.wasm_ext.routes.api.invoke_wasm_extension_export",
+            return_value=make_lnurl_pay_response().model_dump(mode="json"),
+        )
+        for ext_id in (first, python_ext.id, second):
+            assert (await select(ext_id)).status_code == 200
+            assert settings.find_extension_redirect(path, []).ext_id == ext_id
+            if ext_id != python_ext.id:
+                response = await http_client.get(path)
+                assert response.json()["tag"] == "payRequest"
+                assert invoke.await_args.args[0] == ext_id
 
-        denied = await http_client.put(
-            f"/api/v1/extension/{ids[0]}/permissions",
-            headers=user_headers_from,
-            json={"permissions": grant},
-        )
-        assert denied.status_code == 403
-        results = await asyncio.gather(*(update(i, grant) for i in ids))
-        statuses = [r.status_code for r in results]
-        assert sorted(statuses) == [200, 400]
-        owner, other = ids[statuses.index(200)], ids[statuses.index(400)]
-        current = await http_client.get(
-            f"/api/v1/extension/{other}/permissions", headers=headers
-        )
-        assert current.json()["address_handler_owner"] == owner
-        user_info = await http_client.get(
-            f"/api/v1/extension/{other}/permissions", headers=user_headers_from
-        )
-        assert user_info.json()["address_handler_owner"] is None
-        with pytest.raises(ValueError, match=owner):
-            settings.activate_extension_paths("pydemo", python_redirect)
-
-        await api_deactivate_extension(owner)
+        await api_deactivate_extension(second)
         assert settings.find_extension_redirect(path, []) is None
-        assert (await update(other, grant)).status_code == 400
-        info = await http_client.get(
-            f"/api/v1/extension/{owner}/permissions", headers=headers
-        )
-        assert info.json()["requests_address_handler"]
-        assert info.json()["address_handler_owner"] == owner
-        assert (await update(owner, [])).json()["address_handler_owner"] is None
-        assert (await update(other, grant)).json()["address_handler_owner"] == other
-        assert settings.find_extension_redirect(path, []).ext_id == other
-        assert (await update(other, [])).status_code == 200
-        assert settings.find_extension_redirect(path, []) is None
+        info = (await http_client.get(url, headers=headers)).json()
+        assert info["lnbits_ln_address_extension"] == second
+        assert second not in info["ln_address_extensions"]
+        assert (await select("")).status_code == 200
+        assert settings.find_extension_redirect(path, []).ext_id == python_ext.id
     finally:
-        settings.deactivate_extension_paths("pydemo")
+        settings.deactivate_extension_paths(python_ext.id)
+        await delete_installed_extension(ext_id=python_ext.id)
 
 
 @pytest.mark.anyio
