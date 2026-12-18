@@ -212,7 +212,6 @@ window.PageExtensions = {
           permissions: grantedPermissions,
           use_for_lightning_addresses:
             release.can_select_ln_address === true &&
-            release.lightning_address_handler === true &&
             release.useForLightningAddresses === true
         })
         .then(response => {
@@ -1219,8 +1218,6 @@ window.PageExtensions = {
         release.min_lnbits_version = data.min_lnbits_version
         release.warning = data.warning
         release.extension_type = data.extension_type
-        release.lightning_address_handler =
-          data.lightning_address_handler === true
         release.permissions = data.permissions || []
       } catch (error) {
         console.warn(error)

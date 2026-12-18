@@ -236,7 +236,6 @@ test('Lightning address approval starts unchecked even without permissions', asy
   const release = {
     source_repo: 'demo',
     extension_type: 'wasm',
-    lightning_address_handler: true,
     can_select_ln_address: true,
     useForLightningAddresses: true,
     permissions: []

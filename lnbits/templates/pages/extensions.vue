@@ -731,10 +731,7 @@
                   <q-card class="no-border" v-else>
                     <q-card-section v-if="release.is_version_compatible">
                       <q-checkbox
-                        v-if="
-                          release.can_select_ln_address &&
-                          release.lightning_address_handler
-                        "
+                        v-if="release.can_select_ln_address"
                         v-model="release.useForLightningAddresses"
                         class="block q-mb-md"
                         :label="$t('ln_address_install')"

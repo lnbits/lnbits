@@ -179,6 +179,8 @@ async def test_extension_api_install_details_and_release_endpoints(mocker):
 
     installed = await api_install_extension(create_data)
     assert installed.code == ext_id
+    assert "ln_address_warning" not in installed.model_dump()
+    assert "ln_address_warning" not in Extension.model_fields
     activate_mock.assert_awaited_once()
 
     mocker.patch.object(
@@ -224,6 +226,8 @@ async def test_extension_api_install_details_and_release_endpoints(mocker):
     )
     release_info = await get_extension_release("org", ext_id, "v1.0.0")
     assert release_info["is_version_compatible"] is True
+    assert "lightning_address_handler" not in release_info
+    assert "can_select_ln_address" not in release_info
 
 
 @pytest.mark.anyio
@@ -407,6 +411,8 @@ async def test_explicit_wasm_release_loads_install_permissions(
     assert releases[0].extension_type == "wasm"
     assert releases[0].manifest_type == ExtensionManifestType.WASM
     assert releases[0].permissions == config_permissions
+    assert "lightning_address_handler" not in releases[0].model_dump()
+    assert "can_select_ln_address" not in releases[0].model_dump()
     fetch_config_mock.assert_awaited_once_with(details_link)
 
     fetch_config_mock.reset_mock()
@@ -419,20 +425,27 @@ async def test_explicit_wasm_release_loads_install_permissions(
     assert non_wasm_releases[0].permissions == []
     fetch_config_mock.assert_not_awaited()
 
+    without_handler = releases[0].model_copy(
+        update={"lightning_address_handler": False}
+    )
     mocker.patch.object(
         InstallableExtension,
         "get_extension_releases",
-        mocker.AsyncMock(return_value=releases),
+        mocker.AsyncMock(return_value=[*releases, without_handler]),
     )
-    mocker.patch(
+    installed = mocker.patch(
         "lnbits.core.views.extension_api.get_installed_extension",
         mocker.AsyncMock(return_value=None),
     )
     api_releases = await get_extension_releases(ext_id)
     assert api_releases[0].permissions == config_permissions
-    assert api_releases[0].lightning_address_handler
-    assert api_releases[0].can_select_ln_address
+    assert api_releases[0].model_dump()["can_select_ln_address"] is True
+    assert "lightning_address_handler" not in api_releases[0].model_dump()
+    assert not api_releases[1].can_select_ln_address
     settings.lnbits_ln_address_extension = "other"
+    assert not (await get_extension_releases(ext_id))[0].can_select_ln_address
+    settings.lnbits_ln_address_extension = ""
+    installed.return_value = make_installable_extension(ext_id)
     assert not (await get_extension_releases(ext_id))[0].can_select_ln_address
 
 
@@ -576,12 +589,14 @@ async def test_wasm_handler_install_approval(install_address_handler, settings):
     first, second = [f"wasm_{uuid4().hex[:8]}" for _ in range(2)]
     key = "lnbits_ln_address_extension"
     try:
-        await install_address_handler(first, approve=True)
+        installed = await install_address_handler(first, approve=True)
+        assert "ln_address_warning" not in installed.model_dump()
         assert settings.lnbits_ln_address_extension == first
         saved = await get_settings_field(key)
         assert saved and saved.value == first
         other = await install_address_handler(second, approve=True)
         assert other.ln_address_warning
+        assert other.model_dump()["ln_address_warning"] is True
         assert settings.lnbits_ln_address_extension == first
         saved = await get_settings_field(key)
         assert saved and saved.value == first

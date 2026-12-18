@@ -321,7 +321,6 @@ class Extension(BaseModel):
     code: str
     is_valid: bool
     is_wasm: bool = False
-    ln_address_warning: bool = False
     name: str | None = None
     short_description: str | None = None
     tile: str | None = None
@@ -342,6 +341,10 @@ class Extension(BaseModel):
             short_description=ext_info.short_description,
             tile=_extension_tile(ext_info),
         )
+
+
+class ExtensionInstallResponse(Extension):
+    ln_address_warning: bool = Field(default=False, exclude_if=lambda v: not v)
 
 
 class WasmInvocation(BaseModel):
@@ -421,8 +424,7 @@ class ExtensionRelease(BaseModel):
     manifest_type: ExtensionManifestType | None = Field(default=None, exclude=True)
     permissions: list[ExtensionPermission] = []
     admin_only: StrictBool = False
-    lightning_address_handler: bool = False
-    can_select_ln_address: bool = False
+    lightning_address_handler: bool = Field(default=False, exclude=True)
 
     paid_features: str | None = None
     pay_link: str | None = None
@@ -565,6 +567,10 @@ class ExtensionRelease(BaseModel):
         except Exception as e:
             logger.warning(e)
             return None
+
+
+class ExtensionReleaseResponse(ExtensionRelease):
+    can_select_ln_address: bool
 
 
 class ExtensionMeta(BaseModel):

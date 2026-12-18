@@ -35,6 +35,7 @@ from lnbits.core.models.extensions import (
     ExtensionBackgroundPaymentGrantRequest,
     ExtensionConfig,
     ExtensionDownloadError,
+    ExtensionInstallResponse,
     ExtensionMeta,
     ExtensionPermissionCheckRequest,
     ExtensionPermissionCheckResponse,
@@ -42,6 +43,7 @@ from lnbits.core.models.extensions import (
     ExtensionPermissionsResponse,
     ExtensionPermissionsUpdate,
     ExtensionRelease,
+    ExtensionReleaseResponse,
     ExtensionReview,
     ExtensionReviewPaymentRequest,
     ExtensionReviewsStatus,
@@ -114,7 +116,7 @@ WALLET_PAYMENTS_WATCH_PERMISSION = "wallet.payments.watch"
 
 
 @extension_router.post("", dependencies=[Depends(check_admin)])
-async def api_install_extension(data: CreateExtension):
+async def api_install_extension(data: CreateExtension) -> ExtensionInstallResponse:
     release = await InstallableExtension.get_extension_release(
         data.ext_id, data.source_repo, data.archive, data.version
     )
@@ -194,10 +196,11 @@ async def api_install_extension(data: CreateExtension):
             detail=detail,
         ) from exc
 
+    response = ExtensionInstallResponse(**dict(extension))
     await _select_ln_address_extension(
-        extension, new_install=new_install, approved=data.use_for_lightning_addresses
+        response, new_install=new_install, approved=data.use_for_lightning_addresses
     )
-    return extension
+    return response
 
 
 @extension_router.get(
@@ -796,31 +799,30 @@ async def api_uninstall_extension(ext_id: str) -> SimpleStatus:
 
 
 @extension_router.get("/{ext_id}/releases", dependencies=[Depends(check_admin)])
-async def get_extension_releases(ext_id: str) -> list[ExtensionRelease]:
+async def get_extension_releases(ext_id: str) -> list[ExtensionReleaseResponse]:
     try:
-        extension_releases: list[ExtensionRelease] = (
-            await InstallableExtension.get_extension_releases(ext_id)
-        )
+        releases = await InstallableExtension.get_extension_releases(ext_id)
         installed_ext = await get_installed_extension(ext_id)
-        for release in extension_releases:
-            release.can_select_ln_address = (
-                not installed_ext
-                and settings.lnbits_admin_ui
-                and not settings.lnbits_ln_address_extension
+        can_select = (
+            not installed_ext
+            and settings.lnbits_admin_ui
+            and not settings.lnbits_ln_address_extension
+        )
+        responses = []
+        for release in releases:
+            response = ExtensionReleaseResponse(
+                **dict(release),
+                can_select_ln_address=can_select and release.lightning_address_handler,
             )
-            release.permissions = validate_extension_permissions(
+            response.permissions = validate_extension_permissions(
                 ext_id, release.permissions
             )
-
-        if not installed_ext:
-            return extension_releases
-
-        for release in extension_releases:
-            payment_info = installed_ext.find_existing_payment(release.pay_link)
-            if payment_info:
-                release.paid_sats = payment_info.amount
-
-        return extension_releases
+            if installed_ext:
+                payment_info = installed_ext.find_existing_payment(release.pay_link)
+                if payment_info:
+                    response.paid_sats = payment_info.amount
+            responses.append(response)
+        return responses
 
     except Exception as exc:
         raise HTTPException(
@@ -943,7 +945,6 @@ async def get_extension_release(org: str, repo: str, tag_name: str):
             "is_version_compatible": config.is_version_compatible(),
             "warning": config.warning,
             "extension_type": config.extension_type,
-            "lightning_address_handler": config.lightning_address_handler,
             "admin_only": config.admin_only,
             "permissions": [dict(permission) for permission in permissions],
         }
@@ -1377,7 +1378,7 @@ def _background_destination_policy_covers(
 
 
 async def _select_ln_address_extension(
-    extension: Extension, *, new_install: bool, approved: bool
+    extension: ExtensionInstallResponse, *, new_install: bool, approved: bool
 ) -> None:
     if not new_install or not settings.lnbits_admin_ui:
         return
