@@ -1080,7 +1080,7 @@ closes its outbound WebSockets.
 | Currency rates, conversions, invoice utilities   | `utils.basic`                                                                                |
 | Outbound HTTPS                                   | `http.request`; approved origins and host network restrictions                               |
 | Publish signed Nostr events                      | `nostr.publish`; public WSS relays with host-enforced limits                                 |
-| Another extension's API                          | `extension.api.request`; approved target/read-write policy and interactive account token     |
+| [Another WASM API](#calling-another-wasm-api)    | `extension.api.request`; approved target/read-write policy and interactive account token     |
 | Core user notifications                          | `notifications.send_user_notification`; resolved user's saved channel settings               |
 | Messages to extension-selected recipients        | [Messaging](#sending-messages) requires a separate grant per channel                         |
 | Server-published channel messages                | `websocket.publish`; approved rate policy                                                    |
@@ -1297,7 +1297,7 @@ jobs. See [scheduled work](#scheduled-work) for automatic schedules.
 | Host method              | Permission              | Contexts               | Ownership and limits                                                                                      |
 | ------------------------ | ----------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------- |
 | `http.request`           | `http.request`          | User, Event, Extension | Approved HTTPS origins or an explicit grant for any public HTTPS destination. Network checks still apply. |
-| `extension.api.request`  | `extension.api.request` | User route             | Requires the user's account token, an enabled target and a policy allowing the target and operation.      |
+| `extension.api.request`  | `extension.api.request` | User route             | Requires the user's account token, an enabled WASM target and an approved read/write policy.              |
 | `websocket.publish`      | `websocket.publish`     | All except Handshake   | Publishes to an extension-local channel under the approved rate limit.                                    |
 | `websocket.open`         | `websocket.connect`     | User, Extension        | Opens or reuses a public WSS connection for this user or the extension.                                   |
 | `websocket.send`         | `websocket.connect`     | User, Extension        | Sends on an outbound socket belonging to the same extension and owner.                                    |
@@ -2042,13 +2042,6 @@ shows the request and leaves the box unchecked. The admin must explicitly
 enable it. Changes apply to new invocations and leave the packaged manifest
 unchanged. Automatic updates require matching hosts and access settings.
 
-`extension.api.request` can call approved target-extension APIs using the logged-in
-account's token. The target must be installed, active, and enabled for that user.
-Its URL construction targets the extension's `/api/` routes; it is not a generic
-core API proxy or the WASM route dispatcher. This capability is unavailable to
-scheduled callbacks and payment events because they lack the interactive token.
-InventoryStats demonstrates the interactive use case.
-
 Websockets **are supported through core**. Guests can publish with the relevant
 permission/rate policy, and the UI can subscribe/send through the parent bridge.
 Channels are extension-scoped; item IDs use a restricted character set and
@@ -2060,6 +2053,66 @@ validation automatically. Do not send secrets on public channels or authorize
 payments from peer messages. The current hub is in-memory and process-local,
 not durable storage or a cross-worker message bus. Use authoritative API reads
 and polling/reconnection recovery where needed.
+
+### Calling another WASM API
+
+Add a target policy to the caller's `permissions` array. Request only the
+operations you need. The administrator must approve them.
+
+```json
+{
+  "id": "extension.api.request",
+  "policies": [{"id": "stockmanager", "access": ["read", "write"]}]
+}
+```
+
+From an authenticated `auth: "user"` HTTP route with an account token, call
+`extension.api.request` with a target-relative path. For example, this request
+selects `GET /api/v1/ext/stockmanager/items` inside core.
+
+```json
+{"extension_id": "stockmanager", "method": "GET", "path": "/items"}
+```
+
+The existing host response carries a status, header pairs and a text body.
+For example, the SDK can receive this result.
+
+```json
+{
+  "statusCode": 200,
+  "headers": [["content-type", "application/json"]],
+  "body": "{\"items\":[]}"
+}
+```
+
+Check the status before parsing the body. Core may reject the host call before
+dispatch. Route validation and authorization errors can return an empty body.
+A peer timeout returns HTTP 504 with an empty body. Only UTF-8 text and JSON
+bodies are supported. Core rejects binary downloads such as images and PDFs.
+
+- Use `read` for GET and `write` for POST, PUT, PATCH and DELETE. For POST,
+  PUT and PATCH, pass a JSON object encoded as a string in `body` (up to
+  65,536 UTF-8 bytes). The usual [payload merge rules](#routes-and-json) apply.
+- Use the target's declared `api_routes` path, including its leading slash.
+  Use `/` for the root. Query strings are allowed. Path segments may contain
+  ASCII letters, digits, dots, underscores, hyphens and tildes. URLs, encoded
+  paths, dot segments, fragments, redirects and undeclared routes are rejected.
+- Both extensions must be installed, registered, active and enabled for the
+  user. Core rechecks the grant, account and target access on each call.
+  Target admin checks and public owner rules still apply. The guest receives
+  no account token, wallet key or authentication headers from core.
+- Public and admin routes, payment events, jobs and WebSocket callbacks cannot
+  initiate calls. Only one hop is allowed. Self-calls and calls inside storage
+  transactions are prohibited. The caller spends an HTTP call and the target
+  runs under its own invocation limits. Busy synchronized exports and a full
+  pool of four nested workers fail immediately.
+
+**Breaking change for Python integrations.** Python targets are no longer
+supported. Remove calls to Python URLs such as `/api/v1/...`. Migrate to a
+WASM target, review its declared paths and payloads, and obtain approval for
+the new target ID and access. Checkout's Python Watchonly integration and
+InventoryStats' Python Inventory integration require migration. There is no
+fallback to loopback HTTP.
 
 ### Outbound WebSockets for admin-only extensions
 
@@ -2255,7 +2308,7 @@ notes. Repositories without a README were reviewed through code and configuratio
 | chesswasm         | [v0.1.4](https://github.com/lnbits/chesswasm/tree/f2a6c94477bc0205ff610c46c7a4ee1cc160f34c), [v0.1.7](https://github.com/lnbits/chesswasm/tree/6f0bd55f559daa1a5950a45e39aa0ca8a69c7bb1)                 | JavaScript | [code](https://github.com/lnbits/chesswasm/blob/6f0bd55f559daa1a5950a45e39aa0ca8a69c7bb1/dev/src/index.js) · [config](https://github.com/lnbits/chesswasm/blob/6f0bd55f559daa1a5950a45e39aa0ca8a69c7bb1/config.json) · [README.md](https://github.com/lnbits/chesswasm/blob/6f0bd55f559daa1a5950a45e39aa0ca8a69c7bb1/README.md)                                                                                                       | Guest-side move validation, player authorization, and duplicate-action handling.                    |
 | forms             | [v0.2.5](https://github.com/bitkarrot/forms/tree/7930173bb5d3475660af502bdb936ebbd9aa4a14)                                                                                                               | Rust       | [code](https://github.com/bitkarrot/forms/blob/7930173bb5d3475660af502bdb936ebbd9aa4a14/wasm/src/lib.rs) · [config](https://github.com/bitkarrot/forms/blob/7930173bb5d3475660af502bdb936ebbd9aa4a14/config.json) · [README.md](https://github.com/bitkarrot/forms/blob/7930173bb5d3475660af502bdb936ebbd9aa4a14/README.md) · [AGENTS.md](https://github.com/bitkarrot/forms/blob/7930173bb5d3475660af502bdb936ebbd9aa4a14/AGENTS.md) | Validated free/paid submissions, invoice bindings, notifications, and precompiled Vue templates.    |
 | giftcardswasm     | [v0.3.0](https://github.com/bitkarrot/giftcardswasm/tree/1fa537459e10966f1542365c49b8dfd1705cb6b4)                                                                                                       | Rust       | [code](https://github.com/bitkarrot/giftcardswasm/blob/1fa537459e10966f1542365c49b8dfd1705cb6b4/wasm/src/lib.rs) · [config](https://github.com/bitkarrot/giftcardswasm/blob/1fa537459e10966f1542365c49b8dfd1705cb6b4/config.json) · [README.md](https://github.com/bitkarrot/giftcardswasm/blob/1fa537459e10966f1542365c49b8dfd1705cb6b4/README.md)                                                                                   | Hashed claim tokens, public owner context, LNURL redemption, and explicit storage-race limitations. |
-| inventorystats    | [v0.1.1](https://github.com/lnbits/inventorystats/tree/19050c29b681e051ae38224168e57242768627c8)                                                                                                         | JavaScript | [code](https://github.com/lnbits/inventorystats/blob/19050c29b681e051ae38224168e57242768627c8/dev/src/index.js) · [config](https://github.com/lnbits/inventorystats/blob/19050c29b681e051ae38224168e57242768627c8/config.json) · [README.md](https://github.com/lnbits/inventorystats/blob/19050c29b681e051ae38224168e57242768627c8/README.md)                                                                                        | Interactive calls to the Inventory Python extension, pagination, and dashboard calculations.        |
+| inventorystats    | [v0.1.1](https://github.com/lnbits/inventorystats/tree/19050c29b681e051ae38224168e57242768627c8)                                                                                                         | JavaScript | [code](https://github.com/lnbits/inventorystats/blob/19050c29b681e051ae38224168e57242768627c8/dev/src/index.js) · [config](https://github.com/lnbits/inventorystats/blob/19050c29b681e051ae38224168e57242768627c8/config.json) · [README.md](https://github.com/lnbits/inventorystats/blob/19050c29b681e051ae38224168e57242768627c8/README.md)                                                                                        | Legacy Python Inventory calls require migration. See [WASM API calls](#calling-another-wasm-api).   |
 | lnq1              | [v0.1.4](https://github.com/lnbits/lnq1/tree/f6a4a46204aa639a345b60f029ba5ce01d8150be), [v0.1.5](https://github.com/lnbits/lnq1/tree/22775d1fcbd8d00cda8a5bd6473b2ab14e4cba11)                           | JavaScript | [code](https://github.com/lnbits/lnq1/blob/22775d1fcbd8d00cda8a5bd6473b2ab14e4cba11/dev/src/index.js) · [config](https://github.com/lnbits/lnq1/blob/22775d1fcbd8d00cda8a5bd6473b2ab14e4cba11/config.json) · [README.md](https://github.com/lnbits/lnq1/blob/22775d1fcbd8d00cda8a5bd6473b2ab14e4cba11/README.md)                                                                                                                      | Browser game integration, player presence, paid gameplay, and parent-bridge channels.               |
 | paysplit          | [v0.1.1](https://github.com/lnbits/paysplit/tree/092e8995a2c552612c764e2219f39340e927e648), [v0.2.2](https://github.com/lnbits/paysplit/tree/ae9f3e9c9c33d0f4ab9f2fd595ce22a873498af4)                   | C          | [code](https://github.com/lnbits/paysplit/blob/ae9f3e9c9c33d0f4ab9f2fd595ce22a873498af4/dev/src/paysplit.c) · [config](https://github.com/lnbits/paysplit/blob/ae9f3e9c9c33d0f4ab9f2fd595ce22a873498af4/config.json)                                                                                                                                                                                                                  | Watched wallet events, background LNURL splits, and user notifications.                             |
 | pingpong          | [v0.1.1](https://github.com/lnbits/pingpong/tree/6f1f013c62214823e90f870ab6a221348b06d403)                                                                                                               | JavaScript | [code](https://github.com/lnbits/pingpong/blob/6f1f013c62214823e90f870ab6a221348b06d403/dev/src/index.js) · [config](https://github.com/lnbits/pingpong/blob/6f1f013c62214823e90f870ab6a221348b06d403/config.json)                                                                                                                                                                                                                    | Token-authorized public games, invoices, and winner payouts.                                        |

@@ -1,32 +1,26 @@
 from __future__ import annotations
 
-import posixpath
+import asyncio
 import re
 from typing import Any
-from urllib.parse import unquote, urlsplit, urlunsplit
 
-import httpx
+from fastapi import HTTPException
 
 from lnbits.core.crud.extensions import (
     get_installed_extension,
-    get_user_active_extensions_ids,
+    get_user_extension,
 )
-from lnbits.settings import settings
+from lnbits.core.db import core_app_extra
+from lnbits.core.models.extensions import InstallableExtension
 
 from ..api.models import ExtensionApiRequest, HttpResponse
 
 EXTENSION_API_TIMEOUT_SECONDS = 10.0
 EXTENSION_API_MAX_RESPONSE_BYTES = 262_144
 
-_READ_METHODS = {"GET", "HEAD"}
+_READ_METHODS = {"GET"}
 _WRITE_METHODS = {"DELETE", "PATCH", "POST", "PUT"}
 _EXTENSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
-_FORBIDDEN_RESPONSE_HEADERS = {
-    "connection",
-    "content-length",
-    "set-cookie",
-    "transfer-encoding",
-}
 
 
 async def send_extension_api_request(
@@ -47,37 +41,64 @@ async def send_extension_api_request(
     target_extension_id = _target_extension_id(request.extension_id)
     access = _target_extension_access(policies, target_extension_id)
     _require_method_access(caller_extension_id, target_extension_id, access, request)
-    await _require_enabled_extension(target_extension_id, user_id)
+    if target_extension_id == caller_extension_id:
+        raise PermissionError("Extension API self-calls are prohibited.")
 
     path = _extension_api_path(request.path)
-    body = request.body.encode() if request.body is not None else b""
+    body = (request.body or "").encode()
     if len(body) > 65_536:
         raise ValueError("Extension API request body is too large.")
 
-    url = f"http://{settings.host}:{settings.port}/{target_extension_id}{path}"
+    from ..routes.api import dispatch_wasm_api_request
+
+    timeout = EXTENSION_API_TIMEOUT_SECONDS if timeout_ms is None else timeout_ms / 1000
     try:
-        async with httpx.AsyncClient(
-            follow_redirects=False,
-            timeout=_timeout_seconds(timeout_ms, EXTENSION_API_TIMEOUT_SECONDS),
-            trust_env=False,
-        ) as client:
-            async with client.stream(
-                request.method,
-                url,
-                headers={"Authorization": f"Bearer {access_token}"},
-                content=body,
-            ) as response:
-                response_body = await _read_limited_response(
-                    response,
-                    max_response_bytes=max_response_bytes,
-                )
-                return HttpResponse(
-                    status_code=response.status_code,
-                    headers=_response_headers(dict(response.headers)),
-                    body=response_body.decode(response.encoding or "utf-8", "replace"),
-                )
-    except httpx.RequestError as exc:
-        raise ValueError("Extension API request failed.") from exc
+        async with asyncio.timeout(timeout if timeout > 0 else None):
+            caller = await _require_enabled_extension(caller_extension_id, user_id)
+            # An admin may have narrowed the grant during this invocation.
+            current = next(
+                (
+                    p.policies
+                    for p in caller.permissions
+                    if p.id == "extension.api.request"
+                ),
+                None,
+            )
+            _require_method_access(
+                caller_extension_id,
+                target_extension_id,
+                _target_extension_access(current or [], target_extension_id),
+                request,
+            )
+            await _require_enabled_extension(target_extension_id, user_id)
+            response = await dispatch_wasm_api_request(
+                target_extension_id, request.method, path, body, user_id, access_token
+            )
+    except TimeoutError:
+        return HttpResponse(status_code=504)
+    except HTTPException as exc:
+        # Never forward host exception details or authentication challenges.
+        return HttpResponse(status_code=exc.status_code)
+
+    if 300 <= response.status_code < 400:
+        raise PermissionError("Extension API redirects are prohibited.")
+    limit = (
+        EXTENSION_API_MAX_RESPONSE_BYTES
+        if max_response_bytes is None
+        else max_response_bytes
+    )
+    if limit > 0 and len(response.body) > limit:
+        raise ValueError("Extension API response is too large.")
+    media_type = response.headers.get("content-type", "").partition(";")[0].strip()
+    if response.body and not re.fullmatch(
+        r"text/[^/]+|application/(?:json|[a-z0-9.+-]+\+json)", media_type.lower()
+    ):
+        raise ValueError("Extension API responses must be text or JSON.")
+    return HttpResponse(
+        status_code=response.status_code,
+        headers={k: v for k, v in response.headers.items() if k != "content-length"},
+        body=bytes(response.body).decode("utf-8"),
+    )
 
 
 def _target_extension_id(extension_id: str) -> str:
@@ -148,72 +169,29 @@ def _require_method_access(
         )
 
 
-async def _require_enabled_extension(target_extension_id: str, user_id: str) -> None:
-    extension = await get_installed_extension(target_extension_id)
-    if not extension or not extension.active:
-        raise PermissionError(
-            f"Target extension '{target_extension_id}' is not installed or enabled."
-        )
-
-    active_extensions = await get_user_active_extensions_ids(user_id)
-    if target_extension_id not in active_extensions:
-        raise PermissionError(
-            f"Target extension '{target_extension_id}' is not active for this user."
-        )
+async def _require_enabled_extension(ext_id: str, user_id: str) -> InstallableExtension:
+    extension = await get_installed_extension(ext_id)
+    if (
+        not extension
+        or not extension.active
+        or not core_app_extra.wasm_extension_registry.get(ext_id)
+    ):
+        raise PermissionError("WASM extension is not installed or enabled.")
+    entry = await get_user_extension(user_id, ext_id)
+    if not entry or not entry.active or not entry.has_access:
+        raise PermissionError("WASM extension is not active for this user.")
+    return extension
 
 
 def _extension_api_path(path: str) -> str:
-    parts = urlsplit(path)
-    if parts.scheme or parts.netloc:
-        raise PermissionError("Extension API request path must be relative.")
-    if parts.fragment:
-        raise PermissionError("Extension API request path cannot include a fragment.")
-    if not parts.path.startswith("/api/"):
-        raise PermissionError("Extension API request path must start with '/api/'.")
-
-    decoded_path = unquote(parts.path)
-    path_parts = decoded_path.split("/")
-    if any(part == ".." for part in path_parts):
-        raise PermissionError("Extension API request path cannot traverse directories.")
-
-    normalized = posixpath.normpath(decoded_path)
-    if normalized != decoded_path.rstrip("/") or not normalized.startswith("/api/"):
-        raise PermissionError("Extension API request path is invalid.")
-
-    return urlunsplit(("", "", parts.path, parts.query, ""))
-
-
-async def _read_limited_response(
-    response: httpx.Response,
-    *,
-    max_response_bytes: int | None = None,
-) -> bytes:
-    limit = (
-        EXTENSION_API_MAX_RESPONSE_BYTES
-        if max_response_bytes is None
-        else max_response_bytes
-    )
-    chunks: list[bytes] = []
-    size = 0
-    async for chunk in response.aiter_bytes():
-        size += len(chunk)
-        if limit > 0 and size > limit:
-            raise ValueError("Extension API response is too large.")
-        chunks.append(chunk)
-    return b"".join(chunks)
-
-
-def _timeout_seconds(timeout_ms: int | None, default: float) -> float | None:
-    if timeout_ms is None:
-        return default
-    if timeout_ms <= 0:
-        return None
-    return timeout_ms / 1000
-
-
-def _response_headers(headers: dict[str, str]) -> dict[str, str]:
-    return {
-        key: value
-        for key, value in headers.items()
-        if key.lower() not in _FORBIDDEN_RESPONSE_HEADERS
-    }
+    route = path.partition("?")[0]
+    if (
+        not re.fullmatch(r"/[A-Za-z0-9._~/-]*", route)
+        or "//" in route
+        or any(part in {".", ".."} for part in route.split("/"))
+        or "#" in path
+        or not path.isascii()
+        or not path.isprintable()
+    ):
+        raise PermissionError("Invalid target-relative extension API path.")
+    return path
