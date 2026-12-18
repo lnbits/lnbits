@@ -505,6 +505,7 @@ async def test_send_email_notification_and_send_email(
         settings.lnbits_email_notifications_enabled = original_email_enabled
 
     smtp_server = MagicMock()
+    smtp_server.sendmail.return_value = {}
     smtp_context = MagicMock()
     smtp_context.__enter__.return_value = smtp_server
     smtp_context.__exit__.return_value = None

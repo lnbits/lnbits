@@ -1024,6 +1024,7 @@ closes its outbound WebSockets.
 | Publish signed Nostr events                      | `nostr.publish`; public WSS relays with host-enforced limits                                 |
 | Another extension's API                          | `extension.api.request`; approved target/read-write policy and interactive account token     |
 | Core user notifications                          | `notifications.send_user_notification`; resolved user's saved channel settings               |
+| Messages to extension-selected recipients        | [Messaging](#sending-messages) requires a separate grant per channel                         |
 | Server-published channel messages                | `websocket.publish`; approved rate policy                                                    |
 | Outbound WebSocket connections                   | `websocket.connect` in an admin-only extension, with an `events.onWebSocket` handler         |
 | Browser channel access                           | `websocket.subscribe`; parent-managed connection                                             |
@@ -1216,12 +1217,15 @@ permission. A public append must target the transaction owner.
 
 #### Schedules and notifications
 
-| Host method                            | Permission                                | Contexts                 | Ownership and limits                                                                   |
-| -------------------------------------- | ----------------------------------------- | ------------------------ | -------------------------------------------------------------------------------------- |
-| `scheduler.set`                        | `scheduler.user` or `scheduler.extension` | User route, Admin route  | Requires the grant for the requested scope and an approved handler, cron and timezone. |
-| `scheduler.list`                       | None                                      | User route, Admin route  | Lists jobs in the authorized scope, even after grant revocation.                       |
-| `scheduler.delete`                     | None                                      | User route, Admin route  | Deletes an idle job in that scope, even after grant revocation.                        |
-| `notifications.send_user_notification` | `notifications.send_user_notification`    | User, invoice-paid event | Uses the saved channels of the user or the event wallet's owner.                       |
+| Host method                            | Permission                                | Contexts                       | Ownership and limits                                                                   |
+| -------------------------------------- | ----------------------------------------- | ------------------------------ | -------------------------------------------------------------------------------------- |
+| `scheduler.set`                        | `scheduler.user` or `scheduler.extension` | User route, Admin route        | Requires the grant for the requested scope and an approved handler, cron and timezone. |
+| `scheduler.list`                       | None                                      | User route, Admin route        | Lists jobs in the authorized scope, even after grant revocation.                       |
+| `scheduler.delete`                     | None                                      | User route, Admin route        | Deletes an idle job in that scope, even after grant revocation.                        |
+| `notifications.send_user_notification` | `notifications.send_user_notification`    | User, invoice-paid event       | Uses the saved channels of the user or the event wallet's owner.                       |
+| `messaging.send_email`                 | `messaging.send_email`                    | User route, invoice-paid event | Up to ten email addresses per call.                                                    |
+| `messaging.send_nostr_dm`              | `messaging.send_nostr_dm`                 | User route, invoice-paid event | One npub via the server's configured relays.                                           |
+| `messaging.send_telegram_message`      | `messaging.send_telegram_message`         | User route, invoice-paid event | One chat ID or channel username via the server's bot.                                  |
 
 [Schedule management](../lnbits/core/wasm_ext/api/scheduler.py) always checks
 the extension and scope. On a user route, an active account can manage its own
@@ -1764,6 +1768,68 @@ the event wallet and logged-in user. A queued response is not a delivery receipt
 
 Sources: [wallet and notification methods](../lnbits/core/wasm_ext/api/host.py),
 [payment events](../lnbits/core/wasm_ext/wasm/events.py).
+
+### Sending messages
+
+Use `notifications.send_user_notification` for the LNbits user's saved channels.
+Use [`messaging`](../lnbits/core/wasm_ext/api/messaging.py) when the extension
+chooses the recipient, for example to confirm an order or notify a merchant.
+Each method requires its own High-risk permission with the same ID. Request
+only the channels you need. The administrator grants them at installation
+or in **Extension Permissions**. The server supplies the sender credentials.
+
+Send from an authenticated user route or a wallet-bound invoice-paid event
+after committing storage changes. Public routes (including `ownerContext`),
+admin routes, scheduled jobs and socket callbacks cannot send. Check that the
+recipient belongs to the order and prevent duplicate sends in the extension.
+Never expose an unrestricted forwarding endpoint.
+
+```ts
+const result = await sdk.messaging.sendEmail({
+  to: [order.email],
+  subject: 'Order received',
+  message: trackingLink
+})
+if (!result.success) console.warn(result.error)
+
+await sdk.messaging.sendNostrDm({npub: order.npub, message: trackingLink})
+await sdk.messaging.sendTelegramMessage({
+  chatId: merchant.chatId,
+  message: 'New order'
+})
+```
+
+Import the required functions from `lnbits:extension/messaging`.
+
+```wit
+interface messaging {
+    record email { to: list<string>, subject: string, message: string }
+    record nostr-dm { npub: string, message: string }
+    record telegram-message { chat-id: string, message: string }
+    record send-response { success: bool, error: option<string> }
+    send-email: func(request: email) -> send-response;
+    send-nostr-dm: func(request: nostr-dm) -> send-response;
+    send-telegram-message: func(request: telegram-message) -> send-response;
+}
+```
+
+- Enable the corresponding provider under **Admin → Notifications**. For Nostr
+  also set **Extension DM relays** (`lnbits_nostr_messaging_relays`). A bare
+  npub supplies no relay hints. LNbits sends the configured NIP-17 or NIP-04
+  message to up to ten administrator-selected public WSS relays. Choose relays
+  the recipient reads. An empty list disables extension DMs.
+- Send up to 4,096 characters of plain text. Email accepts a single-line
+  subject of up to 200 characters and 1–10 distinct addresses hidden from
+  each other. Telegram accepts a numeric chat ID or an `@channel` username.
+- Across channels, LNbits allows 12 recipient attempts per owner and 60 per
+  extension in a rolling minute, in memory. DMs also count toward the
+  [Nostr publication limits](#nostr). Invalid input, missing permissions,
+  disallowed contexts and exceeded messaging limits reject the host call.
+- The call waits up to five seconds within the invocation budget. Success
+  means SMTP accepted every address, Telegram returned `ok`, or at least one
+  relay acknowledged the event. Delivery and reading remain unconfirmed.
+  Failures return `not_configured`, `send_failed` or `timeout`. Some recipients
+  may already have received the message, so avoid automatic retries.
 
 ## Scheduled work
 

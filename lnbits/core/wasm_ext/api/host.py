@@ -12,6 +12,7 @@ from bolt11 import Bolt11Exception
 from bolt11 import decode as bolt11_decode
 from loguru import logger
 
+from lnbits.core.models.extensions import WasmInvocation
 from lnbits.core.models.payments import Payment, PaymentExtensionContext
 from lnbits.core.models.users import Account, UserNotifications
 from lnbits.core.models.wallets import Wallet, WalletType
@@ -119,12 +120,14 @@ class ExtensionHostAPI:
         self.runtime_limits = runtime_limits or {}
         self.storage = StorageSession(extension_id, self.owner_id, self.runtime_limits)
         from .assets import ExtensionAssetsAPI
+        from .messaging import ExtensionMessagingAPI
         from .nostr import ExtensionNostrAPI
         from .onchain import ExtensionOnchainAPI
         from .utils import ExtensionAPIUtils
         from .websocket_api import ExtensionWebsocketAPI
 
         self.assets = ExtensionAssetsAPI(self)
+        self.messaging = ExtensionMessagingAPI(self)
         self.nostr = ExtensionNostrAPI(self)
         self.onchain = ExtensionOnchainAPI(self)
         self.scheduler = ExtensionSchedulerAPI(self)
@@ -1415,6 +1418,20 @@ class ExtensionHostAPI:
             "websocket",
             "websocket-handshake",
         }
+
+    def is_invoice_paid_event(self, invocation: WasmInvocation | None) -> bool:
+        # Public owner-context routes also use "event". Only the invoice
+        # dispatcher supplies this trusted trigger and wallet binding.
+        return bool(
+            self.context == "event"
+            and invocation
+            and invocation.extension_id == self.extension_id
+            and invocation.trigger_type == "event"
+            and invocation.event_type == "invoice_paid"
+            and invocation.wallet_id
+            and self.owner_id
+            and invocation.user_id == self.owner_id
+        )
 
     def _require_owner_id(self) -> str:
         if not self.owner_id:

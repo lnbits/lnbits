@@ -40,7 +40,7 @@
           <q-item-section>
             <q-item-label>Nostr message format</q-item-label>
             <q-item-label caption>
-              Used for all Nostr notifications.
+              Used for Nostr notifications and extension messages.
             </q-item-label>
           </q-item-section>
           <q-item-section>
@@ -55,6 +55,29 @@
                 {label: 'NIP-17', value: 'nip17'},
                 {label: 'NIP-04', value: 'nip04'}
               ]"
+            />
+          </q-item-section>
+        </q-item>
+        <q-item>
+          <q-item-section>
+            <q-item-label>Extension DM relays</q-item-label>
+            <q-item-label caption>
+              Enter up to 10 public wss:// relay URLs for messages to npubs.
+              Leave empty to disable extension DMs.
+            </q-item-label>
+          </q-item-section>
+          <q-item-section>
+            <q-select
+              dense
+              filled
+              multiple
+              use-input
+              use-chips
+              hide-dropdown-icon
+              new-value-mode="add-unique"
+              :max-values="10"
+              aria-label="Extension DM relays"
+              v-model="formData.lnbits_nostr_messaging_relays"
             />
           </q-item-section>
         </q-item>
