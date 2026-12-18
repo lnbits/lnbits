@@ -23,10 +23,17 @@ async def background_payment_extra(
     extension_id: str,
     wallet: Wallet,
     payment_request: str,
-    amount_msat: int,
+    fetch_only: bool = False,
 ) -> dict[str, Any]:
+    invoice = bolt11_decode(payment_request)
+    amount_msat = int(invoice.amount_msat or 0)
+    if amount_msat <= 0:
+        raise PermissionError("Background payments require an invoice amount.")
+
     grant = await _background_payment_grant(extension_id, wallet, amount_msat)
-    await _check_destination_policy(extension_id, wallet, grant, payment_request)
+    await _check_destination_policy(
+        extension_id, wallet, grant, invoice.payment_hash, fetch_only=fetch_only
+    )
 
     return {
         "tag": extension_id,
@@ -36,14 +43,6 @@ async def background_payment_extra(
         "background_wallet_id": wallet.source_wallet_id,
         "background_destination_policy": grant.destination_policy.value,
     }
-
-
-def invoice_amount_msat(payment_request: str) -> int:
-    invoice = bolt11_decode(payment_request)
-    amount_msat = int(invoice.amount_msat or 0)
-    if amount_msat <= 0:
-        raise PermissionError("Background payments require an invoice amount.")
-    return amount_msat
 
 
 async def _background_payment_grant(
@@ -96,22 +95,43 @@ async def _check_destination_policy(
     extension_id: str,
     wallet: Wallet,
     grant: ExtensionBackgroundPaymentGrant,
-    payment_request: str,
+    payment_hash: str,
+    *,
+    fetch_only: bool,
 ) -> None:
-    if (
+    external_allowed = (
         grant.destination_policy
         == ExtensionBackgroundPaymentDestinationPolicy.EXTERNAL_ALLOWED
-    ):
+    )
+    if fetch_only and external_allowed:
         return
 
-    payment_hash = bolt11_decode(payment_request).payment_hash
-    internal_payment = await check_internal(payment_hash)
-    if not internal_payment:
-        _deny(extension_id, wallet, 0, "external destination not allowed")
+    try:
+        internal_payment = await check_internal(payment_hash)
+        if not internal_payment and external_allowed:
+            return
+        destination = None
+        if internal_payment:
+            if internal_payment.wallet_id == wallet.source_wallet_id:
+                destination = wallet
+            else:
+                destination = await get_wallet(internal_payment.wallet_id)
+    except Exception:
+        raise PermissionError(
+            "Could not validate background payment destination."
+        ) from None
 
-    destination_wallet = await get_wallet(internal_payment.wallet_id)
-    if not destination_wallet or destination_wallet.user != wallet.user:
-        _deny(extension_id, wallet, 0, "destination wallet is not owned by user")
+    if not destination:
+        _deny(extension_id, wallet, 0, "Background payment destination not allowed.")
+    if not fetch_only and destination.source_wallet_id == wallet.source_wallet_id:
+        _deny(
+            extension_id,
+            wallet,
+            0,
+            "Background payments to the same wallet are not allowed.",
+        )
+    if not external_allowed and destination.user != wallet.user:
+        _deny(extension_id, wallet, 0, "Background payment destination not allowed.")
 
 
 def _deny(extension_id: str, wallet: Wallet, amount_msat: int, reason: str) -> NoReturn:
