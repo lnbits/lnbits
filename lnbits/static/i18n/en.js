@@ -1162,10 +1162,19 @@ window.localisation.en = {
   enable_lightning_address: 'Enable Lightning Addresses',
   ln_address_mode: 'Lightning Address Resolution Mode',
   ln_address_core_first: 'Resolve from LNbits Core first',
-  ln_address_extension_first: 'Resolve from Pay Links extension first',
-  ln_address_extension_only: 'Resolve from Pay Links extension only',
+  ln_address_extension_first: 'Resolve from extension first',
+  ln_address_extension_only: 'Resolve from extension only',
   ln_address_mode_hint:
-    'Choose how LNbits should resolve Lightning Addresses. Using both LNbits Core and the Pay Links extension will have a small impact on performance.',
+    'Choose the order in which LNbits checks Core and the selected extension.',
+  ln_address_extension: 'Lightning Address Extension',
+  ln_address_default: 'No extension selected',
+  ln_address_install:
+    'Allow this extension to handle incoming Lightning address payments for this domain',
+  ln_address_install_warning:
+    'To use this extension for Lightning addresses, select it in Admin Settings → Payments → Lightning Addresses.',
+  ln_address_extension_unavailable: '{id} (unavailable)',
+  ln_address_extension_hint:
+    'Only select a trusted extension. It can redirect incoming payments for this domain.',
   enable_lightning_address_for_all_wallets:
     'Enable Lightning Addresses for all LNbits wallets',
   allow_users_specify_lightning_addresses:

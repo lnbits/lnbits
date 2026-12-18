@@ -209,9 +209,18 @@ window.PageExtensions = {
           source_repo: release.source_repo,
           payment_hash: release.payment_hash,
           version: release.version,
-          permissions: grantedPermissions
+          permissions: grantedPermissions,
+          use_for_lightning_addresses:
+            release.can_select_ln_address === true &&
+            release.useForLightningAddresses === true
         })
         .then(response => {
+          if (response.data.ln_address_warning) {
+            Quasar.Notify.create({
+              type: 'warning',
+              message: this.$t('ln_address_install_warning')
+            })
+          }
           this.selectedExtension.inProgress = false
           const extension = this.extensions.find(
             ext => ext.id === this.selectedExtension.id
@@ -438,6 +447,7 @@ window.PageExtensions = {
             repo: release.repo
           }
           release.inProgress = false
+          release.useForLightningAddresses = false
           release.error = null
           release.loaded = false
           release.isInstalled = this.isInstalledVersion(

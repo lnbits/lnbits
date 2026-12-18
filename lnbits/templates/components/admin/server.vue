@@ -257,7 +257,7 @@
       :caption="$t('lightning_addresses_desc')"
     >
       <q-card-section class="row q-col-gutter-lg">
-        <div class="col-12">
+        <div class="col-12 col-md-6">
           <q-select
             dense
             filled
@@ -277,6 +277,18 @@
                 value: 'extension_only'
               }
             ]"
+          ></q-select>
+        </div>
+        <div class="col-12 col-md-6">
+          <q-select
+            dense
+            filled
+            emit-value
+            map-options
+            v-model="formData.lnbits_ln_address_extension"
+            :label="$t('ln_address_extension')"
+            :hint="$t('ln_address_extension_hint')"
+            :options="addressExtensionOptions"
           ></q-select>
         </div>
         <div

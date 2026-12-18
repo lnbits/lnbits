@@ -49,6 +49,7 @@ from lnbits.core.services.payments import (
     fundingsource_invoice_producer,
 )
 from lnbits.core.services.scheduler import scheduler, stop_scheduler_safely
+from lnbits.core.services.settings import initialize_ln_address_extension
 from lnbits.core.tasks import (
     audit_queue,
     collect_exchange_rates_data,
@@ -115,6 +116,7 @@ async def startup(app: FastAPI):
     # check extensions after restart
     if not settings.lnbits_extensions_deactivate_all:
         await check_and_register_extensions(app)
+        await initialize_ln_address_extension()
 
     log_server_info()
 

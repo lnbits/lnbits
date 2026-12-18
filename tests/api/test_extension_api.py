@@ -19,6 +19,7 @@ from lnbits.core.crud.extensions import (
     get_user_extension,
     update_user_extension,
 )
+from lnbits.core.crud.settings import get_settings_field, set_settings_field
 from lnbits.core.crud.users import get_account, update_account
 from lnbits.core.crud.wallets import create_wallet
 from lnbits.core.db import db
@@ -43,6 +44,8 @@ from lnbits.core.models.extensions import (
     wasm_extension_icon_url,
 )
 from lnbits.core.models.users import AccountId
+from lnbits.core.services import lnurl
+from lnbits.core.services.extensions import uninstall_extension
 from lnbits.core.services.payments import create_wallet_invoice
 from lnbits.core.services.users import create_user_account
 from lnbits.core.views.extension_api import (
@@ -75,7 +78,11 @@ from lnbits.decorators import check_user_extension_access
 from lnbits.helpers import sha256s
 from lnbits.settings import Settings
 from lnbits.utils.safe_http import SafeHttpClient
-from tests.helpers import make_extension_release, make_installable_extension
+from tests.helpers import (
+    make_extension_release,
+    make_installable_extension,
+    make_lnurl_pay_response,
+)
 
 
 @pytest.mark.anyio
@@ -172,6 +179,8 @@ async def test_extension_api_install_details_and_release_endpoints(mocker):
 
     installed = await api_install_extension(create_data)
     assert installed.code == ext_id
+    assert "ln_address_warning" not in installed.model_dump()
+    assert "ln_address_warning" not in Extension.model_fields
     activate_mock.assert_awaited_once()
 
     mocker.patch.object(
@@ -202,6 +211,7 @@ async def test_extension_api_install_details_and_release_endpoints(mocker):
     await create_installed_extension(installed_ext)
     releases = await get_extension_releases(ext_id)
     assert releases[0].paid_sats == 55
+    assert not releases[0].can_select_ln_address
 
     config = ExtensionConfig(
         name=ext_id,
@@ -216,6 +226,8 @@ async def test_extension_api_install_details_and_release_endpoints(mocker):
     )
     release_info = await get_extension_release("org", ext_id, "v1.0.0")
     assert release_info["is_version_compatible"] is True
+    assert "lightning_address_handler" not in release_info
+    assert "can_select_ln_address" not in release_info
 
 
 @pytest.mark.anyio
@@ -372,6 +384,7 @@ async def test_explicit_wasm_release_loads_install_permissions(
         max_lnbits_version=None,
         extension_type="wasm",
         permissions=config_permissions,
+        api_routes=[{"lightning_address_handler": True}],
     )
 
     async def fetch_manifest(url):
@@ -398,6 +411,8 @@ async def test_explicit_wasm_release_loads_install_permissions(
     assert releases[0].extension_type == "wasm"
     assert releases[0].manifest_type == ExtensionManifestType.WASM
     assert releases[0].permissions == config_permissions
+    assert "lightning_address_handler" not in releases[0].model_dump()
+    assert "can_select_ln_address" not in releases[0].model_dump()
     fetch_config_mock.assert_awaited_once_with(details_link)
 
     fetch_config_mock.reset_mock()
@@ -410,17 +425,28 @@ async def test_explicit_wasm_release_loads_install_permissions(
     assert non_wasm_releases[0].permissions == []
     fetch_config_mock.assert_not_awaited()
 
+    without_handler = releases[0].model_copy(
+        update={"lightning_address_handler": False}
+    )
     mocker.patch.object(
         InstallableExtension,
         "get_extension_releases",
-        mocker.AsyncMock(return_value=releases),
+        mocker.AsyncMock(return_value=[*releases, without_handler]),
     )
-    mocker.patch(
+    installed = mocker.patch(
         "lnbits.core.views.extension_api.get_installed_extension",
         mocker.AsyncMock(return_value=None),
     )
     api_releases = await get_extension_releases(ext_id)
     assert api_releases[0].permissions == config_permissions
+    assert api_releases[0].model_dump()["can_select_ln_address"] is True
+    assert "lightning_address_handler" not in api_releases[0].model_dump()
+    assert not api_releases[1].can_select_ln_address
+    settings.lnbits_ln_address_extension = "other"
+    assert not (await get_extension_releases(ext_id))[0].can_select_ln_address
+    settings.lnbits_ln_address_extension = ""
+    installed.return_value = make_installable_extension(ext_id)
+    assert not (await get_extension_releases(ext_id))[0].can_select_ln_address
 
 
 @pytest.mark.anyio
@@ -444,6 +470,7 @@ async def test_extension_api_installs_wasm_with_granted_permissions(
         source_repo=release.source_repo,
         version=release.version,
         permissions=granted_permissions,
+        use_for_lightning_addresses=True,
     )
     original_data_folder = settings.lnbits_data_folder
     original_extensions_path = settings.lnbits_extensions_path
@@ -482,6 +509,7 @@ async def test_extension_api_installs_wasm_with_granted_permissions(
 
     assert installed.code == ext_id
     assert installed.is_wasm is True
+    assert settings.lnbits_ln_address_extension == ""
     assert stored is not None
     assert stored.permissions == [
         ExtensionPermission(
@@ -492,6 +520,256 @@ async def test_extension_api_installs_wasm_with_granted_permissions(
     ]
     register_wasm_routes_mock.assert_called_once_with(ext_id)
     ensure_schedules_mock.assert_awaited_once_with(ext_id)
+
+
+@pytest.fixture
+async def install_address_handler(app, tmp_path, settings, mocker, monkeypatch):
+    settings.lnbits_extensions_deactivate_all = False
+    settings.lnbits_baseurl = "https://example.com"
+    monkeypatch.setattr(settings, "lnbits_data_folder", str(tmp_path))
+    monkeypatch.setattr(settings, "lnbits_wasm_extensions_path", str(tmp_path / "wasm"))
+    mocker.patch.object(InstallableExtension, "download_archive", mocker.AsyncMock())
+    installed = []
+
+    async def install(ext_id, approve=False):
+        release = make_extension_release(ext_id)
+        mocker.patch.object(
+            InstallableExtension,
+            "get_extension_release",
+            mocker.AsyncMock(return_value=release),
+        )
+        config = _wasm_config(ext_id)
+        config.pop("permissions")
+        config["wasm"]["exports"] = [
+            {"name": name, "visibility": "public"} for name in ("address", "invoice")
+        ]
+        config["api_routes"] = [
+            {
+                "method": "GET",
+                "path": "/well-known/{username}",
+                "auth": "public",
+                "export": "address",
+                "lightning_address_handler": True,
+            },
+            {
+                "method": "GET",
+                "path": "/invoice/{username}",
+                "auth": "public",
+                "export": "invoice",
+                "openapi": "invoice.json",
+            },
+        ]
+        zip_path = tmp_path / "zips" / f"{ext_id}.zip"
+        zip_path.parent.mkdir(exist_ok=True)
+        with zipfile.ZipFile(zip_path, "w") as archive:
+            archive.writestr(f"{ext_id}/config.json", json.dumps(config))
+            archive.writestr(f"{ext_id}/extension.wasm", wat2wasm("(component)"))
+            archive.writestr(f"{ext_id}/invoice.json", '{"x-lnbits-local-lnurl":true}')
+        extension = await api_install_extension(
+            CreateExtension(
+                ext_id=ext_id,
+                archive=release.archive,
+                source_repo=release.source_repo,
+                version=release.version,
+                use_for_lightning_addresses=approve,
+            )
+        )
+
+        installed.append(ext_id)
+        return extension
+
+    yield install
+    for ext_id in installed:
+        if await get_installed_extension(ext_id):
+            await uninstall_extension(ext_id)
+
+
+@pytest.mark.anyio
+async def test_wasm_handler_install_approval(install_address_handler, settings):
+    first, second = [f"wasm_{uuid4().hex[:8]}" for _ in range(2)]
+    key = "lnbits_ln_address_extension"
+    try:
+        installed = await install_address_handler(first, approve=True)
+        assert "ln_address_warning" not in installed.model_dump()
+        assert settings.lnbits_ln_address_extension == first
+        saved = await get_settings_field(key)
+        assert saved and saved.value == first
+        other = await install_address_handler(second, approve=True)
+        assert other.ln_address_warning
+        assert other.model_dump()["ln_address_warning"] is True
+        assert settings.lnbits_ln_address_extension == first
+        saved = await get_settings_field(key)
+        assert saved and saved.value == first
+    finally:
+        await set_settings_field(key, "")
+    settings.lnbits_ln_address_extension = ""
+    await install_address_handler(second, approve=True)
+    assert settings.lnbits_ln_address_extension == ""
+    saved = await get_settings_field(key)
+    assert saved and saved.value == ""
+
+
+@pytest.mark.anyio
+async def test_python_handler_install_selection(settings, mocker, app):
+    key = "lnbits_ln_address_extension"
+    route = {"from_path": "/.well-known/lnurlp", "redirect_to_path": "/pay"}
+
+    async def install(code):
+        release = make_extension_release(code)
+        mocker.patch.object(
+            InstallableExtension, "get_extension_release", return_value=release
+        )
+        mocker.patch(
+            "lnbits.core.views.extension_api.install_extension",
+            return_value=Extension(code=code, is_valid=True),
+        )
+        mocker.patch(
+            "lnbits.core.views.extension_api.activate_extension",
+            side_effect=lambda ext: settings.activate_extension_paths(
+                ext.code, [route]
+            ),
+        )
+        return await api_install_extension(
+            CreateExtension(
+                ext_id=code,
+                archive=release.archive,
+                source_repo=release.source_repo,
+                version=release.version,
+            )
+        )
+
+    try:
+        await install("python_a")
+        assert settings.lnbits_ln_address_extension == "python_a"
+        saved = await get_settings_field(key)
+        assert saved and saved.value == "python_a"
+        assert (await install("python_b")).ln_address_warning
+        assert settings.lnbits_ln_address_extension == "python_a"
+        await set_settings_field(key, "")
+        settings.lnbits_ln_address_extension = ""
+        assert (await install("python_c")).ln_address_warning
+        assert settings.lnbits_ln_address_extension == ""
+    finally:
+        await set_settings_field(key, "")
+
+
+@pytest.mark.anyio
+async def test_wasm_lightning_address_dispatch(
+    install_address_handler, settings, mocker, http_client
+):
+    owner = f"wasm_{uuid4().hex[:8]}"
+    await install_address_handler(owner)
+    settings.lnbits_ln_address_extension = owner
+    path = "/.well-known/lnurlp/Alice"
+    callback = f"{settings.lnbits_baseurl}/api/v1/ext/{owner}/invoice/alice"
+    pay = {
+        "tag": "payRequest",
+        "minSendable": 1000,
+        "maxSendable": 100000,
+        "metadata": '[["text/plain","Alice"],["text/identifier","alice@example.com"]]',
+        "callback": callback,
+    }
+    invoke = mocker.patch(
+        "lnbits.core.wasm_ext.routes.api.invoke_wasm_extension_export",
+        side_effect=[
+            pay,
+            {"pr": "invoice"},
+            {**pay, "callback": "https://other.example/pay"},
+        ],
+    )
+    network = mocker.patch.object(lnurl, "_send_lnurl_request")
+    response = await lnurl.request_lnurl_json(settings.lnbits_baseurl + path)
+    assert response["callback"] == callback
+    assert invoke.await_args.args == (owner, "address", {"username": "alice"})
+    target = f"/api/v1/ext/{owner}/well-known/alice"
+    assert invoke.await_args.kwargs["path"] == target
+    assert not lnurl._is_local_lnurl_url(httpx.URL(settings.lnbits_baseurl + target))
+    await lnurl.request_lnurl_json(callback, params={"amount": 21000})
+    assert invoke.await_args.args == (
+        owner,
+        "invoice",
+        {"username": "alice", "amount": "21000"},
+    )
+    network.assert_not_called()
+    external = await http_client.get(path)
+    assert external.json()["callback"] == "https://other.example/pay"
+
+
+@pytest.mark.anyio
+async def test_lightning_address_extension_selection(
+    install_address_handler,
+    settings,
+    http_client,
+    superuser_token,
+    user_headers_from,
+    mocker,
+):
+    headers = {"Authorization": f"Bearer {superuser_token}"}
+    url = "/admin/api/v1/settings"
+    path = "/.well-known/lnurlp/alice"
+    first, second = [f"wasm_{uuid4().hex[:8]}" for _ in range(2)]
+    python_ext = make_installable_extension(f"py_{uuid4().hex[:8]}")
+
+    async def select(ext_id, auth=headers):
+        return await http_client.put(
+            url, headers=auth, json={"lnbits_ln_address_extension": ext_id}
+        )
+
+    await install_address_handler(first)
+    await install_address_handler(second)
+    assert settings.find_extension_redirect(path, []) is None
+    await create_installed_extension(python_ext)
+    try:
+        settings.activate_extension_paths(
+            python_ext.id,
+            [{"from_path": "/.well-known/lnurlp", "redirect_to_path": "/pay"}],
+        )
+        assert settings.find_extension_redirect(path, []) is None
+        assert (await select(python_ext.id)).status_code == 200
+        assert settings.find_extension_redirect(path, []).ext_id == python_ext.id
+        info = (await http_client.get(url, headers=headers)).json()
+        assert info["ln_address_extensions"] == {
+            python_ext.id: python_ext.name,
+            first: "WASM Demo",
+            second: "WASM Demo",
+        }
+        assert (await select(first, user_headers_from)).status_code == 403
+        assert (await select("x" * 256)).status_code == 200
+        assert settings.find_extension_redirect(path, []) is None
+        assert (await select("x" * 257)).status_code == 400
+        assert settings.lnbits_ln_address_extension == "x" * 256
+        invoke = mocker.patch(
+            "lnbits.core.wasm_ext.routes.api.invoke_wasm_extension_export",
+            return_value=make_lnurl_pay_response().model_dump(mode="json"),
+        )
+        for ext_id in (first, python_ext.id, second):
+            assert (await select(ext_id)).status_code == 200
+            assert settings.find_extension_redirect(path, []).ext_id == ext_id
+            if ext_id != python_ext.id:
+                response = await http_client.get(path)
+                assert response.json()["tag"] == "payRequest"
+                assert invoke.await_args.args[0] == ext_id
+
+        await api_deactivate_extension(second)
+        assert settings.find_extension_redirect(path, []) is None
+        info = (await http_client.get(url, headers=headers)).json()
+        assert info["lnbits_ln_address_extension"] == second
+        assert second not in info["ln_address_extensions"]
+        assert (await select("")).status_code == 200
+        assert settings.find_extension_redirect(path, []) is None
+
+        await api_activate_extension(second)
+        assert settings.find_extension_redirect(path, []) is None
+        assert (await select(second)).status_code == 200
+        assert settings.find_extension_redirect(path, []).ext_id == second
+        await api_uninstall_extension(second)
+        assert settings.find_extension_redirect(path, []) is None
+        assert settings.lnbits_ln_address_extension == second
+        assert (await select("")).status_code == 200
+        assert settings.find_extension_redirect(path, []) is None
+    finally:
+        settings.deactivate_extension_paths(python_ext.id)
+        await delete_installed_extension(ext_id=python_ext.id)
 
 
 @pytest.mark.anyio

@@ -384,8 +384,9 @@ def test_exchange_rate_provider_convert_ticker():
     assert invalid_provider.convert_ticker("USD") == "USD"
 
 
-def test_installed_extensions_settings_activate_and_deactivate_paths():
-    installed = InstalledExtensionsSettings()
+def test_installed_extensions_settings_activate_and_deactivate_paths(settings):
+    installed = settings
+    installed.lnbits_ln_address_extension = "lnurlp"
     redirects = [
         {
             "from_path": "/.well-known/lnurlp",
@@ -406,6 +407,62 @@ def test_installed_extensions_settings_activate_and_deactivate_paths():
     assert installed.find_extension_redirect("/.well-known/lnurlp", []) is None
 
 
+def test_explicit_lightning_address_handler_survives_reregistration(
+    settings: Settings, lnurlp: RedirectPath
+):
+    path = "/.well-known/lnurlp/alice"
+    settings.lnbits_ln_address_extension = "lnurlp"
+    settings.activate_extension_paths("lnurlp", [lnurlp_redirect_path])
+    settings.activate_extension_paths("other", [lnurlp_redirect_path])
+    settings.activate_extension_paths("lnurlp", [lnurlp_redirect_path])
+    assert settings.find_extension_redirect(path, []) == lnurlp
+
+    settings.lnbits_ln_address_extension = ""
+    assert settings.find_extension_redirect(path, []) is None
+
+
+@pytest.mark.parametrize("order", [("a", "b"), ("b", "a")])
+def test_lightning_address_selection_respects_host_filters(settings, order):
+    path = "/.well-known/lnurlp/alice"
+    routes = {
+        code: [{**lnurlp_redirect_path, "header_filters": {"host": f"{code}.example"}}]
+        for code in order
+    }
+    for code in order:
+        settings.activate_extension_paths(code, routes[code])
+
+    def resolve(host):
+        return settings.find_extension_redirect(path, [(b"host", host)])
+
+    assert resolve(b"a.example") is None
+    assert resolve(b"b.example") is None
+    settings.lnbits_ln_address_extension = "a"
+    assert resolve(b"a.example").ext_id == "a"
+    assert resolve(b"other.example") is None
+    assert resolve(b"b.example") is None
+    settings.deactivate_extension_paths("a")
+    assert resolve(b"a.example") is None
+    assert resolve(b"b.example") is None
+    settings.lnbits_ln_address_extension = "b"
+    assert resolve(b"b.example").ext_id == "b"
+    settings.activate_extension_paths("a", routes["a"])
+    assert resolve(b"a.example") is None
+    assert resolve(b"b.example").ext_id == "b"
+    settings.lnbits_ln_address_extension = ""
+    assert resolve(b"a.example") is None
+    assert resolve(b"b.example") is None
+
+
+def test_lightning_address_handlers_do_not_fall_through(
+    settings: Settings, lnurlp_with_headers: RedirectPath, lnurlp: RedirectPath
+):
+    settings.lnbits_extensions_redirects = [lnurlp_with_headers, lnurlp]
+    path = "/.well-known/lnurlp/alice"
+    assert settings.find_extension_redirect(path, []) is None
+    settings.lnbits_ln_address_extension = lnurlp.ext_id
+    assert settings.find_extension_redirect(path, []) == lnurlp
+
+
 def test_public_settings_include_burger_menu_background(settings: Settings):
     settings.lnbits_default_burger_menu_background = False
     settings.lnbits_blockexplorer_public_api = True
@@ -418,27 +475,18 @@ def test_public_settings_include_burger_menu_background(settings: Settings):
     assert UserUISettings.from_settings(settings).block_explorer_in_user_menu is True
 
 
-def test_installed_extensions_settings_detects_conflicting_redirects():
-    installed = InstalledExtensionsSettings(
-        lnbits_extensions_redirects=[
-            RedirectPath(
-                ext_id="ext_a",
-                from_path="/.well-known/lnurlp",
-                redirect_to_path="/api/v1/well-known",
-            )
-        ]
-    )
+@pytest.mark.parametrize("path", ["/pay", "/.well-known/other"])
+def test_installed_extensions_settings_detects_conflicting_redirects(path):
+    installed = InstalledExtensionsSettings()
+    redirects = [{"from_path": path, "redirect_to_path": "/api/v1/well-known"}]
+    installed.activate_extension_paths("ext_a", redirects)
 
     with pytest.raises(ValueError, match="Cannot redirect for extension 'ext_b'"):
-        installed.activate_extension_paths(
-            "ext_b",
-            ext_redirects=[
-                {
-                    "from_path": "/.well-known/lnurlp",
-                    "redirect_to_path": "/api/v1/well-known",
-                }
-            ],
-        )
+        installed.activate_extension_paths("ext_b", redirects)
+
+    installed.activate_extension_paths("ext_a", redirects)
+    redirect = installed.find_extension_redirect(f"{path}/alice", [])
+    assert redirect and redirect.ext_id == "ext_a"
 
 
 def test_settings_helper_methods(settings: Settings, mocker: MockerFixture):

@@ -616,6 +616,63 @@ Sources: [API routing](../lnbits/core/wasm_ext/routes/api.py),
 [UI routing](../lnbits/core/wasm_ext/routes/ui.py),
 [OpenAPI metadata](../lnbits/core/wasm_ext/routes/open_api.py).
 
+### Lightning addresses
+
+Mark one public GET route ending in `/{username}`. No other GET route may
+match the same addresses. For example, `GET /well-known/status` would
+conflict with `/well-known/{username}` for the username `status`.
+Declare both exports in this example as public in `wasm.exports`.
+
+```json
+{
+  "api_routes": [
+    {
+      "method": "GET",
+      "path": "/well-known/{username}",
+      "export": "address",
+      "auth": "public",
+      "lightning_address_handler": true
+    },
+    {
+      "method": "GET",
+      "path": "/invoice/{username}",
+      "export": "invoice",
+      "auth": "public",
+      "openapi": "invoice.json"
+    }
+  ]
+}
+```
+
+In **Admin Settings → Payments → Lightning Addresses**, select the active
+extension under **Lightning Address Extension** and save. This applies to the
+next request. Only select a trusted extension, since it can redirect incoming
+payments for the whole domain, including built-in addresses in extension-first mode.
+
+If no extension is selected, an administrator can also opt in when installing a
+new WASM extension. The checkbox starts unchecked. A new Python extension can
+be selected automatically if it is the only active Python handler. When upgrading
+LNbits from a version without this setting, LNbits preserves a sole active Python
+handler. If several Python handlers are active, select one in Admin Settings.
+
+Only one extension handles Lightning addresses for the instance. Its header
+filters still apply. Clearing the selection disables extension routing, even
+after a restart. Updating, disabling or removing an extension never transfers
+its addresses to another extension. If no extension is selected or the selected
+one is unavailable, Core can still answer unless the mode is extension only.
+
+For `alice@example.com`, the existing resolver dispatches
+`/.well-known/lnurlp/alice` to `/api/v1/ext/<id>/well-known/alice` and keeps its
+configured fallback behavior. Return a standard LUD-06 pay request with a callback,
+millisatoshi limits and a metadata string containing `text/plain` and the LUD-16
+`text/identifier`. The invoice must commit to the exact metadata string.
+
+For a local callback, use the configured LNbits base URL and include
+`{"x-lnbits-local-lnurl":true}` in the callback's `invoice.json` operation.
+This opts the route into existing same-instance dispatch. External callbacks
+use the normal LNURL destination checks. Invoice creation still needs its own
+permission.
+
 ### Downloadable files
 
 Use an HTTP route to export a backup, a QR image or a receipt. Request

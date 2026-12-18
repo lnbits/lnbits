@@ -15,6 +15,7 @@ from lnbits.core.crud.extensions import (
     grant_admin_extension_access,
     revoke_admin_extension_access,
 )
+from lnbits.core.crud.settings import set_settings_field
 from lnbits.core.crud.users import get_account, get_account_by_username
 from lnbits.core.crud.wallets import get_wallet, get_wallets_ids
 from lnbits.core.db import db
@@ -34,6 +35,7 @@ from lnbits.core.models.extensions import (
     ExtensionBackgroundPaymentGrantRequest,
     ExtensionConfig,
     ExtensionDownloadError,
+    ExtensionInstallResponse,
     ExtensionMeta,
     ExtensionPermissionCheckRequest,
     ExtensionPermissionCheckResponse,
@@ -41,6 +43,7 @@ from lnbits.core.models.extensions import (
     ExtensionPermissionsResponse,
     ExtensionPermissionsUpdate,
     ExtensionRelease,
+    ExtensionReleaseResponse,
     ExtensionReview,
     ExtensionReviewPaymentRequest,
     ExtensionReviewsStatus,
@@ -113,7 +116,7 @@ WALLET_PAYMENTS_WATCH_PERMISSION = "wallet.payments.watch"
 
 
 @extension_router.post("", dependencies=[Depends(check_admin)])
-async def api_install_extension(data: CreateExtension):
+async def api_install_extension(data: CreateExtension) -> ExtensionInstallResponse:
     release = await InstallableExtension.get_extension_release(
         data.ext_id, data.source_repo, data.archive, data.version
     )
@@ -133,6 +136,7 @@ async def api_install_extension(data: CreateExtension):
         icon=release.icon,
     )
 
+    new_install = await get_installed_extension(data.ext_id) is None
     try:
         extension = await install_extension(
             ext_info,
@@ -179,7 +183,6 @@ async def api_install_extension(data: CreateExtension):
 
     try:
         await activate_extension(extension)
-        return extension
     except Exception as exc:
         logger.warning(exc)
         await deactivate_extension(extension.code)
@@ -192,6 +195,12 @@ async def api_install_extension(data: CreateExtension):
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             detail=detail,
         ) from exc
+
+    response = ExtensionInstallResponse(**dict(extension))
+    await _select_ln_address_extension(
+        response, new_install=new_install, approved=data.use_for_lightning_addresses
+    )
+    return response
 
 
 @extension_router.get(
@@ -790,26 +799,30 @@ async def api_uninstall_extension(ext_id: str) -> SimpleStatus:
 
 
 @extension_router.get("/{ext_id}/releases", dependencies=[Depends(check_admin)])
-async def get_extension_releases(ext_id: str) -> list[ExtensionRelease]:
+async def get_extension_releases(ext_id: str) -> list[ExtensionReleaseResponse]:
     try:
-        extension_releases: list[ExtensionRelease] = (
-            await InstallableExtension.get_extension_releases(ext_id)
+        releases = await InstallableExtension.get_extension_releases(ext_id)
+        installed_ext = await get_installed_extension(ext_id)
+        can_select = (
+            not installed_ext
+            and settings.lnbits_admin_ui
+            and not settings.lnbits_ln_address_extension
         )
-        for release in extension_releases:
-            release.permissions = validate_extension_permissions(
+        responses = []
+        for release in releases:
+            response = ExtensionReleaseResponse(
+                **dict(release),
+                can_select_ln_address=can_select and release.lightning_address_handler,
+            )
+            response.permissions = validate_extension_permissions(
                 ext_id, release.permissions
             )
-
-        installed_ext = await get_installed_extension(ext_id)
-        if not installed_ext:
-            return extension_releases
-
-        for release in extension_releases:
-            payment_info = installed_ext.find_existing_payment(release.pay_link)
-            if payment_info:
-                release.paid_sats = payment_info.amount
-
-        return extension_releases
+            if installed_ext:
+                payment_info = installed_ext.find_existing_payment(release.pay_link)
+                if payment_info:
+                    response.paid_sats = payment_info.amount
+            responses.append(response)
+        return responses
 
     except Exception as exc:
         raise HTTPException(
@@ -1362,3 +1375,27 @@ def _background_destination_policy_covers(
         existing == requested
         or existing == ExtensionBackgroundPaymentDestinationPolicy.EXTERNAL_ALLOWED
     )
+
+
+async def _select_ln_address_extension(
+    extension: ExtensionInstallResponse, *, new_install: bool, approved: bool
+) -> None:
+    if not new_install or not settings.lnbits_admin_ui:
+        return
+    handlers = settings.ln_address_handlers
+    handler = next((r for r in handlers if r.ext_id == extension.code), None)
+    selected = settings.lnbits_ln_address_extension
+    if not handler or selected == extension.code:
+        return
+    if selected:
+        extension.ln_address_warning = True
+        return
+    if handler.is_wasm and not approved:
+        return
+    if not handler.is_wasm and any(
+        not r.is_wasm and r.ext_id != extension.code for r in handlers
+    ):
+        extension.ln_address_warning = True
+        return
+    await set_settings_field("lnbits_ln_address_extension", extension.code)
+    settings.lnbits_ln_address_extension = extension.code

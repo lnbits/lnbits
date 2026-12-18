@@ -141,6 +141,22 @@ window.app.component('lnbits-admin-server', {
     }
   },
   computed: {
+    addressExtensionOptions() {
+      const candidates = this.formData.ln_address_extensions || {}
+      const selected = this.formData.lnbits_ln_address_extension
+      const options = Object.entries(candidates).map(([value, name]) => ({
+        value,
+        label: name === value ? name : `${name} (${value})`
+      }))
+      if (selected && !Object.hasOwn(candidates, selected)) {
+        options.push({
+          value: selected,
+          label: this.$t('ln_address_extension_unavailable', {id: selected}),
+          disable: true
+        })
+      }
+      return [{value: '', label: this.$t('ln_address_default')}, ...options]
+    },
     lightningAddressBlacklistText: {
       get() {
         const value = this.formData.lnbits_wallet_lightning_address_blacklist

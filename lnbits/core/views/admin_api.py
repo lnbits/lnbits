@@ -55,6 +55,7 @@ from lnbits.task_manager import PublicTask, task_manager
 from .. import core_app_extra
 from ..crud import (
     get_admin_settings,
+    get_installed_extensions,
     get_super_settings,
     get_total_balance,
     reset_core_settings,
@@ -125,7 +126,12 @@ async def api_get_settings(
     account: Account = Depends(check_admin),
 ) -> AdminSettings | None:
     response.headers["Cache-Control"] = "no-store"
-    return await get_admin_settings(account.is_super_user)
+    admin_settings = await get_admin_settings(account.is_super_user)
+    if admin_settings:
+        candidates = await _ln_address_extensions()
+        if candidates:
+            admin_settings.ln_address_extensions = candidates
+    return admin_settings
 
 
 @admin_router.put(
@@ -399,6 +405,17 @@ def _build_pg_dump_env(database_url: str) -> dict[str, str]:
         if value is not None:
             env[variable] = ",".join(value) if isinstance(value, tuple) else str(value)
     return env
+
+
+async def _ln_address_extensions() -> dict[str, str]:
+    handlers = {r.ext_id for r in settings.ln_address_handlers}
+    if not handlers:
+        return {}
+    return {
+        ext.id: ext.name
+        for ext in await get_installed_extensions(active=True)
+        if ext.id in handlers
+    }
 
 
 def _check_funding_settings_access(fields: Iterable[str], account: Account) -> None:

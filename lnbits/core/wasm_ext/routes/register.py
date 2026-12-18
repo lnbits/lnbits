@@ -36,7 +36,7 @@ async def register_wasm_extension(app: FastAPI, ext_id: str) -> WasmExtension:
     core_app_extra.wasm_extension_registry.register(loaded)
     register_wasm_schedule_handlers(loaded)
 
-    settings.activate_extension_paths(ext_id, [])
+    settings.activate_extension_paths(ext_id, loaded.config.redirects())
     load_seconds = perf_counter() - load_started_at
     logger.info(
         f"Loaded WASM extension '{loaded.id}' "

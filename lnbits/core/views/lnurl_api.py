@@ -69,6 +69,8 @@ async def api_wallet_lightning_address_response(
     if core_response is not None:
         return core_response
     if mode == "extension_only":
+        if not settings.lnbits_ln_address_extension:
+            return LnurlErrorResponse(reason="No Lightning address extension selected.")
         return LnurlErrorResponse(
             reason="Lightning addresses are not supported on this instance."
         )
