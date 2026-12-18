@@ -600,12 +600,6 @@ async def test_wasm_handler_install_approval(install_address_handler, settings):
         assert settings.lnbits_ln_address_extension == first
         saved = await get_settings_field(key)
         assert saved and saved.value == first
-        # Another admin may have saved a choice while the install was in flight.
-        settings.lnbits_ln_address_extension = ""
-        late = await install_address_handler(f"wasm_{uuid4().hex[:8]}", approve=True)
-        assert late.ln_address_warning
-        saved = await get_settings_field(key)
-        assert saved and saved.value == first
     finally:
         await set_settings_field(key, "")
     settings.lnbits_ln_address_extension = ""

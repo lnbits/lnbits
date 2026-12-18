@@ -15,7 +15,7 @@ from lnbits.core.crud.extensions import (
     grant_admin_extension_access,
     revoke_admin_extension_access,
 )
-from lnbits.core.crud.settings import select_ln_address_extension_if_empty
+from lnbits.core.crud.settings import set_settings_field
 from lnbits.core.crud.users import get_account, get_account_by_username
 from lnbits.core.crud.wallets import get_wallet, get_wallets_ids
 from lnbits.core.db import db
@@ -1397,7 +1397,5 @@ async def _select_ln_address_extension(
     ):
         extension.ln_address_warning = True
         return
-    if await select_ln_address_extension_if_empty(extension.code):
-        settings.lnbits_ln_address_extension = extension.code
-    else:
-        extension.ln_address_warning = True
+    await set_settings_field("lnbits_ln_address_extension", extension.code)
+    settings.lnbits_ln_address_extension = extension.code

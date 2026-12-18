@@ -133,20 +133,6 @@ async def set_settings_field(id_: str, value: Any | None, tag: str | None = "cor
     )
 
 
-async def select_ln_address_extension_if_empty(ext_id: str) -> bool:
-    # A slow installation must not overwrite an admin choice or another install.
-    result = await db.execute(
-        """
-        INSERT INTO system_settings (id, value, tag)
-        VALUES ('lnbits_ln_address_extension', :value, 'core')
-        ON CONFLICT (id, tag) DO UPDATE SET value = :value
-        WHERE system_settings.value = :empty
-        """,
-        {"value": json.dumps(ext_id), "empty": json.dumps("")},
-    )
-    return result.rowcount == 1
-
-
 async def get_settings_by_tag(tag: str) -> dict[str, Any] | None:
     rows: list[dict] = await db.fetchall(
         "SELECT * FROM system_settings WHERE tag = :tag", {"tag": tag}
