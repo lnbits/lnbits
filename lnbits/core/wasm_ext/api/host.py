@@ -1155,24 +1155,33 @@ class ExtensionHostAPI:
         name="Extension API request",
         host_name="extension_api_request",
         sdk_name="request",
-        description="Call an allowed installed extension API.",
+        description="Call an approved WASM extension API from a signed-in user route.",
         required_permission="extension.api.request",
         require_auth=True,
     )
     async def extension_api_request(self, request: ExtensionApiRequest) -> HttpResponse:
 
-        policies = self.permission_policies.get("extension.api.request") or []
-        return await send_extension_api_request(
-            self.extension_id,
-            policies,
-            self.user_id,
-            self.access_token,
-            request,
-            timeout_ms=self.runtime_limits.get("wasm_runtime_http_timeout_ms"),
-            max_response_bytes=self.runtime_limits.get(
-                "wasm_runtime_max_http_response_bytes"
-            ),
-        )
+        from lnbits.core.services.extensions import cancellable_wasm_host_call
+
+        with cancellable_wasm_host_call(self.invocation_id) as invocation:
+            if (
+                self.context != "user"
+                or not invocation
+                or invocation.trigger_type != "http"
+            ):
+                raise PermissionError("Extension API calls require a user HTTP route.")
+            policies = self.permission_policies.get("extension.api.request") or []
+            return await send_extension_api_request(
+                self.extension_id,
+                policies,
+                self.user_id,
+                self.access_token,
+                request,
+                timeout_ms=self.runtime_limits.get("wasm_runtime_http_timeout_ms"),
+                max_response_bytes=self.runtime_limits.get(
+                    "wasm_runtime_max_http_response_bytes"
+                ),
+            )
 
     @extension_api_method(
         method_id="system.random_id",

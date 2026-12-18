@@ -1,31 +1,35 @@
+from contextlib import nullcontext
 from types import SimpleNamespace
-from typing import cast
 
-import httpx
 import pytest
-from pytest_mock.plugin import MockerFixture
+from fastapi import Response
 
+from lnbits.core.wasm_ext.api.host import ExtensionHostAPI
 from lnbits.core.wasm_ext.api.models import ExtensionApiRequest
 from lnbits.core.wasm_ext.client import extensions as extension_client
-from lnbits.settings import Settings
 
 
-def test_wasm_extension_api_path_validation():
-    assert (
-        extension_client._extension_api_path("/api/v1/payments?limit=1")
-        == "/api/v1/payments?limit=1"
-    )
-
-    for path, message in [
-        ("https://example.com/api/v1/payments", "relative"),
-        ("/wallet", "start with '/api/'"),
-        ("/api/v1/payments#frag", "fragment"),
-        ("/api/v1/../admin", "traverse"),
-        ("/api/v1/%2e%2e/admin", "traverse"),
-        ("/api//v1/payments", "invalid"),
-    ]:
-        with pytest.raises(PermissionError, match=message):
-            extension_client._extension_api_path(path)
+@pytest.mark.parametrize(
+    "path",
+    [
+        "https://example.com/items",
+        "items",
+        "/items#frag",
+        "/../admin",
+        "/%2e%2e/admin",
+        "/%252e%252e/admin",
+        "/a//b",
+        "//host",
+        "/a/./b",
+        "/a\\b",
+        "/a%2fb",
+        "/items\n",
+        "/a?b=1\r\n",
+    ],
+)
+def test_wasm_extension_api_path_validation(path):
+    with pytest.raises(PermissionError):
+        extension_client._extension_api_path(path)
 
 
 def test_wasm_extension_api_target_and_access_validation():
@@ -43,13 +47,13 @@ def test_wasm_extension_api_target_and_access_validation():
     read_request = ExtensionApiRequest(
         extension_id="target",
         method="GET",
-        path="/api/v1/demo",
+        path="/items",
         body=None,
     )
     write_request = ExtensionApiRequest(
         extension_id="target",
         method="POST",
-        path="/api/v1/demo",
+        path="/items",
         body="{}",
     )
     extension_client._require_method_access(
@@ -68,234 +72,98 @@ def test_wasm_extension_api_target_and_access_validation():
 
 
 @pytest.mark.anyio
-async def test_wasm_extension_api_request_enforces_auth_policy_and_user_enablement(
-    settings: Settings,
-    mocker: MockerFixture,
-):
-    settings.host = "127.0.0.1"
-    settings.port = 5000
+@pytest.mark.parametrize(
+    ("context", "trigger"),
+    [
+        ("event", "http"),
+        ("event", "payment"),
+        ("schedule", "schedule"),
+        ("websocket", "websocket"),
+        ("websocket-handshake", "websocket"),
+        ("admin", "http"),
+        ("user", "schedule"),
+        ("user", "websocket"),
+        ("user", "extension"),
+        ("public", "http"),
+    ],
+)
+async def test_only_interactive_user_routes(mocker, context, trigger):
     mocker.patch(
-        "lnbits.core.wasm_ext.client.extensions.get_installed_extension",
-        mocker.AsyncMock(return_value=SimpleNamespace(active=True)),
+        "lnbits.core.services.extensions.cancellable_wasm_host_call",
+        return_value=nullcontext(SimpleNamespace(trigger_type=trigger)),
     )
-    mocker.patch(
-        "lnbits.core.wasm_ext.client.extensions.get_user_active_extensions_ids",
-        mocker.AsyncMock(return_value=["target"]),
-    )
-    client = _FakeAsyncClient(
-        _FakeStreamResponse(
-            status_code=202,
-            headers={"set-cookie": "secret", "x-result": "ok"},
-            chunks=[b'{"accepted":true}'],
-        )
-    )
-    mocker.patch(
-        "lnbits.core.wasm_ext.client.extensions.httpx.AsyncClient",
-        client.factory,
-    )
-
-    response = await extension_client.send_extension_api_request(
+    host = ExtensionHostAPI(
         "caller",
-        [{"id": "target", "access": ["write"]}],
-        "user-id",
-        "access-token",
-        ExtensionApiRequest(
-            extension_id="target",
-            method="POST",
-            path="/api/v1/run?value=1",
-            body="{}",
-        ),
-        timeout_ms=750,
-        max_response_bytes=100,
+        [{"id": "extension.api.request", "policies": ["target"]}],
+        context=context,
+        user_id="user",
+        access_token="token",
     )
-
-    assert response.status_code == 202
-    assert response.body == '{"accepted":true}'
-    assert response.headers == {"x-result": "ok"}
-    assert client.kwargs["follow_redirects"] is False
-    assert client.kwargs["trust_env"] is False
-    assert client.kwargs["timeout"] == 0.75
-    assert (
-        client.stream_kwargs["url"] == "http://127.0.0.1:5000/target/api/v1/run?value=1"
-    )
-    assert client.stream_kwargs["headers"] == {"Authorization": "Bearer access-token"}
-
-
-@pytest.mark.anyio
-async def test_wasm_extension_api_request_rejects_missing_auth_and_disabled_targets(
-    mocker: MockerFixture,
-):
-    request = ExtensionApiRequest(
-        extension_id="target",
-        method="GET",
-        path="/api/v1/run",
-        body=None,
-    )
-    with pytest.raises(PermissionError, match="authentication"):
-        await extension_client.send_extension_api_request(
-            "caller",
-            ["target"],
-            None,
-            "access-token",
-            request,
-        )
-    with pytest.raises(PermissionError, match="access token"):
-        await extension_client.send_extension_api_request(
-            "caller",
-            ["target"],
-            "user-id",
-            None,
-            request,
-        )
-
-    mocker.patch(
-        "lnbits.core.wasm_ext.client.extensions.get_installed_extension",
-        mocker.AsyncMock(return_value=SimpleNamespace(active=False)),
-    )
-    with pytest.raises(PermissionError, match="not installed or enabled"):
-        await extension_client.send_extension_api_request(
-            "caller",
-            ["target"],
-            "user-id",
-            "access-token",
-            request,
-        )
-
-    mocker.patch(
-        "lnbits.core.wasm_ext.client.extensions.get_installed_extension",
-        mocker.AsyncMock(return_value=SimpleNamespace(active=True)),
-    )
-    mocker.patch(
-        "lnbits.core.wasm_ext.client.extensions.get_user_active_extensions_ids",
-        mocker.AsyncMock(return_value=[]),
-    )
-    with pytest.raises(PermissionError, match="not active for this user"):
-        await extension_client.send_extension_api_request(
-            "caller",
-            ["target"],
-            "user-id",
-            "access-token",
-            request,
+    with pytest.raises(PermissionError):
+        await host.extension_api_request(
+            ExtensionApiRequest(extension_id="target", path="/items", body=None)
         )
 
 
 @pytest.mark.anyio
-async def test_wasm_extension_api_request_rejects_oversized_body_and_response(
-    mocker: MockerFixture,
-):
-    mocker.patch(
-        "lnbits.core.wasm_ext.client.extensions.get_installed_extension",
-        mocker.AsyncMock(return_value=SimpleNamespace(active=True)),
-    )
-    mocker.patch(
-        "lnbits.core.wasm_ext.client.extensions.get_user_active_extensions_ids",
-        mocker.AsyncMock(return_value=["target"]),
-    )
-    with pytest.raises(ValueError, match="body is too large"):
-        await extension_client.send_extension_api_request(
-            "caller",
-            [{"id": "target", "access": ["write"]}],
-            "user-id",
-            "access-token",
-            ExtensionApiRequest.model_construct(
-                extension_id="target",
-                method="POST",
-                path="/api/v1/run",
-                body="x" * 65_537,
-            ),
-        )
-
-    with pytest.raises(ValueError, match="response is too large"):
-        await extension_client._read_limited_response(
-            cast(httpx.Response, _FakeStreamResponse(chunks=[b"12345", b"67890"])),
-            max_response_bytes=8,
-        )
-
-
-@pytest.mark.anyio
-async def test_wasm_extension_api_request_hides_transport_errors(
-    mocker: MockerFixture,
-):
-    mocker.patch(
-        "lnbits.core.wasm_ext.client.extensions.get_installed_extension",
-        mocker.AsyncMock(return_value=SimpleNamespace(active=True)),
-    )
-    mocker.patch(
-        "lnbits.core.wasm_ext.client.extensions.get_user_active_extensions_ids",
-        mocker.AsyncMock(return_value=["target"]),
-    )
-    client = _FakeAsyncClient(_FakeStreamError())
-    mocker.patch(
-        "lnbits.core.wasm_ext.client.extensions.httpx.AsyncClient",
-        client.factory,
-    )
-
-    with pytest.raises(ValueError, match="Extension API request failed"):
-        await extension_client.send_extension_api_request(
-            "caller",
-            ["target"],
-            "user-id",
-            "access-token",
-            ExtensionApiRequest(
-                extension_id="target",
-                method="GET",
-                path="/api/v1/run",
-                body=None,
-            ),
-        )
-
-
-class _FakeAsyncClient:
-    def __init__(self, response):
-        self.response = response
-        self.kwargs = {}
-        self.stream_kwargs = {}
-
-    def factory(self, **kwargs):
-        self.kwargs = kwargs
-        return self
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *_args):
-        return False
-
-    def stream(self, method, url, **kwargs):
-        self.stream_kwargs = {"method": method, "url": url, **kwargs}
-        return self.response
-
-
-class _FakeStreamResponse:
-    def __init__(
-        self,
-        *,
-        status_code: int = 200,
-        headers: dict[str, str] | None = None,
-        chunks: list[bytes] | None = None,
+async def test_peer_checks(mocker):
+    async def send(
+        target="target",
+        user: str | None = "user",
+        credential: str | None = "token",
+        **kwargs,
     ):
-        self.status_code = status_code
-        self.headers = headers or {}
-        self.encoding = "utf-8"
-        self._chunks = chunks or []
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *_args):
-        return False
-
-    async def aiter_bytes(self):
-        for chunk in self._chunks:
-            yield chunk
-
-
-class _FakeStreamError:
-    async def __aenter__(self):
-        raise httpx.RequestError(
-            "network failed",
-            request=httpx.Request("GET", "http://127.0.0.1"),
+        return await extension_client.send_extension_api_request(
+            "caller",
+            [target],
+            user,
+            credential,
+            ExtensionApiRequest(extension_id=target, path="/items", **kwargs),
         )
 
-    async def __aexit__(self, *_args):
-        return False
+    with pytest.raises(PermissionError, match="authentication"):
+        await send(user=None)
+    with pytest.raises(PermissionError, match="access token"):
+        await send(credential=None)
+    with pytest.raises(PermissionError, match="self"):
+        await send("caller")
+    with pytest.raises(ValueError, match="body is too large"):
+        await send(body="é" * 40000)
+    with pytest.raises(PermissionError, match="cannot write"):
+        await send(method="POST")
+    with pytest.raises(PermissionError, match="method"):
+        await send(method="HEAD")
+    installed = SimpleNamespace(
+        active=True,
+        permissions=[
+            SimpleNamespace(
+                id="extension.api.request", policies=["target", "python", "missing"]
+            )
+        ],
+    )
+    mocker.patch.object(
+        extension_client,
+        "get_installed_extension",
+        side_effect=lambda name: None if name == "missing" else installed,
+    )
+    mocker.patch.object(
+        extension_client,
+        "get_user_extension",
+        return_value=SimpleNamespace(active=True, has_access=True),
+    )
+    mocker.patch.object(
+        extension_client.core_app_extra.wasm_extension_registry,
+        "get",
+        side_effect=lambda name: None if name == "python" else object(),
+    )
+    for name in ("python", "missing"):
+        with pytest.raises(PermissionError, match="not installed"):
+            await send(name)
+    mocker.patch(
+        "lnbits.core.wasm_ext.routes.api.dispatch_wasm_api_request",
+        return_value=Response(
+            status_code=302, headers={"location": "https://example.org"}
+        ),
+    )
+    with pytest.raises(PermissionError, match="redirect"):
+        await send()

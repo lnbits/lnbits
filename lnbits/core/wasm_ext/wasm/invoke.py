@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from threading import BoundedSemaphore
 from typing import Any
 
 from wasmtime import Store, WasiConfig, component
@@ -19,6 +21,13 @@ from ..storage.transactions import owner_lock
 from .component import _wasm_component, _wasm_engine
 from .host import add_extension_host_imports
 from .loader import WasmExtension
+
+# Parent threads block in the host import. Never queue children behind them.
+_PEER_WORKERS = 4
+_peer_pool = ThreadPoolExecutor(
+    max_workers=_PEER_WORKERS, thread_name_prefix="wasm-peer"
+)
+_peer_slots = BoundedSemaphore(_PEER_WORKERS)
 
 _WASM_EPOCH_DEADLINE_TICKS = 1_000_000_000
 _WASM_UNLIMITED_FUEL = 2**63 - 1
@@ -88,7 +97,8 @@ async def invoke_wasm_extension_export(
         context={"host_context": context, **(context_data or {})},
         runtime_limits=limits,
     )
-    await _acquire_invocation_lock(lock, invocation.id)
+    nested = trigger_type == "extension"
+    await _acquire_invocation_lock(lock, invocation.id, nested=nested)
     try:
         await _check_admin_extension_owner(ext_id, user_id, owner_id)
         if on_admitted:
@@ -105,7 +115,9 @@ async def invoke_wasm_extension_export(
         )
         attach_wasm_invocation_storage(invocation.id, api.storage)
         thread_task = asyncio.create_task(
-            _run_wasm_export(extension, export_name, payload, api, invocation.id)
+            _run_wasm_export(
+                extension, export_name, payload, api, invocation.id, nested
+            )
         )
     except BaseException:
         _release_invocation_lock(lock)
@@ -204,11 +216,11 @@ async def _run_wasm_export(
     payload: Mapping[str, Any],
     api: ExtensionHostAPI,
     invocation_id: str,
+    nested: bool = False,
 ) -> dict[str, Any]:
     # Cleanup belongs to the shielded task, even if the request has gone away.
     try:
-        return await asyncio.to_thread(
-            _invoke_wasm_extension_export_sync,
+        args = (
             extension,
             export_name,
             payload,
@@ -217,6 +229,16 @@ async def _run_wasm_export(
             invocation_id,
             api.runtime_limits,
         )
+        if not nested:
+            return await asyncio.to_thread(_invoke_wasm_extension_export_sync, *args)
+        if not _peer_slots.acquire(blocking=False):
+            raise PermissionError("WASM extension API workers are busy.")
+        try:
+            return await asyncio.get_running_loop().run_in_executor(
+                _peer_pool, _invoke_wasm_extension_export_sync, *args
+            )
+        finally:
+            _peer_slots.release()
     finally:
         await api.storage.close()
 
@@ -363,7 +385,7 @@ def _invocation_lock(
 
 
 async def _acquire_invocation_lock(
-    lock: asyncio.Lock | None, invocation_id: str
+    lock: asyncio.Lock | None, invocation_id: str, *, nested: bool = False
 ) -> None:
     from lnbits.core.services.extensions import (
         finish_wasm_invocation,
@@ -372,6 +394,12 @@ async def _acquire_invocation_lock(
 
     if lock is None:
         return
+    # Opposing sync calls must fail immediately instead of waiting on each other.
+    if nested and lock.locked():
+        await finish_wasm_invocation(
+            invocation_id, status="stopped", stop_reason="Target busy."
+        )
+        raise PermissionError("WASM target is busy.")
     try:
         await lock.acquire()
     except asyncio.CancelledError:

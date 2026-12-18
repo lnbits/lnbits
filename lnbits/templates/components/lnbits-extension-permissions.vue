@@ -15,6 +15,11 @@
               style="max-width: 100%"
             >
               <span v-text="permission.label"></span>
+              <q-badge
+                v-if="permission.id === 'extension.api.request'"
+                class="q-ml-xs"
+                label="WASM"
+              ></q-badge>
             </q-item-label>
             <div
               v-if="permission.risk.level !== 'low' || permission.badges.length"
