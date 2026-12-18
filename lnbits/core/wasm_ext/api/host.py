@@ -35,7 +35,6 @@ from ..storage.transactions import StorageSession
 from .background_payments import (
     WALLET_PAY_INVOICE_BACKGROUND_PERMISSION,
     background_payment_extra,
-    invoice_amount_msat,
 )
 from .models import (
     CreateFiatInvoicePublicRequest,
@@ -1011,12 +1010,10 @@ class ExtensionHostAPI:
                 )
             else:
                 self.require_permission(WALLET_PAY_INVOICE_BACKGROUND_PERMISSION)
-                amount_msat = invoice_amount_msat(request.payment_request)
                 extra = await background_payment_extra(
                     extension_id=self.extension_id,
                     wallet=wallet,
                     payment_request=request.payment_request,
-                    amount_msat=amount_msat,
                 )
                 payment = await pay_invoice(
                     wallet_id=request.wallet_id,
@@ -1088,7 +1085,6 @@ class ExtensionHostAPI:
                 extra["fiat_amount"] = str(request.amount)
 
             if not self.user_id or self.context in {"schedule", "websocket"}:
-                amount_msat = invoice_amount_msat(str(action.pr))
                 extra = {
                     **extra,
                     **(
@@ -1096,7 +1092,7 @@ class ExtensionHostAPI:
                             extension_id=self.extension_id,
                             wallet=wallet,
                             payment_request=str(action.pr),
-                            amount_msat=amount_msat,
+                            fetch_only=request.fetch_only,
                         )
                     ),
                 }

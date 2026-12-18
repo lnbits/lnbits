@@ -1819,6 +1819,14 @@ grant. Grants restrict amount and destination policy; a per-payment cap is not
 a daily spending budget. Wallet-watch permission only enables additional incoming
 events and does not authorize spending. A shared schedule has no wallet owner.
 
+Core automatically rejects background payments to the sending wallet under
+both `own_wallets_only` and `external_allowed`. For `wallet.pay_invoice` and
+`wallet.pay_lnurl`, core checks the final invoice payment hash, including after
+resolving a Lightning address or LNURL, and compares the underlying wallets.
+Fetching an invoice with `fetch_only=true` does not spend funds and keeps its
+existing grant and destination checks. Extension developers must still prevent
+forwarding loops across multiple wallets, such as A → B → A.
+
 `notifications.send_user_notification` queues a message through core using the
 resolved user's saved email, Nostr, or Telegram preferences. It is not an
 arbitrary-recipient messaging API. An owner hash alone is not always enough to
