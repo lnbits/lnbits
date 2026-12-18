@@ -734,6 +734,8 @@ window.localisation.en = {
     'Automatically grants background spending access to wallets the extension creates, including external payments up to the server’s per-payment limit.',
   extension_permission_warning_wallet_payments_watch:
     'Can read payment metadata for approved wallets.',
+  extension_permission_warning_wallet_payments_read:
+    'Can read past and future incoming and outgoing payments, including memos and tags, for each wallet you approve.',
   extension_permission_warning_extension_api_request_write:
     'Can write data or trigger actions in approved extensions.',
   extension_permission_assets:
@@ -808,6 +810,7 @@ window.localisation.en = {
   extension_permission_websocket_publish: 'Publish websocket messages',
   extension_permission_websocket_subscribe: 'Subscribe to websocket messages',
   extension_permission_wallet_payments_watch: 'Watch wallet payments',
+  extension_permission_wallet_payments_read: 'Read wallet payment history',
   extension_permission_wallet_create_and_spend:
     'Create wallets with spending grants',
   extension_permission_wallet_create_invoice: 'Create invoices',

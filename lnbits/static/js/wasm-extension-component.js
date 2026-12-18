@@ -173,19 +173,28 @@ window.WasmExtensionComponent = {
           </q-card-actions>
         </q-card>
       </q-dialog>
-      <q-dialog v-model="walletPaymentWatchPrompt.show" persistent>
+      <q-dialog v-model="walletPaymentPrompt.show" persistent>
         <q-card style="width: min(520px, calc(100vw - 32px)); max-width: 520px">
           <q-card-section>
-            <div class="text-h6">Watch wallet payments</div>
+            <div class="text-h6">
+              {{ walletPaymentPrompt.history ? 'Read wallet payment history' : 'Watch wallet payments' }}
+            </div>
           </q-card-section>
           <q-card-section class="q-pt-none q-gutter-md">
             <div>
-              {{ walletPaymentWatchPrompt.extensionName }} wants permission to receive
-              payment notifications for
-              <strong>{{ walletPaymentWatchPrompt.walletName }}</strong>.
+              {{ walletPaymentPrompt.extensionName }} wants permission to
+              {{ walletPaymentPrompt.history ? 'read the payment history of' : 'receive payment notifications for' }}
+              <strong>{{ walletPaymentPrompt.walletName }}</strong>.
             </div>
             <q-banner dense rounded class="bg-warning text-dark">
-              This permission exposes payment metadata for this wallet to the extension.
+              <template v-if="walletPaymentPrompt.history">
+                The extension can read past and future incoming and outgoing payments,
+                including amounts, fees, payment hashes, dates, statuses, memos and tags.
+                Access continues in the background until you revoke it in My Grants.
+              </template>
+              <template v-else>
+                This permission exposes payment metadata for this wallet to the extension.
+              </template>
             </q-banner>
           </q-card-section>
           <q-card-actions align="right">
@@ -193,13 +202,13 @@ window.WasmExtensionComponent = {
               flat
               color="negative"
               label="Deny"
-              @click="resolveWalletPaymentWatchPrompt(false)"
+              @click="resolveWalletPaymentPrompt(false)"
             ></q-btn>
             <q-btn
               unelevated
               color="primary"
               label="Allow"
-              @click="resolveWalletPaymentWatchPrompt(true)"
+              @click="resolveWalletPaymentPrompt(true)"
             ></q-btn>
           </q-card-actions>
         </q-card>
@@ -298,8 +307,9 @@ window.WasmExtensionComponent = {
         walletId: '',
         walletName: ''
       },
-      walletPaymentWatchPrompt: {
+      walletPaymentPrompt: {
         extensionName: '',
+        history: false,
         reject: null,
         resolve: null,
         show: false,
@@ -357,9 +367,7 @@ window.WasmExtensionComponent = {
     this.rejectBackgroundPaymentPrompt(
       'Background payment permission cancelled.'
     )
-    this.rejectWalletPaymentWatchPrompt(
-      'Wallet payment watch permission cancelled.'
-    )
+    this.rejectWalletPaymentPrompt('Wallet payment permission cancelled.')
     this.rejectNewTabPrompt('Open link cancelled.')
     this.closeBridgePort()
   },
@@ -452,9 +460,10 @@ window.WasmExtensionComponent = {
         show: false
       }
     },
-    emptyWalletPaymentWatchPrompt() {
+    emptyWalletPaymentPrompt() {
       return {
         extensionName: '',
+        history: false,
         reject: null,
         resolve: null,
         show: false,
@@ -511,9 +520,7 @@ window.WasmExtensionComponent = {
       this.rejectBackgroundPaymentPrompt(
         'Background payment permission cancelled.'
       )
-      this.rejectWalletPaymentWatchPrompt(
-        'Wallet payment watch permission cancelled.'
-      )
+      this.rejectWalletPaymentPrompt('Wallet payment permission cancelled.')
       this.rejectNewTabPrompt('Open link cancelled.')
       this.closeBridgePort()
 
@@ -1075,8 +1082,8 @@ window.WasmExtensionComponent = {
       if (id === 'wallet.pay_invoice_background') {
         return this.normalizeBackgroundPaymentPermission(grant)
       }
-      if (id === 'wallet.payments.watch') {
-        return this.normalizeWalletPaymentWatchPermission(grant)
+      if (['wallet.payments.watch', 'wallet.payments.read'].includes(id)) {
+        return this.normalizeWalletPaymentPermission(id, grant)
       }
       throw new Error(`Unsupported permission request: ${id}.`)
     },
@@ -1117,9 +1124,9 @@ window.WasmExtensionComponent = {
         wallet
       }
     },
-    normalizeWalletPaymentWatchPermission(grant) {
-      if (!this.hasBridgePermission('wallet.payments.watch')) {
-        throw new Error('Extension is missing wallet payment watch permission.')
+    normalizeWalletPaymentPermission(id, grant) {
+      if (!this.hasBridgePermission(id)) {
+        throw new Error(`Extension is missing permission ${id}.`)
       }
 
       const walletId = String(grant.walletId || grant.wallet_id || '')
@@ -1129,9 +1136,12 @@ window.WasmExtensionComponent = {
       }
 
       return {
-        id: 'wallet.payments.watch',
+        id,
         grant: {wallet_id: walletId},
-        label: `Watch wallet payments for ${wallet.name || walletId}`,
+        label:
+          id === 'wallet.payments.read'
+            ? `Read payment history for ${wallet.name || walletId}`
+            : `Watch wallet payments for ${wallet.name || walletId}`,
         wallet
       }
     },
@@ -1152,8 +1162,12 @@ window.WasmExtensionComponent = {
       if (permission.id === 'wallet.pay_invoice_background') {
         return this.promptBackgroundPaymentPermission(permission)
       }
-      if (permission.id === 'wallet.payments.watch') {
-        return this.promptWalletPaymentWatchPermission(permission)
+      if (
+        ['wallet.payments.watch', 'wallet.payments.read'].includes(
+          permission.id
+        )
+      ) {
+        return this.promptWalletPaymentPermission(permission)
       }
       throw new Error(`Unsupported permission request: ${permission.id}.`)
     },
@@ -1218,13 +1232,14 @@ window.WasmExtensionComponent = {
       this.backgroundPaymentPrompt = this.emptyBackgroundPaymentPrompt()
       reject?.(new Error(message))
     },
-    promptWalletPaymentWatchPermission(permission) {
-      if (this.walletPaymentWatchPrompt.show) {
-        throw new Error('Wallet payment watch prompt is already open.')
+    promptWalletPaymentPermission(permission) {
+      if (this.walletPaymentPrompt.show) {
+        throw new Error('Wallet payment prompt is already open.')
       }
 
       return new Promise((resolve, reject) => {
-        this.walletPaymentWatchPrompt = {
+        this.walletPaymentPrompt = {
+          history: permission.id === 'wallet.payments.read',
           extensionName:
             this.extensionName || this.bridge.extensionId || 'This extension',
           reject,
@@ -1235,33 +1250,33 @@ window.WasmExtensionComponent = {
         }
       })
     },
-    async resolveWalletPaymentWatchPrompt(approved) {
-      const prompt = this.walletPaymentWatchPrompt
+    async resolveWalletPaymentPrompt(approved) {
+      const prompt = this.walletPaymentPrompt
       if (!prompt.show) return
 
       if (!approved) {
-        this.walletPaymentWatchPrompt = this.emptyWalletPaymentWatchPrompt()
-        prompt.reject?.(new Error('Wallet payment watch permission denied.'))
+        this.walletPaymentPrompt = this.emptyWalletPaymentPrompt()
+        prompt.reject?.(new Error('Wallet payment permission denied.'))
         return
       }
 
       try {
         const data = await this.postExtensionPermission(
-          'wallet-payments-watch',
+          prompt.history ? 'wallet-payments-read' : 'wallet-payments-watch',
           {wallet_id: prompt.walletId},
           'Could not save permission.'
         )
 
-        this.walletPaymentWatchPrompt = this.emptyWalletPaymentWatchPrompt()
+        this.walletPaymentPrompt = this.emptyWalletPaymentPrompt()
         prompt.resolve?.(data)
       } catch (error) {
         prompt.reject?.(error)
-        this.walletPaymentWatchPrompt = this.emptyWalletPaymentWatchPrompt()
+        this.walletPaymentPrompt = this.emptyWalletPaymentPrompt()
       }
     },
-    rejectWalletPaymentWatchPrompt(message) {
-      const reject = this.walletPaymentWatchPrompt.reject
-      this.walletPaymentWatchPrompt = this.emptyWalletPaymentWatchPrompt()
+    rejectWalletPaymentPrompt(message) {
+      const reject = this.walletPaymentPrompt.reject
+      this.walletPaymentPrompt = this.emptyWalletPaymentPrompt()
       reject?.(new Error(message))
     },
     positiveInteger(value, fallback) {

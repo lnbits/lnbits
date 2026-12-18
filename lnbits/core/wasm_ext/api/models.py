@@ -384,6 +384,57 @@ class WalletBalanceResponse(BaseModel):
     can_send_payments: bool
 
 
+class ListPaymentsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    wallet_id: str = Field(min_length=1, max_length=128)
+    limit: int = Field(default=20, ge=1, le=100)
+    cursor: str | None = Field(None, min_length=1, max_length=4096)
+    from_: int | None = Field(None, alias="from", ge=0, le=2**32 - 1)
+    to: int | None = Field(None, ge=0, le=2**32 - 1)
+    direction: Literal["incoming", "outgoing", "both"] = "both"
+    status: Literal["success", "pending", "failed"] | None = None
+    tag: str | None = Field(None, max_length=256)
+
+    @model_validator(mode="before")
+    @classmethod
+    def apply_wit_defaults(cls, values: dict[str, Any]) -> dict[str, Any]:
+        # WIT passes absent option fields as None.
+        return {
+            key: value
+            for key, value in values.items()
+            if value is not None or key not in {"limit", "direction"}
+        }
+
+    @model_validator(mode="after")
+    def validate_range(self) -> "ListPaymentsRequest":
+        if self.from_ is not None and self.to is not None and self.from_ > self.to:
+            raise ValueError("Payment start time must not exceed end time.")
+        return self
+
+
+class WalletPaymentSummary(BaseModel):
+    # Host responses convert top-level names to camel case. Match them inside items.
+    model_config = ConfigDict(serialize_by_alias=True)
+
+    payment_hash: str = Field(serialization_alias="paymentHash")
+    amount_msat: int = Field(
+        serialization_alias="amountMsat", json_schema_extra={"format": "int64"}
+    )
+    fee_msat: int = Field(
+        serialization_alias="feeMsat", json_schema_extra={"format": "uint64"}
+    )
+    status: str
+    timestamp: int
+    memo: str | None
+    tag: str | None
+
+
+class ListPaymentsResponse(BaseModel):
+    items: list[WalletPaymentSummary]
+    next_cursor: str | None
+
+
 class RefreshPaymentRequest(BaseModel):
     wallet_id: str = Field(..., min_length=1, max_length=128)
     checking_id: str = Field(..., min_length=1, max_length=512)

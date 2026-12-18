@@ -106,10 +106,9 @@ def _render_model_type(model: type[BaseModel]) -> list[str]:
     for field_name, field in fields.items():
         optional = "?" if not field.is_required() else ""
         ts_type = _python_type_to_ts(field.annotation)
-        if (
-            isinstance(field.json_schema_extra, dict)
-            and field.json_schema_extra.get("format") == "uint64"
-        ):
+        if isinstance(field.json_schema_extra, dict) and field.json_schema_extra.get(
+            "format"
+        ) in {"int64", "uint64"}:
             ts_type = "bigint"
         key = _camel(field_name)
         if model is SystemSettingsResponse and field.serialization_alias:

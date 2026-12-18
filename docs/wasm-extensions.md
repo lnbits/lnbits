@@ -184,6 +184,9 @@ and returns `lightningAddress`. The WIT import is `get-lightning-address` on
 `lnbits:extension/host`, with a `wallet-id: string` request field and a
 `lightning-address: option<string>` response field.
 
+Use [`wallet.list_payments`](#reading-wallet-payment-history) to reconcile missed
+events from stored payments. The SDK exposes it as `wallet.listPayments`.
+
 `wallet.refresh_payment` (SDK: `wallet.refreshPayment`) explicitly refreshes a
 payment using `wallet_id` and `checking_id` (`walletId` and `checkingId` in the SDK).
 It requires `wallet.payments.refresh` and an authenticated user who owns the
@@ -933,7 +936,7 @@ remain in the parent. Supported actions include:
 | `navigation.replace`, `navigation.open_new_tab`                  | Parent-mediated navigation; opening an external tab requires confirmation                          |
 | `storage.session.get`, `storage.session.set`                     | Transient session state                                                                            |
 | `ui.scan_qr`                                                     | Parent camera UI, with `ui.camera.scan_qr` and user approval                                       |
-| `permissions.request*`                                           | User permission dialogs, including background-payment and wallet-watch grants                      |
+| `permissions.request*`                                           | User dialogs for background payments, wallet notifications and payment history                     |
 | `payment.subscribe`, `payment.unsubscribe`                       | Payment updates for hashes accepted by the parent, including hashes returned by approved API calls |
 | `websocket.subscribe`, `websocket.unsubscribe`, `websocket.send` | Parent-managed extension channels                                                                  |
 
@@ -1013,6 +1016,7 @@ closes its outbound WebSockets.
 | Atomic extension storage updates                 | `ext.storage.transaction` plus the storage permissions for each call                         |
 | Public reads and public append                   | `ext.storage.read_public`, `ext.storage.append_public`; explicit table/field/source policies |
 | List wallets / read balance                      | `wallet.list`, `wallet.balance.read`; accessible user wallets                                |
+| Read wallet payment history                      | `wallet.payments.read` plus an enabled per-wallet user grant and permission to view payments |
 | Refresh payment status                           | `wallet.payments.refresh`; user's wallet with permission to view payments                    |
 | Create invoices and read Lightning addresses     | `wallet.create_invoice` on the user's wallet                                                 |
 | Public invoice creation                          | `wallet.create_invoice_public`; wallet selected through an approved stored source            |
@@ -1146,6 +1150,7 @@ dispatchers and method bodies for additional checks, especially when
 | `wallet.list_fiat_providers`        | `wallet.create_fiat_invoice_public` | User                 | Lists providers enabled for this user.                                                             |
 | `wallet.create_fiat_invoice_public` | `wallet.create_fiat_invoice_public` | User, Event          | The owner's approved source selects a receiving wallet and an allowed provider.                    |
 | `wallet.invoice_status`             | `wallet.invoice_status`             | User, Event          | Reads stored incoming status for a matching hash, extension, owner, wallet and source.             |
+| `wallet.list_payments`              | `wallet.payments.read`              | User                 | Requires a history grant for the user's wallet and view access. Up to 100 stored payments.         |
 | `wallet.refresh_payment`            | `wallet.payments.refresh`           | User                 | Refreshes an existing incoming or outgoing payment. The user's wallet must allow viewing payments. |
 | `wallet.pay_invoice`                | Payment grants below                | User, Event          | Pays from the resolved owner's wallet.                                                             |
 | `wallet.pay_lnurl`                  | Payment grants below                | User, Event          | Same wallet and grant checks, including for `fetch_only`.                                          |
@@ -1830,6 +1835,101 @@ interface messaging {
   relay acknowledged the event. Delivery and reading remain unconfirmed.
   Failures return `not_configured`, `send_failed` or `timeout`. Some recipients
   may already have received the message, so avoid automatic retries.
+
+### Reading wallet payment history
+
+Declare `{"id": "wallet.payments.read"}` in the manifest's `permissions` array.
+After administrator approval, request access to each wallet from the signed-in
+extension UI through the [parent bridge](#parent-bridge).
+
+```js
+await request('permissions.request', {
+  permissions: [{id: 'wallet.payments.read', grant: {walletId}}]
+})
+```
+
+The user can revoke access under **Extensions → Manage → My Grants**.
+Each page requires the extension to remain enabled, the history grant to be
+active and the wallet to belong to the user. For a shared wallet, request the
+user's local wallet ID. Core resolves the source and checks `view-payments`
+each time. Watch, refresh and spending grants are independent of history access.
+
+Call `wallet.list_payments` in an authenticated user route, user schedule or
+user-owned outbound WebSocket callback. Public routes (including `ownerContext`),
+invoice events, admin routes, shared jobs and shared sockets cannot read history.
+Use the generated SDK in the **server-side guest**.
+
+```ts
+const query = {
+  walletId,
+  from: 1700000000,
+  to: 1700086400,
+  direction: 'incoming',
+  status: 'success',
+  tag: 'orders',
+  limit: 50
+} as const
+const page = await sdk.wallet.listPayments(query)
+if (page.nextCursor) {
+  const next = await sdk.wallet.listPayments({
+    ...query,
+    cursor: page.nextCursor
+  })
+}
+```
+
+Only `wallet_id` is required. `limit` defaults to 20 and accepts 1–100. Times
+are Unix seconds in UTC. `from` is inclusive and `to` is exclusive. Direction
+defaults to `both` and also accepts `incoming` or `outgoing`. Omit `status` for
+all states or choose `success`, `pending` or `failed`. `tag` matches exactly.
+
+Pages run newest first by stored payment time, then by a unique checking ID
+within that wallet. The opaque cursor preserves subsecond precision and hides
+the checking ID. Reuse it with the same grant, wallet and filters. An empty
+page has `items: []`. The last page has no continuation (`next_cursor` is
+`null`). The results reflect live records. Revisit overlapping time windows
+to catch late settlements and handle duplicates. Core neither refreshes
+pending payments nor contacts the funding source. Each page consumes one
+wallet call and must fit the configured response limit.
+
+Add the following records and import to the guest's `host` interface.
+Existing components can omit the import. Amounts are signed (outgoing is
+negative), fees are nonnegative, and both are millisatoshis represented by
+JavaScript `bigint`. Treat memo and tag as untrusted text. The response omits
+preimages, keys, credentials, webhooks, invoices and arbitrary metadata.
+
+```wit
+package lnbits:extension;
+
+interface host {
+    record list-payments-request {
+        wallet-id: string,
+        limit: option<u32>,
+        cursor: option<string>,
+        %from: option<u32>,
+        to: option<u32>,
+        direction: option<string>,
+        status: option<string>,
+        tag: option<string>,
+    }
+    record wallet-payment-summary {
+        payment-hash: string,
+        amount-msat: s64,
+        fee-msat: u64,
+        status: string,
+        timestamp: u32,
+        memo: option<string>,
+        tag: option<string>,
+    }
+    record list-payments-response {
+        items: list<wallet-payment-summary>,
+        next-cursor: option<string>,
+    }
+    list-payments: func(request: list-payments-request) -> list-payments-response;
+}
+
+world history { import host; }
+```
 
 ## Scheduled work
 

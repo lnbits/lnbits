@@ -44,7 +44,8 @@ from lnbits.core.models.extensions import (
     ExtensionReview,
     ExtensionReviewPaymentRequest,
     ExtensionReviewsStatus,
-    ExtensionWalletPaymentsWatchGrant,
+    ExtensionWalletPaymentsGrant,
+    ExtensionWalletPaymentsGrantRequest,
     ExtensionWalletPaymentsWatchGrantRequest,
     InstallableExtension,
     PayToEnableInfo,
@@ -76,6 +77,7 @@ from lnbits.core.services.extensions import (
 )
 from lnbits.core.wasm_ext.api.inbound_websockets import inbound_websockets
 from lnbits.core.wasm_ext.api.outbound_websockets import outbound_websockets
+from lnbits.core.wasm_ext.api.payment_history import WALLET_PAYMENTS_READ_PERMISSION
 from lnbits.core.wasm_ext.api.permissions import (
     validate_extension_permissions,
     validate_wasm_extension_permissions,
@@ -526,51 +528,20 @@ async def api_grant_wallet_payments_watch_permission(
     data: ExtensionWalletPaymentsWatchGrantRequest,
     account_id: AccountId = Depends(check_account_id_exists),
 ) -> dict:
-    installed_ext = await get_installed_extension(ext_id)
-    if not installed_ext or not installed_ext.active:
-        raise HTTPException(
-            HTTPStatus.NOT_FOUND, f"Extension '{ext_id}' is not active."
-        )
-
-    installed_permission_ids = {
-        permission.id for permission in installed_ext.permissions or []
-    }
-    if WALLET_PAYMENTS_WATCH_PERMISSION not in installed_permission_ids:
-        raise HTTPException(
-            HTTPStatus.FORBIDDEN,
-            f"Extension '{ext_id}' cannot request wallet payment watch access.",
-        )
-
-    user_ext = await get_user_extension(account_id.id, ext_id)
-    if not user_ext or not user_ext.active:
-        raise HTTPException(
-            HTTPStatus.FORBIDDEN,
-            f"Extension '{ext_id}' is not enabled for this user.",
-        )
-    _check_extension_user_access(installed_ext, account_id.id, user_ext)
-
-    wallet = await get_wallet(data.wallet_id)
-    if not wallet or wallet.user != account_id.id:
-        raise HTTPException(HTTPStatus.FORBIDDEN, "Not your wallet.")
-
-    permissions = user_ext.permissions or {}
-    grant = data.to_grant(
-        _user_permission_grant_id_for_wallet(
-            permissions,
-            WALLET_PAYMENTS_WATCH_PERMISSION,
-            data.wallet_id,
-        )
+    return await _grant_wallet_payments_permission(
+        ext_id, account_id.id, data, WALLET_PAYMENTS_WATCH_PERMISSION
     )
-    watch_grants = [
-        existing
-        for existing in permissions.get(WALLET_PAYMENTS_WATCH_PERMISSION, [])
-        if isinstance(existing, dict) and existing.get("wallet_id") != grant.wallet_id
-    ]
-    watch_grants.append(json.loads(grant.model_dump_json()))
-    permissions[WALLET_PAYMENTS_WATCH_PERMISSION] = watch_grants
-    user_ext.permissions = permissions
-    await update_user_extension(user_ext)
-    return {"permission": WALLET_PAYMENTS_WATCH_PERMISSION, "grant": grant}
+
+
+@extension_router.post("/{ext_id}/permissions/wallet-payments-read")
+async def api_grant_wallet_payments_read_permission(
+    ext_id: str,
+    data: ExtensionWalletPaymentsGrantRequest,
+    account_id: AccountId = Depends(check_account_id_exists),
+) -> dict:
+    return await _grant_wallet_payments_permission(
+        ext_id, account_id.id, data, WALLET_PAYMENTS_READ_PERMISSION
+    )
 
 
 @extension_router.get("/{ext_id}/permissions")
@@ -691,9 +662,13 @@ async def api_check_extension_permissions(
                 )
             )
             continue
-        if permission.id == WALLET_PAYMENTS_WATCH_PERMISSION:
+        if permission.id in {
+            WALLET_PAYMENTS_WATCH_PERMISSION,
+            WALLET_PAYMENTS_READ_PERMISSION,
+        }:
             results.append(
-                await _check_wallet_payments_watch_permission(
+                await _check_wallet_payments_permission(
+                    permission.id,
                     account_id.id,
                     user_ext.permissions or {},
                     permission.grant,
@@ -1294,27 +1269,83 @@ async def _check_background_payment_permission(
     )
 
 
-async def _check_wallet_payments_watch_permission(
+async def _grant_wallet_payments_permission(
+    ext_id: str,
+    user_id: str,
+    data: ExtensionWalletPaymentsGrantRequest,
+    permission_id: str,
+) -> dict:
+    installed_ext = await get_installed_extension(ext_id)
+    if not installed_ext or not installed_ext.active:
+        raise HTTPException(
+            HTTPStatus.NOT_FOUND, f"Extension '{ext_id}' is not active."
+        )
+
+    installed_permission_ids = {
+        permission.id for permission in installed_ext.permissions or []
+    }
+    if permission_id not in installed_permission_ids:
+        raise HTTPException(
+            HTTPStatus.FORBIDDEN,
+            f"Extension '{ext_id}' cannot request '{permission_id}'.",
+        )
+
+    user_ext = await get_user_extension(user_id, ext_id)
+    if not user_ext or not user_ext.active:
+        raise HTTPException(
+            HTTPStatus.FORBIDDEN,
+            f"Extension '{ext_id}' is not enabled for this user.",
+        )
+    _check_extension_user_access(installed_ext, user_id, user_ext)
+
+    await _require_payment_wallet(user_id, data.wallet_id, permission_id)
+
+    permissions = user_ext.permissions or {}
+    grant = data.to_grant(
+        _user_permission_grant_id_for_wallet(permissions, permission_id, data.wallet_id)
+    )
+    grants = [
+        existing
+        for existing in permissions.get(permission_id, [])
+        if isinstance(existing, dict) and existing.get("wallet_id") != grant.wallet_id
+    ]
+    grants.append(grant.model_dump())
+    permissions[permission_id] = grants
+    user_ext.permissions = permissions
+    await update_user_extension(user_ext)
+    return {"permission": permission_id, "grant": grant}
+
+
+async def _require_payment_wallet(
+    user_id: str, wallet_id: str, permission_id: str
+) -> None:
+    history = permission_id == WALLET_PAYMENTS_READ_PERMISSION
+    wallet = await get_wallet(wallet_id, read_only=history)
+    if not wallet or wallet.user != user_id:
+        raise HTTPException(HTTPStatus.FORBIDDEN, "Not your wallet.")
+    if history and (wallet.id != wallet_id or not wallet.can_view_payments):
+        raise HTTPException(HTTPStatus.FORBIDDEN, "Cannot view wallet payments.")
+
+
+async def _check_wallet_payments_permission(
+    permission_id: str,
     account_id: str,
     permissions: dict,
     grant_data: dict,
 ) -> ExtensionPermissionCheckResult:
     try:
-        data = ExtensionWalletPaymentsWatchGrantRequest.model_validate(grant_data)
+        data = ExtensionWalletPaymentsGrantRequest.model_validate(grant_data)
     except ValueError as exc:
-        raise HTTPException(HTTPStatus.BAD_REQUEST, str(exc)) from exc
+        raise HTTPException(HTTPStatus.BAD_REQUEST, "Invalid wallet grant.") from exc
 
-    wallet = await get_wallet(data.wallet_id)
-    if not wallet or wallet.user != account_id:
-        raise HTTPException(HTTPStatus.FORBIDDEN, "Not your wallet.")
-
-    existing_grant = _find_wallet_payments_watch_grant(permissions, data.wallet_id)
-    covered = bool(existing_grant and existing_grant.enabled)
-    grant = existing_grant if covered and existing_grant else data.to_grant()
+    await _require_payment_wallet(account_id, data.wallet_id, permission_id)
+    existing = ExtensionWalletPaymentsGrant.find(
+        permissions, permission_id, data.wallet_id
+    )
+    approved = bool(existing and existing.enabled)
+    grant = existing if approved and existing else data.to_grant()
     return ExtensionPermissionCheckResult(
-        id=WALLET_PAYMENTS_WATCH_PERMISSION,
-        approved=covered,
-        grant=json.loads(grant.model_dump_json()),
+        id=permission_id, approved=approved, grant=grant.model_dump()
     )
 
 
@@ -1329,24 +1360,6 @@ def _find_background_payment_grant(
             continue
         try:
             grant = ExtensionBackgroundPaymentGrant.model_validate(grant_data)
-        except ValueError:
-            continue
-        if grant.wallet_id == wallet_id:
-            return grant
-    return None
-
-
-def _find_wallet_payments_watch_grant(
-    permissions: dict, wallet_id: str
-) -> ExtensionWalletPaymentsWatchGrant | None:
-    grants = permissions.get(WALLET_PAYMENTS_WATCH_PERMISSION)
-    if not isinstance(grants, list):
-        return None
-    for grant_data in grants:
-        if not isinstance(grant_data, dict):
-            continue
-        try:
-            grant = ExtensionWalletPaymentsWatchGrant.model_validate(grant_data)
         except ValueError:
             continue
         if grant.wallet_id == wallet_id:

@@ -54,6 +54,8 @@ from .models import (
     InvoiceStatusRequest,
     InvoiceStatusResponse,
     ListFiatProvidersResponse,
+    ListPaymentsRequest,
+    ListPaymentsResponse,
     ListUserWalletsRequest,
     ListUserWalletsResponse,
     LogRequest,
@@ -86,6 +88,7 @@ from .models import (
     WalletBalanceRequest,
     WalletBalanceResponse,
 )
+from .payment_history import WALLET_PAYMENTS_READ_PERMISSION, list_wallet_payments
 from .registry import extension_api_method
 from .scheduler import ExtensionSchedulerAPI
 
@@ -844,6 +847,37 @@ class ExtensionHostAPI:
             fee_reserve_sat=fee_reserve_msat // 1000,
             can_send_payments=wallet.can_send_payments,
         )
+
+    @extension_api_method(
+        method_id="wallet.list_payments",
+        namespace="wallet",
+        name="List wallet payments",
+        host_name="list_payments",
+        sdk_name="listPayments",
+        description="Read stored payment history for a wallet approved by the user.",
+        required_permission=WALLET_PAYMENTS_READ_PERMISSION,
+    )
+    async def wallet_list_payments(
+        self, request: ListPaymentsRequest
+    ) -> ListPaymentsResponse:
+        from pydantic import ValidationError
+        from sqlalchemy.exc import SQLAlchemyError
+
+        from lnbits.core.services.extensions import cancellable_wasm_host_call
+
+        if not self.user_id or self.context not in {"user", "schedule", "websocket"}:
+            raise PermissionError("Payment history requires an authenticated user.")
+        with cancellable_wasm_host_call(self.invocation_id):
+            try:
+                return await list_wallet_payments(
+                    self.extension_id,
+                    self.user_id,
+                    request,
+                    self.runtime_limits.get("wasm_runtime_max_response_bytes", 0),
+                )
+            except (SQLAlchemyError, ValidationError):
+                # Database parameters and row validation errors can include private IDs.
+                raise RuntimeError("Unable to read payment history.") from None
 
     @extension_api_method(
         method_id="wallet.refresh_payment",

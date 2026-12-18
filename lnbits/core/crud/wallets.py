@@ -185,7 +185,11 @@ async def delete_unused_wallets(
 
 
 async def get_standalone_wallet(
-    wallet_id: str, deleted: bool | None = False, conn: Connection | None = None
+    wallet_id: str,
+    deleted: bool | None = False,
+    conn: Connection | None = None,
+    *,
+    read_only: bool = False,
 ) -> Wallet | None:
     query = """
             SELECT *, COALESCE((
@@ -202,7 +206,7 @@ async def get_standalone_wallet(
     )
     if not wallet:
         return None
-    if deleted is True:
+    if deleted is True or read_only:
         return wallet
 
     if (
@@ -217,13 +221,17 @@ async def get_standalone_wallet(
 
 
 async def get_wallet(
-    wallet_id: str, deleted: bool | None = False, conn: Connection | None = None
+    wallet_id: str,
+    deleted: bool | None = False,
+    conn: Connection | None = None,
+    *,
+    read_only: bool = False,
 ) -> Wallet | None:
-    wallet = await get_standalone_wallet(wallet_id, deleted, conn)
+    wallet = await get_standalone_wallet(wallet_id, deleted, conn, read_only=read_only)
     if not wallet:
         return None
     if wallet.is_lightning_shared_wallet:
-        return await get_source_wallet(wallet, conn)
+        return await get_source_wallet(wallet, conn, read_only=read_only)
 
     return wallet
 
@@ -379,14 +387,16 @@ async def get_base_wallet_for_key(
 
 
 async def get_source_wallet(
-    wallet: Wallet, conn: Connection | None = None
+    wallet: Wallet, conn: Connection | None = None, *, read_only: bool = False
 ) -> Wallet | None:
     if not wallet.is_lightning_shared_wallet:
         return wallet
     if not wallet.shared_wallet_id:
         return None
 
-    shared_wallet = await get_standalone_wallet(wallet.shared_wallet_id, False, conn)
+    shared_wallet = await get_standalone_wallet(
+        wallet.shared_wallet_id, False, conn, read_only=read_only
+    )
     if not shared_wallet:
         return None
     wallet.mirror_shared_wallet(shared_wallet)

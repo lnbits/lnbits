@@ -126,6 +126,12 @@
     if (permission.id === 'assets') {
       return mediumRisk(translateFn, 'extension_permission_warning_assets')
     }
+    if (permission.id === 'wallet.payments.read') {
+      return mediumRisk(
+        translateFn,
+        'extension_permission_warning_wallet_payments_read'
+      )
+    }
     if (permission.id === 'wallet.payments.watch') {
       return mediumRisk(
         translateFn,
@@ -170,6 +176,7 @@
       'messaging.send_email',
       'messaging.send_nostr_dm',
       'messaging.send_telegram_message',
+      'wallet.payments.read',
       'wallet.payments.watch',
       'wallet.list',
       'wallet.balance.read',
