@@ -54,6 +54,8 @@ from .models import (
     InvoiceStatusRequest,
     InvoiceStatusResponse,
     ListFiatProvidersResponse,
+    ListPaymentsRequest,
+    ListPaymentsResponse,
     ListUserWalletsRequest,
     ListUserWalletsResponse,
     LogRequest,
@@ -85,6 +87,7 @@ from .models import (
     UserWalletSummary,
     WalletBalanceRequest,
     WalletBalanceResponse,
+    WalletPaymentSummary,
 )
 from .registry import extension_api_method
 from .scheduler import ExtensionSchedulerAPI
@@ -844,6 +847,85 @@ class ExtensionHostAPI:
             fee_reserve_sat=fee_reserve_msat // 1000,
             can_send_payments=wallet.can_send_payments,
         )
+
+    @extension_api_method(
+        method_id="wallet.list_payments",
+        namespace="wallet",
+        name="List wallet payments",
+        host_name="list_payments",
+        sdk_name="listPayments",
+        description="List stored payments in a wallet the user can view.",
+        required_permission="wallet.payments.read",
+    )
+    async def wallet_list_payments(
+        self, request: ListPaymentsRequest
+    ) -> ListPaymentsResponse:
+        from pydantic import ValidationError
+        from sqlalchemy.exc import SQLAlchemyError
+
+        from lnbits.core.crud.payments import get_payments_paginated
+        from lnbits.core.models.payments import PaymentFilters
+        from lnbits.core.services.extensions import cancellable_wasm_host_call
+        from lnbits.db import Filter, Filters
+
+        if self.context not in {"user", "schedule", "websocket"}:
+            raise PermissionError("Payment history requires an authenticated user.")
+        offset = int(request.cursor or 0)
+        fields = {
+            "time[ge]": request.from_,
+            "time[lt]": request.to,
+            "status": request.status,
+            "tag": request.tag,
+        }
+        filters = Filters(
+            model=PaymentFilters,
+            limit=request.limit or 20,
+            offset=offset,
+            # Unique within a wallet, even when timestamps or hashes coincide.
+            sortby="checking_id",
+            filters=[
+                Filter.parse_query(key, [value], PaymentFilters, i)
+                for i, (key, value) in enumerate(fields.items())
+                if value is not None
+            ],
+        )
+        with cancellable_wasm_host_call(self.invocation_id):
+            try:
+                wallet = await self._require_owned_wallet(
+                    request.wallet_id, "Listing payments"
+                )
+                if not wallet.can_view_payments:
+                    raise PermissionError(
+                        "Viewing payments in this wallet is not allowed."
+                    )
+                page = await get_payments_paginated(
+                    wallet_id=wallet.id,
+                    incoming=request.direction == "incoming",
+                    outgoing=request.direction == "outgoing",
+                    filters=filters,
+                )
+            except (SQLAlchemyError, ValidationError):
+                raise RuntimeError("Unable to read payment history.") from None
+        end = offset + len(page.data)
+        response = ListPaymentsResponse(
+            items=[
+                WalletPaymentSummary(
+                    payment_hash=p.payment_hash,
+                    amount_msat=p.amount,
+                    fee_msat=abs(p.fee),
+                    status=p.status,
+                    timestamp=int(p.time.timestamp()),
+                    memo=p.memo,
+                    tag=p.tag,
+                )
+                for p in page.data
+            ],
+            next_cursor=str(end) if end < page.total else None,
+        )
+        limit = self.runtime_limits.get("wasm_runtime_max_response_bytes")
+        if limit and len(response.model_dump_json().encode()) > limit:
+            raise ValueError("Payment history exceeds WASM response limit.")
+        return response
 
     @extension_api_method(
         method_id="wallet.refresh_payment",
