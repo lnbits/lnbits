@@ -188,7 +188,7 @@ async def test_peer_responses(mocker):
             ["target"],
             "user",
             "token",
-            ExtensionApiRequest(extension_id="target", path="/items"),
+            ExtensionApiRequest(extension_id="target", path="/items", body=None),
         )
 
     dispatch.side_effect = TimeoutError
