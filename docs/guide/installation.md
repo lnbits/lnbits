@@ -550,6 +550,22 @@ LNBITS_DATABASE_URL="postgres://postgres:postgres@localhost:5432/lnbits"
 # save and exit
 ```
 
+**Hosted PostgreSQL with TLS**
+
+Connection strings from hosted PostgreSQL providers often end in `?sslmode=require`. LNbits connects through asyncpg, which does not accept the `sslmode` parameter, so startup stops with `TypeError: connect() got an unexpected keyword argument 'sslmode'`. Replace it with `ssl=require` and keep the `postgres://` scheme, because `postgresql://` is rejected. This example was tested with a [Prisma Postgres](https://www.prisma.io/postgres) database on its direct host:
+
+```sh
+LNBITS_DATABASE_URL="postgres://<user>:<password>@db.prisma.io:5432/postgres?ssl=require"
+```
+
+> [!NOTE]
+> `ssl=require` encrypts the traffic, but it does not check the server's hostname, and it skips certificate validation unless a trusted CA file is configured (through `PGSSLROOTCERT`, or `~/.postgresql/root.crt`). To also verify the server's identity, use `ssl=verify-full` and point `PGSSLROOTCERT` at your provider's CA certificate file:
+>
+> ```sh
+> export PGSSLROOTCERT="/path/to/ca.crt"
+> LNBITS_DATABASE_URL="postgres://<user>:<password>@<host>:5432/<database>?ssl=verify-full"
+> ```
+
 # Using LNbits
 
 Visit **[http://localhost:5000/](http://localhost:5000/)** (or `0.0.0.0:5000`).
