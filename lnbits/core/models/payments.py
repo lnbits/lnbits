@@ -236,17 +236,6 @@ class Payment(BaseModel):
         return await check_fiat_status(self)
 
 
-class PaymentHistoryRow(BaseModel):
-    checking_id: str
-    payment_hash: str
-    amount: int
-    fee: int
-    status: str
-    time: datetime
-    memo: str | None
-    tag: str | None
-
-
 class PaymentFilters(FilterModel):
     __search_fields__ = [
         "memo",

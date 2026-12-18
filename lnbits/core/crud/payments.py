@@ -5,9 +5,8 @@ from typing import Any
 from lnbits.core.crud.wallets import get_total_balance, get_wallet, get_wallets_ids
 from lnbits.core.db import db
 from lnbits.core.models import PaymentState
-from lnbits.core.models.payments import PaymentHistoryRow
-from lnbits.core.models.wallets import Wallet, WalletType
-from lnbits.db import POSTGRES, Connection, DateTrunc, Filters, Page
+from lnbits.core.models.wallets import WalletType
+from lnbits.db import Connection, DateTrunc, Filters, Page
 
 from ..models import (
     CreatePayment,
@@ -227,57 +226,6 @@ async def get_payments(
     )
 
     return page.data
-
-
-async def get_wallet_payment_history(
-    wallet: Wallet,
-    *,
-    limit: int,
-    before: tuple[float, str] | None,
-    from_time: int | None,
-    to_time: int | None,
-    direction: str,
-    status: str | None,
-    tag: str | None,
-    conn: Connection,
-) -> list[PaymentHistoryRow]:
-    """Fetch one ledger page and a lookahead row, without a count or status refresh."""
-    if not wallet.can_view_payments:
-        raise PermissionError("Cannot view payments in this wallet.")
-    clause = ["wallet_id = :wallet_id"]
-    values: dict[str, Any] = {"wallet_id": wallet.source_wallet_id, "limit": limit + 1}
-    if from_time is not None:
-        clause.append(f"time >= {_payment_timestamp('from_time')}")
-        values["from_time"] = from_time
-    if to_time is not None:
-        clause.append(f"time < {_payment_timestamp('to_time')}")
-        values["to_time"] = to_time
-    if before is not None:
-        # checking_id is unique within a wallet. Keep subsecond precision here.
-        clause.append(
-            f"(time, checking_id) < ({_payment_timestamp('before')}, :checking_id)"
-        )
-        values["before"], values["checking_id"] = before
-    if direction == "incoming":
-        clause.append("amount > 0")
-    elif direction == "outgoing":
-        clause.append("amount < 0")
-    if status is not None:
-        clause.append("status = :status")
-        values["status"] = status
-    if tag is not None:
-        clause.append("tag = :tag")
-        values["tag"] = tag
-
-    return await conn.fetchall(
-        f"""
-        SELECT checking_id, payment_hash, amount, fee, status, time, memo, tag
-        FROM apipayments WHERE {" AND ".join(clause)}
-        ORDER BY time DESC, checking_id DESC LIMIT :limit
-        """,  # noqa: S608
-        values,
-        PaymentHistoryRow,
-    )
 
 
 async def get_payments_status_count() -> PaymentsStatusCount:
@@ -666,12 +614,6 @@ async def mark_webhook_sent(payment: Payment, status: str) -> None:
             "checking_id": payment.checking_id,
         },
     )
-
-
-def _payment_timestamp(key: str) -> str:
-    placeholder = db.timestamp_placeholder(key)
-    # PostgreSQL stores payment times as UTC timestamps without a time zone.
-    return f"({placeholder} AT TIME ZONE 'UTC')" if db.type == POSTGRES else placeholder
 
 
 async def _only_user_wallets_statement(

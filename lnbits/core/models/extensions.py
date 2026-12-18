@@ -212,47 +212,23 @@ class ExtensionBackgroundPaymentGrantRequest(BaseModel):
         )
 
 
-class ExtensionWalletPaymentsGrant(BaseModel):
+class ExtensionWalletPaymentsWatchGrant(BaseModel):
     id: StrictStr = Field(..., min_length=1, max_length=128)
     wallet_id: str = Field(..., min_length=1, max_length=128)
     enabled: bool = True
 
-    @classmethod
-    def find(
-        cls, permissions: dict, permission_id: str, wallet_id: str
-    ) -> ExtensionWalletPaymentsGrant | None:
-        grants = permissions.get(permission_id)
-        if not isinstance(grants, list):
-            return None
-        for item in grants:
-            if not isinstance(item, dict):
-                continue
-            try:
-                grant = cls.model_validate(item)
-            except ValueError:
-                continue
-            if grant.wallet_id == wallet_id:
-                return grant
-        return None
 
-
-class ExtensionWalletPaymentsGrantRequest(BaseModel):
+class ExtensionWalletPaymentsWatchGrantRequest(BaseModel):
     wallet_id: str = Field(..., min_length=1, max_length=128)
 
-    def to_grant(self, grant_id: str | None = None) -> ExtensionWalletPaymentsGrant:
-        return ExtensionWalletPaymentsGrant(
+    def to_grant(
+        self, grant_id: str | None = None
+    ) -> ExtensionWalletPaymentsWatchGrant:
+        return ExtensionWalletPaymentsWatchGrant(
             id=grant_id or str(uuid4()),
             wallet_id=self.wallet_id,
             enabled=True,
         )
-
-
-# Preserve the original watch grant import and OpenAPI request schema.
-ExtensionWalletPaymentsWatchGrant = ExtensionWalletPaymentsGrant
-
-
-class ExtensionWalletPaymentsWatchGrantRequest(ExtensionWalletPaymentsGrantRequest):
-    pass
 
 
 class ExtensionPermissionCheckItem(BaseModel):

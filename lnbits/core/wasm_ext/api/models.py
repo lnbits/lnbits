@@ -388,23 +388,13 @@ class ListPaymentsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     wallet_id: str = Field(min_length=1, max_length=128)
-    limit: int = Field(default=20, ge=1, le=100)
-    cursor: str | None = Field(None, min_length=1, max_length=4096)
+    limit: int | None = Field(None, ge=1, le=100)
+    cursor: str | None = Field(None, pattern=r"^[0-9]{1,10}$")
     from_: int | None = Field(None, alias="from", ge=0, le=2**32 - 1)
     to: int | None = Field(None, ge=0, le=2**32 - 1)
-    direction: Literal["incoming", "outgoing", "both"] = "both"
+    direction: Literal["incoming", "outgoing", "both"] | None = None
     status: Literal["success", "pending", "failed"] | None = None
     tag: str | None = Field(None, max_length=256)
-
-    @model_validator(mode="before")
-    @classmethod
-    def apply_wit_defaults(cls, values: dict[str, Any]) -> dict[str, Any]:
-        # WIT passes absent option fields as None.
-        return {
-            key: value
-            for key, value in values.items()
-            if value is not None or key not in {"limit", "direction"}
-        }
 
     @model_validator(mode="after")
     def validate_range(self) -> "ListPaymentsRequest":

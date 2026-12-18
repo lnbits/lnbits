@@ -14,7 +14,6 @@ from wasmtime import wat2wasm
 from lnbits.core.crud.db_versions import get_db_version, update_migration_version
 from lnbits.core.crud.extensions import (
     create_installed_extension,
-    create_user_extension,
     delete_installed_extension,
     get_installed_extension,
     get_user_extension,
@@ -39,7 +38,6 @@ from lnbits.core.models.extensions import (
     Manifest,
     PayToEnableInfo,
     ReleasePaymentInfo,
-    UserExtension,
     UserExtensionInfo,
     WasmRuntimeLimitsUpdate,
     wasm_extension_icon_url,
@@ -761,67 +759,6 @@ async def test_extension_api_approves_and_revokes_nostr_publication(
         connection.__aexit__.assert_awaited_once()
     finally:
         await delete_installed_extension(ext_id=ext_id)
-
-
-@pytest.mark.anyio
-async def test_wallet_payment_history_grant_and_revocation(
-    tmp_path, settings, monkeypatch, http_client, user_headers_from, from_user, to_user
-):
-    ext = make_installable_extension(f"history_{uuid4().hex[:8]}")
-    read, watch = "wallet.payments.read", "wallet.payments.watch"
-    ext.permissions = [ExtensionPermission(id=read), ExtensionPermission(id=watch)]
-    monkeypatch.setattr(settings, "lnbits_wasm_extensions_path", str(tmp_path))
-    settings.lnbits_extensions_deactivate_all = False
-    _write_installed_wasm_config(
-        ext.id, settings.wasm_extensions_dir, [{"id": read}, {"id": watch}]
-    )
-    await create_installed_extension(ext)
-    wallet = await create_wallet(user_id=from_user.id)
-    other = await create_wallet(user_id=to_user.id)
-    api = ExtensionAPIHost(
-        ExtensionHostAPI(ext.id, ext.permissions, user_id=from_user.id)
-    )
-    url = f"/api/v1/extension/{ext.id}/permissions"
-    payload = {"wallet_id": wallet.id}
-    request = {"permissions": [{"id": read, "grant": payload}]}
-
-    async def post(path, body):
-        return await http_client.post(
-            f"{url}/{path}", headers=user_headers_from, json=body
-        )
-
-    try:
-        assert (await post("wallet-payments-read", payload)).status_code == 403
-        await create_user_extension(
-            UserExtension(user=from_user.id, extension=ext.id, active=True)
-        )
-        denied = await post("wallet-payments-read", {"wallet_id": other.id})
-        assert denied.status_code == 403
-        assert (await post("wallet-payments-watch", payload)).status_code == 200
-        check = await post("check", request)
-        assert not check.json()["permissions"][0]["approved"]
-        with pytest.raises(PermissionError):
-            await api.invoke("wallet.list_payments", payload)
-        approved = await post("wallet-payments-read", payload)
-        assert approved.status_code == 200
-        grant_id = approved.json()["grant"]["id"]
-        assert (await post("check", request)).json()["permissions"][0]["approved"]
-        grants = (await http_client.get(url, headers=user_headers_from)).json()
-        assert set(grants["user_permissions"]) == {watch, read}
-        assert await api.invoke("wallet.list_payments", payload) == {
-            "items": [],
-            "nextCursor": None,
-        }
-        revoked = await http_client.delete(
-            f"{url}/user/{grant_id}", headers=user_headers_from
-        )
-        assert revoked.status_code == 200
-        with pytest.raises(PermissionError):
-            await api.invoke("wallet.list_payments", payload)
-        grants = (await http_client.get(url, headers=user_headers_from)).json()
-        assert set(grants["user_permissions"]) == {watch}
-    finally:
-        await delete_installed_extension(ext_id=ext.id)
 
 
 @pytest.mark.anyio

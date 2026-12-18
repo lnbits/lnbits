@@ -735,7 +735,7 @@ window.localisation.en = {
   extension_permission_warning_wallet_payments_watch:
     'Can read payment metadata for approved wallets.',
   extension_permission_warning_wallet_payments_read:
-    'Can read past and future incoming and outgoing payments, including memos and tags, for each wallet you approve.',
+    'Can read payment history, including memos and tags, for every wallet where the user can view payments.',
   extension_permission_warning_extension_api_request_write:
     'Can write data or trigger actions in approved extensions.',
   extension_permission_assets:

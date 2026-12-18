@@ -7,15 +7,15 @@ from pytest_mock.plugin import MockerFixture
 from lnbits.core.models.extensions import (
     ExtensionBackgroundPaymentDestinationPolicy,
     ExtensionPermission,
-    ExtensionWalletPaymentsGrant,
 )
 from lnbits.core.views.extension_api import (
     WALLET_PAY_INVOICE_BACKGROUND_PERMISSION,
     WALLET_PAYMENTS_WATCH_PERMISSION,
     _background_destination_policy_covers,
     _check_background_payment_permission,
-    _check_wallet_payments_permission,
+    _check_wallet_payments_watch_permission,
     _find_background_payment_grant,
+    _find_wallet_payments_watch_grant,
     _remove_user_permission_grant,
     _safe_user_extension_permissions,
     _user_permission_grant_id_for_wallet,
@@ -896,9 +896,7 @@ def test_wallet_payments_watch_grant_lookup_ignores_disabled_grant():
         ]
     }
 
-    grant = ExtensionWalletPaymentsGrant.find(
-        permissions, WALLET_PAYMENTS_WATCH_PERMISSION, "wallet-1"
-    )
+    grant = _find_wallet_payments_watch_grant(permissions, "wallet-1")
 
     assert grant
     assert grant.enabled is False
@@ -1017,8 +1015,7 @@ async def test_wallet_payment_watch_check_returns_requested_unapproved_grant(
         mocker.AsyncMock(return_value=SimpleNamespace(user="user-1")),
     )
 
-    result = await _check_wallet_payments_permission(
-        WALLET_PAYMENTS_WATCH_PERMISSION,
+    result = await _check_wallet_payments_watch_permission(
         "user-1",
         {},
         {"wallet_id": "wallet-1"},
