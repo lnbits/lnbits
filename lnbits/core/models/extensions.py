@@ -144,6 +144,13 @@ class ExtensionConfig(BaseModel):
     extension_type: str | None = None
     permissions: list[ExtensionPermission] = []
     admin_only: StrictBool = False
+    api_routes: list[dict] = Field(default_factory=list, exclude=True)
+
+    @property
+    def lightning_address_handler(self) -> bool:
+        return self.extension_type == "wasm" and any(
+            route.get("lightning_address_handler") is True for route in self.api_routes
+        )
 
     def is_version_compatible(self) -> bool:
         return is_lnbits_version_ok(self.min_lnbits_version, self.max_lnbits_version)
@@ -314,6 +321,7 @@ class Extension(BaseModel):
     code: str
     is_valid: bool
     is_wasm: bool = False
+    ln_address_warning: bool = False
     name: str | None = None
     short_description: str | None = None
     tile: str | None = None
@@ -413,6 +421,8 @@ class ExtensionRelease(BaseModel):
     manifest_type: ExtensionManifestType | None = Field(default=None, exclude=True)
     permissions: list[ExtensionPermission] = []
     admin_only: StrictBool = False
+    lightning_address_handler: bool = False
+    can_select_ln_address: bool = False
 
     paid_features: str | None = None
     pay_link: str | None = None
@@ -427,6 +437,7 @@ class ExtensionRelease(BaseModel):
         self.warning = config.warning
         self.extension_type = config.extension_type
         self.permissions = config.permissions
+        self.lightning_address_handler = config.lightning_address_handler
         self.admin_only = self.admin_only or config.admin_only
 
     @property
@@ -1260,6 +1271,7 @@ class CreateExtension(BaseModel):
     cost_sats: int | None = 0
     payment_hash: str | None = None
     permissions: list[ExtensionPermission] = []
+    use_for_lightning_addresses: StrictBool = False
 
 
 class ExtensionDetailsRequest(BaseModel):

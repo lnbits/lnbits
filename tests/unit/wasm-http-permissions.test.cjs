@@ -182,14 +182,14 @@ test('the read-only permission view leaves hosts unchanged', () => {
   assert.deepEqual(ui.policies(), policies)
 })
 
-function manager() {
+function manager(releases = []) {
   const window = {}
   const requests = []
   const notices = []
   let confirm
   const api = {
     request(method, url, key, body) {
-      if (url.endsWith('/releases')) return Promise.resolve({data: []})
+      if (url.endsWith('/releases')) return Promise.resolve({data: releases})
       return new Promise((resolve, reject) => {
         requests.push({method, url, key, body, resolve, reject})
       })
@@ -231,6 +231,29 @@ function manager() {
     }
   }
 }
+
+test('Lightning address approval starts unchecked even without permissions', async () => {
+  const release = {
+    source_repo: 'demo',
+    extension_type: 'wasm',
+    lightning_address_handler: true,
+    can_select_ln_address: true,
+    useForLightningAddresses: true,
+    permissions: []
+  }
+  const {page, requests} = manager([release])
+  page.getPaylinkHash = () => null
+  for (const approve of [false, true]) {
+    await page.showManageExtension({id: 'demo', isWasm: true})
+    assert.equal(release.useForLightningAddresses, false)
+    if (approve) release.useForLightningAddresses = true
+    await page.installExtension(release)
+    assert.equal(requests.at(-1).body.use_for_lightning_addresses, approve)
+  }
+  release.can_select_ln_address = false
+  await page.installExtension(release)
+  assert.equal(requests.at(-1).body.use_for_lightning_addresses, false)
+})
 
 test('installing a manifest requesting any HTTPS starts unchecked every time', async () => {
   const {page} = manager()

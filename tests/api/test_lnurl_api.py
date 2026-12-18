@@ -98,6 +98,7 @@ async def test_wallet_lightning_address_lookup_and_callback(
 @pytest.mark.anyio
 async def test_core_first_lightning_address_extension_fallback(settings, mocker):
     settings.lnbits_ln_address_mode = "core_first"
+    settings.lnbits_ln_address_extension = "lnurlp"
     settings.lnbits_extensions_redirects = [
         RedirectPath(
             ext_id="lnurlp",
@@ -136,6 +137,17 @@ async def test_core_first_lightning_address_extension_fallback(settings, mocker)
 
         missing = await client.get("/.well-known/lnurlp/missing")
         assert missing.json()["reason"] == "Lightning address not found."
+
+        settings.lnbits_ln_address_extension = ""
+        for mode in ("core_first", "extension_first"):
+            settings.lnbits_ln_address_mode = mode
+            shared = await client.get("/.well-known/lnurlp/shared")
+            assert shared.json()["callback"].endswith("/wallet/shared/cb")
+            missing = await client.get("/.well-known/lnurlp/paylink")
+            assert missing.json()["reason"] == "Lightning address not found."
+        settings.lnbits_ln_address_mode = "extension_only"
+        response = await client.get("/.well-known/lnurlp/shared")
+        assert response.json()["reason"] == "No Lightning address extension selected."
 
 
 @pytest.mark.anyio

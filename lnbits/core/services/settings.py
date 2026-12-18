@@ -11,7 +11,28 @@ from lnbits.settings import (
     settings,
 )
 
-from ..crud import update_admin_settings
+from ..crud import get_installed_extensions, update_admin_settings
+from ..crud.settings import get_settings_field, set_settings_field
+
+
+async def initialize_ln_address_extension() -> None:
+    """Preserve a sole Python handler when upgrading from before the selector."""
+    key = "lnbits_ln_address_extension"
+    if not settings.lnbits_admin_ui or settings.lnbits_ln_address_extension:
+        return
+    if await get_settings_field(key) is not None:
+        return
+
+    active = {ext.id for ext in await get_installed_extensions(active=True)}
+    handlers = {
+        r.ext_id
+        for r in settings.ln_address_handlers
+        if not r.is_wasm and r.ext_id in active
+    }
+    # Persist the empty choice too, so a later restart cannot pick a different winner.
+    selected = handlers.pop() if len(handlers) == 1 else ""
+    await set_settings_field(key, selected)
+    settings.lnbits_ln_address_extension = selected
 
 
 async def check_webpush_settings():

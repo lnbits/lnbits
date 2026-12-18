@@ -1167,7 +1167,11 @@ window.localisation.en = {
   ln_address_mode_hint:
     'Choose the order in which LNbits checks Core and the selected extension.',
   ln_address_extension: 'Lightning Address Extension',
-  ln_address_default: 'Default (Python extension, if available)',
+  ln_address_default: 'No extension selected',
+  ln_address_install:
+    'Allow this extension to handle incoming Lightning address payments for this domain',
+  ln_address_install_warning:
+    'To use this extension for Lightning addresses, select it in Admin Settings → Payments → Lightning Addresses.',
   ln_address_extension_unavailable: '{id} (unavailable)',
   ln_address_extension_hint:
     'Only select a trusted extension. It can redirect incoming payments for this domain.',

@@ -49,6 +49,7 @@ from lnbits.core.services.payments import (
     fundingsource_invoice_producer,
 )
 from lnbits.core.services.scheduler import scheduler, stop_scheduler_safely
+from lnbits.core.services.settings import initialize_ln_address_extension
 from lnbits.core.tasks import (
     audit_queue,
     collect_exchange_rates_data,
@@ -115,6 +116,7 @@ async def startup(app: FastAPI):
     # check extensions after restart
     if not settings.lnbits_extensions_deactivate_all:
         await check_and_register_extensions(app)
+        await initialize_ln_address_extension()
 
     log_server_info()
 
@@ -447,7 +449,7 @@ async def restore_installed_extension(app: FastAPI, ext: InstallableExtension):
     await update_installed_extension_state(ext_id=ext.id, active=True)
 
     extension = Extension.from_installable_ext(ext)
-    register_ext_routes(app, extension, restoring=True)
+    register_ext_routes(app, extension)
 
     current_version = await get_db_version(ext.id)
     await migrate_extension_database(ext, current_version)
@@ -531,9 +533,7 @@ def register_ext_tasks(ext: Extension) -> None:
         ext_start_func()
 
 
-def register_ext_routes(
-    app: FastAPI, ext: Extension, *, restoring: bool = False
-) -> None:
+def register_ext_routes(app: FastAPI, ext: Extension) -> None:
     """Register FastAPI routes for extension."""
     module_name = ext.module_name
     clear_extension_module_cache(module_name)
@@ -547,7 +547,7 @@ def register_ext_routes(
         else []
     )
 
-    settings.activate_extension_paths(ext.code, ext_redirects, restoring=restoring)
+    settings.activate_extension_paths(ext.code, ext_redirects)
 
     # Remove existing routes for this extension before re-registering so that
     # an upgraded extension replaces the old one at the same paths (no prefix).
@@ -586,7 +586,7 @@ async def check_and_register_extensions(app: FastAPI) -> None:
                 await register_wasm_extension(app, ext.code)
                 await ensure_wasm_extension_schedules(ext.code)
                 continue
-            register_ext_routes(app, ext, restoring=True)
+            register_ext_routes(app, ext)
             register_ext_tasks(ext)
         except Exception as exc:
             logger.error(f"Could not load extension `{ext.code}`: {exc!s}")

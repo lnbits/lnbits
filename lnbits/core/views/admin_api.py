@@ -408,11 +408,7 @@ def _build_pg_dump_env(database_url: str) -> dict[str, str]:
 
 
 async def _ln_address_extensions() -> dict[str, str]:
-    handlers = {
-        r.ext_id
-        for r in settings.lnbits_extensions_redirects
-        if r.is_duplicate_well_known()
-    }
+    handlers = {r.ext_id for r in settings.ln_address_handlers}
     if not handlers:
         return {}
     return {

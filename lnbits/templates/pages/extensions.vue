@@ -730,6 +730,15 @@
                   </div>
                   <q-card class="no-border" v-else>
                     <q-card-section v-if="release.is_version_compatible">
+                      <q-checkbox
+                        v-if="
+                          release.can_select_ln_address &&
+                          release.lightning_address_handler
+                        "
+                        v-model="release.useForLightningAddresses"
+                        class="block q-mb-md"
+                        :label="$t('ln_address_install')"
+                      ></q-checkbox>
                       <span
                         v-if="release.requiresPayment && !release.paid_sats"
                         v-text="$t('extension_cost', {cost: release.cost_sats})"

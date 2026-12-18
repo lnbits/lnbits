@@ -12,6 +12,7 @@ from lnbits.app import (
     register_async_tasks,
 )
 from lnbits.core.models.extensions import Extension
+from lnbits.core.services.settings import initialize_ln_address_extension
 from lnbits.core.tasks import scheduled_extension_updates
 from lnbits.settings import Settings
 from tests.helpers import make_installable_extension
@@ -78,15 +79,53 @@ async def test_startup_preserves_ambiguous_lightning_address_handlers(
     mocker.patch("lnbits.app.get_valid_extensions", return_value=extensions)
     mocker.patch("lnbits.app.importlib").import_module.side_effect = modules.__getitem__
     update = mocker.patch("lnbits.app.update_installed_extension_state")
+    mocker.patch(
+        "lnbits.core.services.settings.get_settings_field",
+        return_value=SimpleNamespace(value=""),
+    )
+    save = mocker.patch("lnbits.core.services.settings.set_settings_field")
 
     await check_and_register_extensions(FastAPI())
+    await initialize_ln_address_extension()
 
     update.assert_not_awaited()
+    save.assert_not_awaited()
     assert settings.lnbits_installed_extensions_ids == {"a", "b"}
     assert settings.find_extension_redirect(path, []) is None
     for code in order:
         settings.lnbits_ln_address_extension = code
         assert settings.find_extension_redirect(path, []).ext_id == code
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "python_ids,expected", [([], ""), (["a"], "a"), (["a", "b"], ""), (["b", "a"], "")]
+)
+async def test_initialize_lightning_address_selection_once(
+    settings, mocker, python_ids, expected
+):
+    route = {"from_path": "/.well-known/lnurlp", "redirect_to_path": "/pay"}
+    settings.activate_extension_paths("wasm", [{**route, "is_wasm": True}])
+    for code in python_ids:
+        settings.activate_extension_paths(code, [route])
+    prefix = "lnbits.core.services.settings"
+    mocker.patch(
+        f"{prefix}.get_installed_extensions",
+        return_value=[SimpleNamespace(id=code) for code in ["wasm", *python_ids]],
+    )
+    saved = mocker.patch(f"{prefix}.get_settings_field", return_value=None)
+    save = mocker.patch(f"{prefix}.set_settings_field")
+    await initialize_ln_address_extension()
+    assert settings.lnbits_ln_address_extension == expected
+    save.assert_awaited_once_with("lnbits_ln_address_extension", expected)
+
+    # Clearing a selection is permanent, even with one Python handler remaining.
+    settings.lnbits_ln_address_extension = ""
+    saved.return_value = SimpleNamespace(value="")
+    settings.deactivate_extension_paths("b")
+    await initialize_ln_address_extension()
+    assert settings.lnbits_ln_address_extension == ""
+    save.assert_awaited_once()
 
 
 def test_scheduled_extension_updates_are_registered(mocker):

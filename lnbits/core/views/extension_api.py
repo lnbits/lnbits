@@ -15,6 +15,7 @@ from lnbits.core.crud.extensions import (
     grant_admin_extension_access,
     revoke_admin_extension_access,
 )
+from lnbits.core.crud.settings import select_ln_address_extension_if_empty
 from lnbits.core.crud.users import get_account, get_account_by_username
 from lnbits.core.crud.wallets import get_wallet, get_wallets_ids
 from lnbits.core.db import db
@@ -133,6 +134,7 @@ async def api_install_extension(data: CreateExtension):
         icon=release.icon,
     )
 
+    new_install = await get_installed_extension(data.ext_id) is None
     try:
         extension = await install_extension(
             ext_info,
@@ -179,7 +181,6 @@ async def api_install_extension(data: CreateExtension):
 
     try:
         await activate_extension(extension)
-        return extension
     except Exception as exc:
         logger.warning(exc)
         await deactivate_extension(extension.code)
@@ -192,6 +193,11 @@ async def api_install_extension(data: CreateExtension):
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             detail=detail,
         ) from exc
+
+    await _select_ln_address_extension(
+        extension, new_install=new_install, approved=data.use_for_lightning_addresses
+    )
+    return extension
 
 
 @extension_router.get(
@@ -795,12 +801,17 @@ async def get_extension_releases(ext_id: str) -> list[ExtensionRelease]:
         extension_releases: list[ExtensionRelease] = (
             await InstallableExtension.get_extension_releases(ext_id)
         )
+        installed_ext = await get_installed_extension(ext_id)
         for release in extension_releases:
+            release.can_select_ln_address = (
+                not installed_ext
+                and settings.lnbits_admin_ui
+                and not settings.lnbits_ln_address_extension
+            )
             release.permissions = validate_extension_permissions(
                 ext_id, release.permissions
             )
 
-        installed_ext = await get_installed_extension(ext_id)
         if not installed_ext:
             return extension_releases
 
@@ -932,6 +943,7 @@ async def get_extension_release(org: str, repo: str, tag_name: str):
             "is_version_compatible": config.is_version_compatible(),
             "warning": config.warning,
             "extension_type": config.extension_type,
+            "lightning_address_handler": config.lightning_address_handler,
             "admin_only": config.admin_only,
             "permissions": [dict(permission) for permission in permissions],
         }
@@ -1362,3 +1374,29 @@ def _background_destination_policy_covers(
         existing == requested
         or existing == ExtensionBackgroundPaymentDestinationPolicy.EXTERNAL_ALLOWED
     )
+
+
+async def _select_ln_address_extension(
+    extension: Extension, *, new_install: bool, approved: bool
+) -> None:
+    if not new_install or not settings.lnbits_admin_ui:
+        return
+    handlers = settings.ln_address_handlers
+    handler = next((r for r in handlers if r.ext_id == extension.code), None)
+    selected = settings.lnbits_ln_address_extension
+    if not handler or selected == extension.code:
+        return
+    if selected:
+        extension.ln_address_warning = True
+        return
+    if handler.is_wasm and not approved:
+        return
+    if not handler.is_wasm and any(
+        not r.is_wasm and r.ext_id != extension.code for r in handlers
+    ):
+        extension.ln_address_warning = True
+        return
+    if await select_ln_address_extension_if_empty(extension.code):
+        settings.lnbits_ln_address_extension = extension.code
+    else:
+        extension.ln_address_warning = True

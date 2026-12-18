@@ -384,8 +384,9 @@ def test_exchange_rate_provider_convert_ticker():
     assert invalid_provider.convert_ticker("USD") == "USD"
 
 
-def test_installed_extensions_settings_activate_and_deactivate_paths():
-    installed = InstalledExtensionsSettings()
+def test_installed_extensions_settings_activate_and_deactivate_paths(settings):
+    installed = settings
+    installed.lnbits_ln_address_extension = "lnurlp"
     redirects = [
         {
             "from_path": "/.well-known/lnurlp",
@@ -421,7 +422,7 @@ def test_explicit_lightning_address_handler_survives_reregistration(
 
 
 @pytest.mark.parametrize("order", [("a", "b"), ("b", "a")])
-def test_lightning_address_defaults_respect_host_filters(settings, order):
+def test_lightning_address_selection_respects_host_filters(settings, order):
     path = "/.well-known/lnurlp/alice"
     routes = {
         code: [{**lnurlp_redirect_path, "header_filters": {"host": f"{code}.example"}}]
@@ -433,19 +434,23 @@ def test_lightning_address_defaults_respect_host_filters(settings, order):
     def resolve(host):
         return settings.find_extension_redirect(path, [(b"host", host)])
 
-    assert resolve(b"a.example").ext_id == "a"
-    assert resolve(b"b.example").ext_id == "b"
-    assert resolve(b"other.example") is None
+    assert resolve(b"a.example") is None
+    assert resolve(b"b.example") is None
     settings.lnbits_ln_address_extension = "a"
+    assert resolve(b"a.example").ext_id == "a"
+    assert resolve(b"other.example") is None
     assert resolve(b"b.example") is None
     settings.deactivate_extension_paths("a")
     assert resolve(b"a.example") is None
     assert resolve(b"b.example") is None
-    settings.lnbits_ln_address_extension = ""
+    settings.lnbits_ln_address_extension = "b"
     assert resolve(b"b.example").ext_id == "b"
     settings.activate_extension_paths("a", routes["a"])
-    assert resolve(b"a.example").ext_id == "a"
+    assert resolve(b"a.example") is None
     assert resolve(b"b.example").ext_id == "b"
+    settings.lnbits_ln_address_extension = ""
+    assert resolve(b"a.example") is None
+    assert resolve(b"b.example") is None
 
 
 def test_lightning_address_handlers_do_not_fall_through(
@@ -470,7 +475,7 @@ def test_public_settings_include_burger_menu_background(settings: Settings):
     assert UserUISettings.from_settings(settings).block_explorer_in_user_menu is True
 
 
-@pytest.mark.parametrize("path", ["/.well-known/lnurlp", "/.well-known/other"])
+@pytest.mark.parametrize("path", ["/pay", "/.well-known/other"])
 def test_installed_extensions_settings_detects_conflicting_redirects(path):
     installed = InstalledExtensionsSettings()
     redirects = [{"from_path": path, "redirect_to_path": "/api/v1/well-known"}]
