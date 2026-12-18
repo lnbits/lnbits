@@ -167,3 +167,53 @@ async def test_peer_checks(mocker):
     )
     with pytest.raises(PermissionError, match="redirect"):
         await send()
+
+
+@pytest.mark.anyio
+async def test_peer_responses(mocker):
+    mocker.patch.object(
+        extension_client,
+        "_require_enabled_extension",
+        return_value=SimpleNamespace(
+            permissions=[
+                SimpleNamespace(id="extension.api.request", policies=["target"])
+            ]
+        ),
+    )
+    dispatch = mocker.patch("lnbits.core.wasm_ext.routes.api.dispatch_wasm_api_request")
+
+    async def send():
+        return await extension_client.send_extension_api_request(
+            "caller",
+            ["target"],
+            "user",
+            "token",
+            ExtensionApiRequest(extension_id="target", path="/items"),
+        )
+
+    dispatch.side_effect = TimeoutError
+    response = await send()
+    assert response.status_code == 504
+    assert response.body == ""
+    dispatch.side_effect = None
+
+    for media_type in ("image/png", "application/pdf", "application/octet-stream"):
+        dispatch.return_value = Response(b"data", media_type=media_type)
+        with pytest.raises(ValueError, match="text or JSON"):
+            await send()
+
+    dispatch.return_value = Response(b"\xff", media_type="text/plain")
+    with pytest.raises(UnicodeDecodeError):
+        await send()
+
+    for media_type in (
+        "text/plain",
+        "text/csv",
+        "application/json",
+        "application/ld+json",
+    ):
+        dispatch.return_value = Response('"café"', media_type=media_type)
+        assert (await send()).body == '"café"'
+
+    dispatch.return_value = Response(status_code=204)
+    assert (await send()).status_code == 204

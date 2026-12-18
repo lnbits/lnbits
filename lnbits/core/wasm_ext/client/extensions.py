@@ -52,27 +52,33 @@ async def send_extension_api_request(
     from ..routes.api import dispatch_wasm_api_request
 
     timeout = EXTENSION_API_TIMEOUT_SECONDS if timeout_ms is None else timeout_ms / 1000
-    async with asyncio.timeout(timeout if timeout > 0 else None):
-        caller = await _require_enabled_extension(caller_extension_id, user_id)
-        # Re-read grants in case an admin narrowed them during this invocation.
-        current = next(
-            (p.policies for p in caller.permissions if p.id == "extension.api.request"),
-            None,
-        )
-        _require_method_access(
-            caller_extension_id,
-            target_extension_id,
-            _target_extension_access(current or [], target_extension_id),
-            request,
-        )
-        await _require_enabled_extension(target_extension_id, user_id)
-        try:
+    try:
+        async with asyncio.timeout(timeout if timeout > 0 else None):
+            caller = await _require_enabled_extension(caller_extension_id, user_id)
+            # An admin may have narrowed the grant during this invocation.
+            current = next(
+                (
+                    p.policies
+                    for p in caller.permissions
+                    if p.id == "extension.api.request"
+                ),
+                None,
+            )
+            _require_method_access(
+                caller_extension_id,
+                target_extension_id,
+                _target_extension_access(current or [], target_extension_id),
+                request,
+            )
+            await _require_enabled_extension(target_extension_id, user_id)
             response = await dispatch_wasm_api_request(
                 target_extension_id, request.method, path, body, user_id, access_token
             )
-        except HTTPException as exc:
-            # Never forward host exception details or authentication challenges.
-            return HttpResponse(status_code=exc.status_code)
+    except TimeoutError:
+        return HttpResponse(status_code=504)
+    except HTTPException as exc:
+        # Never forward host exception details or authentication challenges.
+        return HttpResponse(status_code=exc.status_code)
 
     if 300 <= response.status_code < 400:
         raise PermissionError("Extension API redirects are prohibited.")
@@ -83,10 +89,15 @@ async def send_extension_api_request(
     )
     if limit > 0 and len(response.body) > limit:
         raise ValueError("Extension API response is too large.")
+    media_type = response.headers.get("content-type", "").partition(";")[0].strip()
+    if response.body and not re.fullmatch(
+        r"text/[^/]+|application/(?:json|[a-z0-9.+-]+\+json)", media_type.lower()
+    ):
+        raise ValueError("Extension API responses must be text or JSON.")
     return HttpResponse(
         status_code=response.status_code,
         headers={k: v for k, v in response.headers.items() if k != "content-length"},
-        body=bytes(response.body).decode("utf-8", "replace"),
+        body=bytes(response.body).decode("utf-8"),
     )
 
 

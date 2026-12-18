@@ -2087,6 +2087,8 @@ For example, the SDK can receive this result.
 
 Check the status before parsing the body. Core may reject the host call before
 dispatch. Route validation and authorization errors can return an empty body.
+A peer timeout returns HTTP 504 with an empty body. Only UTF-8 text and JSON
+bodies are supported. Core rejects binary downloads such as images and PDFs.
 
 - Use `read` for GET and `write` for POST, PUT, PATCH and DELETE. For POST,
   PUT and PATCH, pass a JSON object encoded as a string in `body` (up to
