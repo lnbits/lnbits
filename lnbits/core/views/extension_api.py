@@ -155,7 +155,10 @@ async def api_install_extension(data: CreateExtension) -> ExtensionInstallRespon
         logger.warning(exc)
         etype, _, tb = sys.exc_info()
         traceback.print_exception(etype, exc, tb)
-        if isinstance(exc, ExtensionArchiveValidationError):
+        if (
+            isinstance(exc, ExtensionArchiveValidationError)
+            or await get_installed_extension(data.ext_id) is not None
+        ):
             ext_info.zip_path.unlink(missing_ok=True)
         else:
             try:
