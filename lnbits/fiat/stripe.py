@@ -431,9 +431,12 @@ class StripeWallet(FiatProvider):
         data: dict[str, str] = {
             "amount": str(amount_minor),
             "currency": currency.lower(),
-            "payment_method_types[]": "card_present",
+            "payment_method_types[0]": "card_present",
             "capture_method": term.capture_method,
         }
+        if currency.lower() == "cad":
+            data["payment_method_types[1]"] = "interac_present"
+
         for k, v in metadata.items():
             data[f"metadata[{k}]"] = str(v)
 
