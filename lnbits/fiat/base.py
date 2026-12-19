@@ -111,7 +111,7 @@ class FiatSubscriptionPaymentOptions(BaseModel):
     )
 
     success_url: str | None = Field(
-        default="https://my.lnbits.com",
+        default=None,
         description="The URL to redirect the user to after the"
         " subscription is successfully created.",
     )
