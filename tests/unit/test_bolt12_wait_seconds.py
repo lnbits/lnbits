@@ -70,11 +70,10 @@ async def test_bolt12_wait_setting_is_independent(
     wait_for = asyncio.wait_for
 
     async def observe_wait(task, timeout):
-        # an offer is awaited through asyncio.shield, which wraps its task in a future
-        shielded = isinstance(task, asyncio.Future) and not isinstance(
-            task, asyncio.Task
-        )
-        if shielded or task.get_name().startswith("fundingsource_pay_"):
+        # an offer is awaited through asyncio.shield, which hands wait_for a future
+        if not isinstance(task, asyncio.Task) or task.get_name().startswith(
+            "fundingsource_pay_"
+        ):
             observed.append(timeout)
         return await wait_for(task, timeout=timeout)
 
