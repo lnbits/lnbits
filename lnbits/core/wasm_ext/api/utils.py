@@ -9,6 +9,7 @@ from lnurl import LnurlErrorResponse, LnurlPayResponse, LnurlResponseException
 
 from lnbits import bolt11
 from lnbits.core.services.lnurl import handle as lnurl_handle
+from lnbits.core.services.payments import fee_reserve
 from lnbits.settings import settings
 from lnbits.utils.crypto import random_secret_and_hash, verify_preimage
 from lnbits.utils.exchange_rates import (
@@ -33,6 +34,8 @@ from .models import (
     CurrencyRateResponse,
     DecodeInvoiceResponse,
     EmptyRequest,
+    FeeReserveRequest,
+    FeeReserveResponse,
     FiatToSatsRequest,
     FiatToSatsResponse,
     InvoiceAmountMsatResponse,
@@ -51,29 +54,6 @@ from .models import (
     VerifyPreimageResponse,
 )
 from .registry import extension_api_method
-
-
-class ExtensionAPIUtils:
-    def __init__(
-        self,
-        extension_id: str,
-        permissions: Iterable[str],
-        *,
-        authenticated: bool = False,
-    ) -> None:
-        permission_set = set(permissions)
-        self.currencies = ExtensionCurrencyUtils(
-            extension_id, permission_set, authenticated=authenticated
-        )
-        self.server = ExtensionServerUtils(
-            extension_id, permission_set, authenticated=authenticated
-        )
-        self.lightning = ExtensionLightningUtils(
-            extension_id, permission_set, authenticated=authenticated
-        )
-        self.lnurl = ExtensionLnurlUtils(
-            extension_id, permission_set, authenticated=authenticated
-        )
 
 
 class _ExtensionAPIUtilsGroup:
@@ -96,6 +76,43 @@ class _ExtensionAPIUtilsGroup:
 
     def has_authenticated_context(self) -> bool:
         return self.authenticated
+
+
+class ExtensionAPIUtils(_ExtensionAPIUtilsGroup):
+    def __init__(
+        self,
+        extension_id: str,
+        permissions: Iterable[str],
+        *,
+        authenticated: bool = False,
+    ) -> None:
+        super().__init__(extension_id, permissions, authenticated=authenticated)
+        self.currencies = ExtensionCurrencyUtils(
+            extension_id, self.permissions, authenticated=authenticated
+        )
+        self.server = ExtensionServerUtils(
+            extension_id, self.permissions, authenticated=authenticated
+        )
+        self.lightning = ExtensionLightningUtils(
+            extension_id, self.permissions, authenticated=authenticated
+        )
+        self.lnurl = ExtensionLnurlUtils(
+            extension_id, self.permissions, authenticated=authenticated
+        )
+
+    @extension_api_method(
+        method_id="utils.fee_reserve",
+        namespace="utils",
+        name="Calculate fee reserve",
+        host_interface="utils",
+        host_name="fee_reserve",
+        sdk_name="feeReserve",
+        description="External payment fee reserve in msat, excluding service fees.",
+        required_permission="utils.basic",
+        require_auth=False,
+    )
+    async def fee_reserve(self, request: FeeReserveRequest) -> FeeReserveResponse:
+        return FeeReserveResponse(fee_reserve_msat=fee_reserve(request.amount_msat))
 
 
 class ExtensionCurrencyUtils(_ExtensionAPIUtilsGroup):
@@ -420,6 +437,7 @@ class ExtensionLightningUtils(_ExtensionAPIUtilsGroup):
 
 def extension_api_utils_method_classes() -> dict[str, type[_ExtensionAPIUtilsGroup]]:
     return {
+        "utils": ExtensionAPIUtils,
         "utils.currencies": ExtensionCurrencyUtils,
         "utils.server": ExtensionServerUtils,
         "utils.lnurl": ExtensionLnurlUtils,

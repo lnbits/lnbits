@@ -1077,7 +1077,7 @@ closes its outbound WebSockets.
 | Interactive outgoing payments                    | `wallet.pay_invoice`; user's wallet                                                          |
 | Background outgoing payments                     | `wallet.pay_invoice_background` plus an enabled per-wallet user grant                        |
 | Observe additional wallet payments               | `wallet.payments.watch` plus a per-wallet watch grant                                        |
-| Currency rates, conversions, invoice utilities   | `utils.basic`                                                                                |
+| Rates, conversions, invoice tools, fee reserves  | `utils.basic`                                                                                |
 | Outbound HTTPS                                   | `http.request`; approved origins and host network restrictions                               |
 | Publish signed Nostr events                      | `nostr.publish`; public WSS relays with host-enforced limits                                 |
 | [Another WASM API](#calling-another-wasm-api)    | `extension.api.request`; approved target/read-write policy and interactive account token     |
@@ -1271,8 +1271,9 @@ supply private image access.
 
 During a [storage transaction](#optional-storage-transactions), the
 [host runtime](../lnbits/core/wasm_ext/api/runtime.py) permits only `storage.*`,
-`system.*`, local Nostr operations and `utils.lightning.*`. Each call still needs its own
-permission. A public append must target the transaction owner.
+`system.*`, local Nostr operations, `utils.lightning.*` and `utils.fee_reserve`.
+Each call still needs its own permission. A public append must target the
+transaction owner.
 
 #### Schedules and notifications
 
@@ -1318,6 +1319,7 @@ and [extension API access](../lnbits/core/wasm_ext/client/extensions.py) separat
 | `system.log`                             | None                 | All                    | Bounded message in the extension log.                                                                |
 | `system.now`                             | None                 | All                    | Server Unix timestamp in seconds.                                                                    |
 | `system.random_id`                       | None                 | All                    | Random identifier with a supplied prefix.                                                            |
+| `utils.fee_reserve`                      | `utils.basic`        | All except Handshake   | [External payment fee reserve](#calculating-a-fee-reserve) in msat, excluding service fees.          |
 | `utils.server.health`                    | `utils.basic`        | All except Handshake   | Server time and uptime.                                                                              |
 | `utils.currencies.list`                  | `utils.basic`        | All except Handshake   | Currencies supported by the server.                                                                  |
 | `utils.currencies.rate`                  | `utils.basic`        | All except Handshake   | Sats per currency unit and BTC price.                                                                |
@@ -1517,8 +1519,8 @@ Calls outside a transaction keep their previous behavior.
 
 Host errors can trap the guest.
 Cleanup needs no guest calls or remaining budget. Only storage, logging, time,
-random IDs, UI settings and local cryptographic operations (including Nostr and local
-Lightning invoice helpers) are available during a transaction. Finish before
+random IDs, UI settings, fee reserve calculations, local Nostr operations and
+local Lightning invoice helpers are available during a transaction. Finish before
 calling HTTP, a wallet, onchain services, notifications, a scheduler, WebSockets,
 Nostr publication, currency rates or another extension.
 
@@ -1835,6 +1837,59 @@ the event wallet and logged-in user. A queued response is not a delivery receipt
 
 Sources: [wallet and notification methods](../lnbits/core/wasm_ext/api/host.py),
 [payment events](../lnbits/core/wasm_ext/wasm/events.py).
+
+### Calculating a fee reserve
+
+Use `utils.fee_reserve({amount_msat: u64}) -> {fee_reserve_msat: u64}` to
+budget for an external Lightning payment. Both values are in millisatoshis.
+The host calls [`fee_reserve(amount_msat)`](../lnbits/core/services/payments.py)
+with the current instance settings. Even a zero amount can return the configured
+minimum. A reserve that exceeds the unsigned 64-bit range fails the call.
+
+Declare `{"id": "utils.basic"}` in `permissions`. No additional grant, login,
+wallet or invoice is needed. The method is available on public, user and
+admin routes, in invoice-paid events, user and extension schedules, and
+WebSocket callbacks after admission. The inbound handshake excludes this
+permission. The calculation reads no wallet data and makes no database or
+network calls. It cannot authorize or initiate a payment.
+
+Import `lnbits:extension/utils` in the guest's WIT world.
+
+```wit
+package lnbits:extension;
+
+interface utils {
+  record fee-reserve-request { amount-msat: u64 }
+  record fee-reserve-response { fee-reserve-msat: u64 }
+  fee-reserve: func(request: fee-reserve-request) -> fee-reserve-response;
+}
+
+world forwarding { import utils; }
+```
+
+The generated TypeScript SDK uses `bigint` for both fields. To budget for a
+500 sat payment, add the reserve to the proposed amount.
+
+```ts
+const amountMsat = 500_000n
+const {feeReserveMsat} = await sdk.utils.feeReserve({amountMsat})
+const subtotalMsat = amountMsat + feeReserveMsat
+```
+
+With Rust bindings, use the same request record.
+
+```rust
+use bindings::lnbits::extension::utils;
+
+let reserve = utils::fee_reserve(utils::FeeReserveRequest {
+    amount_msat: 500_000,
+}).fee_reserve_msat;
+```
+
+The reserve covers potential routing fees. LNbits can charge a separate
+service fee, which `fee_reserve_total()` includes and this utility excludes.
+Allow for that fee separately. The calculation does not reserve funds,
+guarantee sufficient wallet balance or guarantee payment success.
 
 ### Sending messages
 

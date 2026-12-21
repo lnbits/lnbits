@@ -286,13 +286,20 @@ def _render_create_sdk_node(lines: list[str], node: dict[str, Any], level: int) 
             default = " = {}" if _has_optional_request(method.request_model) else ""
             signature = f"{method.sdk_name}(input{default})"
             host_call = f"{host_call_target}(input)"
-        lines.extend(
-            [
-                f"{indent}async {signature} {{",
-                f"{indent}  return {host_call}",
-                f"{indent}}},",
-            ]
-        )
+        lines.append(f"{indent}async {signature} {{")
+        # Reject out-of-range bigints before WebAssembly truncates them to 64 bits.
+        for name, field in method.request_model.model_fields.items():
+            extra = field.json_schema_extra
+            if isinstance(extra, dict) and extra.get("format") == "uint64":
+                value = f"input.{_camel(name)}"
+                lines.extend(
+                    [
+                        f"{indent}  if (BigInt.asUintN(64, {value}) !== {value}) {{",
+                        f'{indent}    throw new RangeError("{value} must be a uint64")',
+                        f"{indent}  }}",
+                    ]
+                )
+        lines.extend([f"{indent}  return {host_call}", f"{indent}}},"])
 
 
 def _methods_by_host_interface(
