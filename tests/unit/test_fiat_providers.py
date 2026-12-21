@@ -90,6 +90,22 @@ class MockHTTPClient:
         return self._responses.pop(0)
 
 
+@pytest.fixture(
+    params=[
+        pytest.param(({}, "https://provider.example/success"), id="provider-default"),
+        pytest.param(
+            (
+                {"success_url": "https://app.example/thanks"},
+                "https://app.example/thanks",
+            ),
+            id="explicit",
+        ),
+    ]
+)
+def subscription_redirect(request):
+    return request.param
+
+
 @pytest.fixture(autouse=True)
 def fiat_provider_test_settings(settings: Settings):
     original_lnbits_running = settings.lnbits_running
@@ -557,6 +573,58 @@ async def test_paypal_wallet_requires_capture_for_completed_order(
 
 
 @pytest.mark.anyio
+async def test_paypal_subscription_redirect(
+    settings: Settings, mocker: MockerFixture, subscription_redirect
+):
+    options, expected_url = subscription_redirect
+    mocker.patch.object(
+        settings, "paypal_payment_success_url", "https://provider.example/success"
+    )
+    wallet, client = await _mock_paypal_wallet(
+        settings,
+        mocker,
+        [
+            MockHTTPResponse(
+                {"links": [{"rel": "approve", "href": "https://checkout.example"}]}
+            )
+        ],
+    )
+
+    result = await wallet.create_subscription(
+        "plan", 1, FiatSubscriptionPaymentOptions(**options)
+    )
+
+    assert result.ok
+    assert client.calls[0][1]["json"]["application_context"] == {
+        "return_url": expected_url,
+        "cancel_url": expected_url,
+    }
+
+
+@pytest.mark.anyio
+async def test_stripe_subscription_redirect(
+    settings: Settings, mocker: MockerFixture, subscription_redirect
+):
+    options, expected_url = subscription_redirect
+    mocker.patch.object(settings, "stripe_api_secret_key", "test-key")
+    mocker.patch.object(settings, "stripe_api_endpoint", "https://provider.example")
+    mocker.patch.object(
+        settings, "stripe_payment_success_url", "https://provider.example/success"
+    )
+    wallet = StripeWallet()
+    client = MockHTTPClient([MockHTTPResponse({"url": "https://checkout.example"})])
+    await wallet.client.aclose()
+    wallet.client = client  # type: ignore[assignment]
+
+    result = await wallet.create_subscription(
+        "plan", 1, FiatSubscriptionPaymentOptions(**options)
+    )
+
+    assert result.ok
+    assert parse_qs(client.calls[0][1]["content"])["success_url"] == [expected_url]
+
+
+@pytest.mark.anyio
 async def test_paypal_wallet_subscription_status_is_unchanged(
     settings: Settings, mocker: MockerFixture
 ):
@@ -652,13 +720,16 @@ async def test_square_wallet_create_invoice(settings: Settings):
 
 
 @pytest.mark.anyio
-async def test_square_wallet_create_subscription(settings: Settings):
+async def test_square_wallet_create_subscription(
+    settings: Settings, subscription_redirect
+):
+    options, expected_url = subscription_redirect
     settings.lnbits_running = False
     settings.square_api_endpoint = "https://connect.squareupsandbox.com"
     settings.square_access_token = "square-token"
     settings.square_location_id = "LOC123"
     settings.square_api_version = "2026-01-22"
-    settings.square_payment_success_url = "https://lnbits.example/success"
+    settings.square_payment_success_url = "https://provider.example/success"
 
     wallet = SquareWallet()
     client = MockHTTPClient(
@@ -702,7 +773,7 @@ async def test_square_wallet_create_subscription(settings: Settings):
         memo="Monthly Gold",
         tag="gold",
         extra={"link": "link-1"},
-        success_url="https://lnbits.example/subscription-success",
+        **options,
     )
 
     response = await wallet.create_subscription(
@@ -719,7 +790,7 @@ async def test_square_wallet_create_subscription(settings: Settings):
     assert payload["quick_pay"]["location_id"] == "LOC123"
     assert payload["quick_pay"]["price_money"] == {"amount": 1500, "currency": "USD"}
     assert payload["checkout_options"] == {
-        "redirect_url": "https://lnbits.example/subscription-success",
+        "redirect_url": expected_url,
         "subscription_plan_id": "PLAN_VARIATION_123",
     }
     metadata = json.loads(payload["payment_note"])
@@ -1283,11 +1354,14 @@ async def test_revolut_wallet_get_invoice_status(settings: Settings):
 
 
 @pytest.mark.anyio
-async def test_revolut_wallet_create_subscription(settings: Settings):
+async def test_revolut_wallet_create_subscription(
+    settings: Settings, subscription_redirect
+):
+    options, expected_url = subscription_redirect
     settings.revolut_api_endpoint = "https://sandbox-merchant.revolut.com"
     settings.revolut_api_secret_key = "revolut-secret"
     settings.revolut_api_version = "2026-04-20"
-    settings.revolut_payment_success_url = "https://lnbits.example/subscription-success"
+    settings.revolut_payment_success_url = "https://provider.example/success"
 
     wallet = RevolutWallet()
     client = MockHTTPClient(
@@ -1324,7 +1398,7 @@ async def test_revolut_wallet_create_subscription(settings: Settings):
         tag="gold",
         customer_email="customer@example.com",
         extra={"link": "link-1"},
-        success_url="https://lnbits.example/subscription-success",
+        **options,
     )
 
     response = await wallet.create_subscription(
@@ -1348,9 +1422,7 @@ async def test_revolut_wallet_create_subscription(settings: Settings):
     assert payload["customer_id"] == "CUSTOMER123"
     assert client.calls[1][1]["timeout"] == 30
     assert client.calls[1][1]["headers"]["Idempotency-Key"] == (subscription_request_id)
-    assert payload["setup_order_redirect_url"] == (
-        "https://lnbits.example/subscription-success"
-    )
+    assert payload["setup_order_redirect_url"] == expected_url
     reference = json.loads(payload["external_reference"])
     assert reference["wallet_id"] == "wallet_1"
     assert reference["tag"] == "gold"
