@@ -1,0 +1,147 @@
+import pytest
+from pydantic import ValidationError
+
+from lnbits.core.crud.payments import get_payments
+from lnbits.core.crud.wallets import create_wallet, delete_wallet, get_wallet
+from lnbits.core.models.extensions import ExtensionPermission
+from lnbits.core.models.wallets import WalletType
+from lnbits.core.services import create_user_account
+from lnbits.core.services.extensions import (
+    finish_wasm_invocation,
+    start_wasm_invocation,
+)
+from lnbits.core.wasm_ext.api.host import ExtensionHostAPI
+from lnbits.core.wasm_ext.api.permissions import validate_extension_permissions
+from lnbits.core.wasm_ext.api.runtime import ExtensionAPIHost
+
+pytestmark = pytest.mark.anyio
+PERMISSION = "wallet.cash_settlement"
+METHOD = "wallet.record_cash_payment"
+
+
+@pytest.fixture
+async def fiat(app):
+    owner = await create_user_account()
+    return await create_wallet(
+        user_id=owner.id, wallet_type=WalletType.FIAT, currency="EUR"
+    )
+
+
+async def record(
+    wallet,
+    *,
+    user=True,
+    context="user",
+    trigger="http",
+    method="POST",
+    permission=PERMISSION,
+    **changes,
+):
+    user_id = wallet.user if user else None
+    invocation = await start_wasm_invocation(
+        extension_id="demo",
+        export_name="cash",
+        trigger_type=trigger,
+        user_id=user_id,
+        method=method,
+    )
+    try:
+        api = ExtensionHostAPI(
+            "demo",
+            [permission],
+            user_id=user_id,
+            context=context,
+            owner_id="owner",
+            invocation_id=invocation.id,
+        )
+        return await ExtensionAPIHost(api).invoke(
+            METHOD,
+            {
+                "wallet_id": wallet.id,
+                "amount": 5.0,
+                "currency": "EUR",
+                "memo": "Coffee",
+                **changes,
+            },
+        )
+    finally:
+        await finish_wasm_invocation(invocation.id, status="completed")
+
+
+async def test_record_cash(fiat, mocker):
+    grant = ExtensionPermission(id=PERMISSION)
+    assert validate_extension_permissions("demo", [grant]) == [grant]
+    mocker.patch(
+        "lnbits.utils.exchange_rates.get_fiat_rate_satoshis",
+        mocker.AsyncMock(return_value=1000),
+    )
+    notify = mocker.patch(
+        "lnbits.core.views.fiat_api.task_manager.internal_invoice_queue.put_nowait"
+    )
+    response = await record(fiat)
+    (payment,) = await get_payments(wallet_id=fiat.id)
+    assert response == {"paymentHash": payment.payment_hash, "status": "success"}
+    assert payment.success and payment.is_internal and payment.memo == "Coffee"
+    assert payment.extra["fiat_method"] == "cash"
+    assert payment.extra["wallet_fiat_amount"] == 5
+    assert payment.extra["wallet_fiat_currency"] == "EUR"
+    current = await get_wallet(fiat.id)
+    assert current and current.balance_msat == payment.amount == 5_000_000
+    assert current.withdrawable_balance == 0
+    notify.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"permission": "wallet.create_invoice"},
+        {"user": False},
+        {"user": False, "context": "event"},
+        {"context": "schedule", "trigger": "schedule"},
+        {"context": "websocket", "trigger": "websocket"},
+        {"context": "admin"},
+        {"trigger": "extension"},
+        {"method": "GET"},
+    ],
+)
+async def test_cash_requires_direct_user_post_and_grant(fiat, options):
+    with pytest.raises(PermissionError):
+        await record(fiat, **options)
+    assert not await get_payments(wallet_id=fiat.id)
+
+
+async def test_cash_requires_active_owned_wallet(fiat):
+    lightning = await create_wallet(user_id=fiat.user)
+    recipient = await create_user_account()
+    source = await create_wallet(user_id=recipient.id)
+    other = await create_wallet(user_id=recipient.id, wallet_type=WalletType.FIAT)
+    shared = await create_wallet(
+        user_id=fiat.user,
+        wallet_type=WalletType.LIGHTNING_SHARED,
+        shared_wallet_id=source.id,
+    )
+    onchain = await create_wallet(user_id=fiat.user, wallet_type=WalletType.ONCHAIN)
+    await delete_wallet(fiat.user, fiat.id)
+    for wallet in (other, shared, onchain, lightning, fiat):
+        with pytest.raises(PermissionError):
+            await record(fiat, wallet_id=wallet.id)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"amount": 0},
+        {"amount": -1},
+        {"amount": True},
+        {"amount": float("inf")},
+        {"currency": "sat"},
+        {"currency": "XYZ"},
+        {"payment_hash": "a" * 64},
+        {"status": "success"},
+        {"internal": True},
+    ],
+)
+async def test_invalid_cash_request(fiat, changes):
+    with pytest.raises(ValidationError):
+        await record(fiat, **changes)
+    assert not await get_payments(wallet_id=fiat.id)

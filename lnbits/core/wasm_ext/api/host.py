@@ -65,6 +65,8 @@ from .models import (
     PayLnurlRequest,
     RandomIdRequest,
     RandomIdResponse,
+    RecordCashPaymentRequest,
+    RecordCashPaymentResponse,
     RefreshPaymentRequest,
     RefreshPaymentResponse,
     SendUserNotificationRequest,
@@ -655,6 +657,55 @@ class ExtensionHostAPI:
             pending=payment.pending,
             failed=payment.failed,
             amount_msat=payment.amount,
+        )
+
+    @extension_api_method(
+        method_id="wallet.record_cash_payment",
+        namespace="wallet",
+        name="Record cash payment",
+        host_name="record_cash_payment",
+        sdk_name="recordCashPayment",
+        description="Record received cash as a settled payment in your fiat wallet.",
+        required_permission="wallet.cash_settlement",
+        require_auth=True,
+    )
+    async def wallet_record_cash_payment(
+        self, request: RecordCashPaymentRequest
+    ) -> RecordCashPaymentResponse:
+        from lnbits.core.models.wallets import KeyType, WalletTypeInfo
+        from lnbits.core.services.extensions import cancellable_wasm_host_call
+        from lnbits.core.views.fiat_api import (
+            CreateCashPayment,
+            api_validate_cash_payment,
+        )
+
+        with cancellable_wasm_host_call(self.invocation_id) as invocation:
+            if (
+                self.context != "user"
+                or not invocation
+                or invocation.trigger_type != "http"
+                or invocation.method != "POST"
+                or invocation.user_id != self.user_id
+                or invocation.extension_id != self.extension_id
+            ):
+                raise PermissionError("Recording cash requires a user POST route.")
+            wallet = await self._require_owned_wallet(
+                request.wallet_id, "Recording cash"
+            )
+            if wallet.deleted or wallet.wallet_type != WalletType.FIAT.value:
+                raise PermissionError("Recording cash requires an active fiat wallet.")
+
+        payment = await api_validate_cash_payment(
+            CreateCashPayment(
+                amount=request.amount,
+                unit=request.currency,
+                memo=request.memo,
+                internal_memo=None,
+            ),
+            WalletTypeInfo(key_type=KeyType.admin, wallet=wallet),
+        )
+        return RecordCashPaymentResponse(
+            payment_hash=payment.payment_hash, status=payment.status
         )
 
     @extension_api_method(

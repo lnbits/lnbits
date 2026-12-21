@@ -330,6 +330,20 @@ class InvoiceStatusResponse(BaseModel):
     amount_msat: int
 
 
+class RecordCashPaymentRequest(BaseModel):
+    wallet_id: str = Field(..., min_length=1, max_length=128)
+    amount: float = Field(..., strict=True, gt=0, allow_inf_nan=False)
+    currency: str = Field(..., pattern=r"^[A-Z]{3}$")
+    memo: str | None = Field(None, max_length=640)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class RecordCashPaymentResponse(BaseModel):
+    payment_hash: str
+    status: str
+
+
 class CreateFiatInvoicePublicRequest(BaseModel):
     source_id: str = Field(..., min_length=1, max_length=512)
     amount: float = Field(..., gt=0, allow_inf_nan=False)

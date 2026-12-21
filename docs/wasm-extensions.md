@@ -1071,6 +1071,7 @@ closes its outbound WebSockets.
 | Public reads and public append                   | `ext.storage.read_public`, `ext.storage.append_public`; explicit table/field/source policies |
 | List wallets / read balance                      | `wallet.list`, `wallet.balance.read`; accessible user wallets                                |
 | Read wallet payment history                      | `wallet.payments.read` on a user's wallet with permission to view payments                   |
+| Record received cash                             | `wallet.cash_settlement`; user POST route and owned fiat wallet                              |
 | Refresh payment status                           | `wallet.payments.refresh`; user's wallet with permission to view payments                    |
 | Create invoices and read Lightning addresses     | `wallet.create_invoice` on the user's wallet                                                 |
 | Public invoice creation                          | `wallet.create_invoice_public`; wallet selected through an approved stored source            |
@@ -1205,6 +1206,7 @@ dispatchers and method bodies for additional checks, especially when
 | `wallet.create_fiat_invoice_public` | `wallet.create_fiat_invoice_public` | User, Event          | The owner's approved source selects a receiving wallet and an allowed provider.                    |
 | `wallet.invoice_status`             | `wallet.invoice_status`             | User, Event          | Reads stored incoming status for a matching hash, extension, owner, wallet and source.             |
 | `wallet.list_payments`              | `wallet.payments.read`              | User                 | Lists [stored payments](#reading-wallet-payment-history) for a wallet the user owns and can view.  |
+| `wallet.record_cash_payment`        | `wallet.cash_settlement`            | User route           | Direct POST only. Records a new, settled cash payment in an active fiat wallet owned by the user.  |
 | `wallet.refresh_payment`            | `wallet.payments.refresh`           | User                 | Refreshes an existing incoming or outgoing payment. The user's wallet must allow viewing payments. |
 | `wallet.pay_invoice`                | Payment grants below                | User, Event          | Pays from the resolved owner's wallet.                                                             |
 | `wallet.pay_lnurl`                  | Payment grants below                | User, Event          | Same wallet and grant checks, including for `fetch_only`.                                          |
@@ -1789,6 +1791,23 @@ wallet user can also request reconciliation with `wallet.refresh_payment` and
 the separate `wallet.payments.refresh` permission.
 Only `paid`, `pending`, `failed` and `amount-msat` are returned; no keys, preimages,
 provider identifiers or arbitrary wallet history are exposed.
+
+After the cashier confirms receipt of cash, call `wallet.record_cash_payment`
+from a direct authenticated user POST route with `{"id": "wallet.cash_settlement"}`:
+
+```js
+const {paymentHash, status} = await sdk.wallet.recordCashPayment({
+  walletId,
+  amount: 5.0,
+  currency: 'EUR',
+  memo: 'Coffee'
+})
+```
+
+Each call records a new payment. The extension must prevent duplicate submissions.
+Only the fiat wallet owner can record cash. Public routes (including
+`ownerContext`), delegated cashiers, nested extension calls and background
+callbacks are unsupported.
 
 `wallet.create_fiat_invoice_public` permits `create-fiat-invoice-public` from an
 owner-scoped invocation. Its policies specify `table`, `wallet_field` and
