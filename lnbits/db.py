@@ -5,7 +5,7 @@ import json
 import os
 import re
 import time
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime
 from enum import Enum
 from types import UnionType
@@ -356,10 +356,13 @@ class Database(Compat):
         """Commit each write by default, or use one transaction for the block."""
         await self.lock.acquire()
         try:
-            context = self.engine.connect() if auto_commit else self.engine.begin()
-            async with context as conn:
+            # Close the connection even if the transaction fails during commit.
+            async with AsyncExitStack() as stack:
+                conn = await stack.enter_async_context(self.engine.connect())
                 if not conn:
                     raise Exception("Could not connect to the database")
+                if not auto_commit:
+                    await stack.enter_async_context(conn.begin())
 
                 wconn = Connection(
                     conn, self.type, self.name, self.schema, auto_commit=auto_commit
