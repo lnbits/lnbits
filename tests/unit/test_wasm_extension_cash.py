@@ -76,7 +76,7 @@ async def test_record_cash(fiat, mocker):
         mocker.AsyncMock(return_value=1000),
     )
     notify = mocker.patch(
-        "lnbits.core.views.fiat_api.task_manager.internal_invoice_queue.put_nowait"
+        "lnbits.task_manager.task_manager.internal_invoice_queue.put_nowait"
     )
     response = await record(fiat)
     (payment,) = await get_payments(wallet_id=fiat.id)
@@ -122,8 +122,11 @@ async def test_cash_requires_active_owned_wallet(fiat):
     )
     onchain = await create_wallet(user_id=fiat.user, wallet_type=WalletType.ONCHAIN)
     await delete_wallet(fiat.user, fiat.id)
-    for wallet in (other, shared, onchain, lightning, fiat):
+    for wallet in (other, fiat):
         with pytest.raises(PermissionError):
+            await record(fiat, wallet_id=wallet.id)
+    for wallet in (shared, onchain, lightning):
+        with pytest.raises(ValueError, match="Cash requires a fiat wallet"):
             await record(fiat, wallet_id=wallet.id)
 
 

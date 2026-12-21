@@ -672,12 +672,8 @@ class ExtensionHostAPI:
     async def wallet_record_cash_payment(
         self, request: RecordCashPaymentRequest
     ) -> RecordCashPaymentResponse:
-        from lnbits.core.models.wallets import KeyType, WalletTypeInfo
         from lnbits.core.services.extensions import cancellable_wasm_host_call
-        from lnbits.core.views.fiat_api import (
-            CreateCashPayment,
-            api_validate_cash_payment,
-        )
+        from lnbits.core.services.fiat_providers import record_cash_payment
 
         with cancellable_wasm_host_call(self.invocation_id) as invocation:
             if (
@@ -692,17 +688,9 @@ class ExtensionHostAPI:
             wallet = await self._require_owned_wallet(
                 request.wallet_id, "Recording cash"
             )
-            if wallet.deleted or wallet.wallet_type != WalletType.FIAT.value:
-                raise PermissionError("Recording cash requires an active fiat wallet.")
 
-        payment = await api_validate_cash_payment(
-            CreateCashPayment(
-                amount=request.amount,
-                unit=request.currency,
-                memo=request.memo,
-                internal_memo=None,
-            ),
-            WalletTypeInfo(key_type=KeyType.admin, wallet=wallet),
+        payment = await record_cash_payment(
+            wallet, amount=request.amount, unit=request.currency, memo=request.memo
         )
         return RecordCashPaymentResponse(
             payment_hash=payment.payment_hash, status=payment.status
