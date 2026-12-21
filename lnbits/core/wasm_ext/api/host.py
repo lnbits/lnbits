@@ -688,10 +688,10 @@ class ExtensionHostAPI:
             wallet = await self._require_owned_wallet(
                 request.wallet_id, "Recording cash"
             )
+            payment = await record_cash_payment(
+                wallet, amount=request.amount, unit=request.currency, memo=request.memo
+            )
 
-        payment = await record_cash_payment(
-            wallet, amount=request.amount, unit=request.currency, memo=request.memo
-        )
         return RecordCashPaymentResponse(
             payment_hash=payment.payment_hash, status=payment.status
         )

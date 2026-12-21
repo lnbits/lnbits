@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 from pydantic import ValidationError
 
@@ -8,7 +10,9 @@ from lnbits.core.models.wallets import WalletType
 from lnbits.core.services import create_user_account
 from lnbits.core.services.extensions import (
     finish_wasm_invocation,
+    get_current_wasm_invocations,
     start_wasm_invocation,
+    stop_wasm_invocation,
 )
 from lnbits.core.wasm_ext.api.host import ExtensionHostAPI
 from lnbits.core.wasm_ext.api.permissions import validate_extension_permissions
@@ -89,6 +93,42 @@ async def test_record_cash(fiat, mocker):
     assert current and current.balance_msat == payment.amount == 5_000_000
     assert current.withdrawable_balance == 0
     notify.assert_called_once()
+
+
+@pytest.mark.parametrize("stage", ["exchange_rate", "settlement"])
+async def test_stop_cash_recording_rolls_back(fiat, mocker, stage):
+    entered = asyncio.Event()
+
+    async def pause(*args, **kwargs):
+        entered.set()
+        await asyncio.Event().wait()
+
+    rate = mocker.patch(
+        "lnbits.utils.exchange_rates.get_fiat_rate_satoshis", return_value=1000
+    )
+    if stage == "exchange_rate":
+        rate.side_effect = pause
+    else:
+        mocker.patch(
+            "lnbits.core.services.fiat_providers.update_payment", side_effect=pause
+        )
+    notify = mocker.patch(
+        "lnbits.task_manager.task_manager.internal_invoice_queue.put_nowait"
+    )
+
+    task = asyncio.create_task(record(fiat))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        (invocation,) = get_current_wasm_invocations("demo")
+        await asyncio.wait_for(stop_wasm_invocation(invocation.id), timeout=5)
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=5)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    assert not await get_payments(wallet_id=fiat.id)
+    notify.assert_not_called()
 
 
 @pytest.mark.parametrize(
