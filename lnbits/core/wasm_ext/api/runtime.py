@@ -45,6 +45,7 @@ class ExtensionAPIHost:
                     "system.log",
                     "system.random_id",
                     "system.settings",
+                    "utils.fee_reserve",
                 }
             ):
                 raise PermissionError(

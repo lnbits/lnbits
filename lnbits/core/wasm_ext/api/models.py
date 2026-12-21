@@ -522,6 +522,21 @@ class ExtensionApiRequest(BaseModel):
         return values
 
 
+_Millisatoshis = Annotated[
+    int, Field(strict=True, ge=0, le=2**64 - 1, json_schema_extra={"format": "uint64"})
+]
+
+
+class FeeReserveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    amount_msat: _Millisatoshis
+
+
+class FeeReserveResponse(BaseModel):
+    fee_reserve_msat: _Millisatoshis
+
+
 class CurrencyListResponse(BaseModel):
     currencies: list[str] = Field(default_factory=list)
 
