@@ -610,10 +610,6 @@ async def test_host_api_background_pay_invoice_uses_background_grant_metadata(
         "lnbits.core.crud.wallets.get_wallet",
         mocker.AsyncMock(return_value=wallet),
     )
-    mocker.patch(
-        "lnbits.core.wasm_ext.api.host.invoice_amount_msat",
-        return_value=21_000,
-    )
     background_extra_mock = mocker.patch(
         "lnbits.core.wasm_ext.api.host.background_payment_extra",
         mocker.AsyncMock(
@@ -684,9 +680,6 @@ async def test_host_api_can_fetch_lnurl_invoice_without_paying(
                 SimpleNamespace(pr="lnbc210n1demo", successAction=None),
             )
         ),
-    )
-    mocker.patch(
-        "lnbits.core.wasm_ext.api.host.invoice_amount_msat", return_value=21_000
     )
     background_extra_mock = mocker.patch(
         "lnbits.core.wasm_ext.api.host.background_payment_extra",
