@@ -9,8 +9,11 @@ from loguru import logger
 
 from lnbits.core.crud import get_wallet
 from lnbits.core.crud.payments import create_payment, update_payment
+from lnbits.core.db import db
 from lnbits.core.models import CreatePayment, Payment, PaymentState
 from lnbits.core.models.misc import SimpleStatus
+from lnbits.core.models.payments import CreateInvoice
+from lnbits.core.models.wallets import Wallet, WalletType
 from lnbits.db import Connection
 from lnbits.fiat import get_fiat_provider
 from lnbits.fiat.base import (
@@ -21,6 +24,46 @@ from lnbits.fiat.base import (
 )
 from lnbits.settings import settings
 from lnbits.task_manager import task_manager
+
+
+async def record_cash_payment(
+    wallet: Wallet,
+    *,
+    amount: float,
+    unit: str,
+    memo: str | None = None,
+    internal_memo: str | None = None,
+) -> Payment:
+    from lnbits.core.services.payments import create_invoice
+
+    if wallet.deleted or wallet.wallet_type != WalletType.FIAT.value or unit == "sat":
+        raise ValueError("Cash requires a fiat wallet and currency.")
+
+    data = CreateInvoice(
+        amount=amount,
+        unit=unit,
+        memo=memo,
+        internal=True,
+        extra={"fiat_method": "cash", "internal_memo": internal_memo},
+    )
+    async with db.connect(auto_commit=False) as conn:
+        payment = await create_invoice(
+            wallet_id=wallet.id,
+            amount=amount,
+            currency=data.unit,
+            memo=data.memo or settings.lnbits_site_title,
+            internal=data.internal,
+            extra=data.extra,
+            labels=data.labels,
+            conn=conn,
+        )
+        payment.status = PaymentState.SUCCESS
+        await update_payment(
+            payment, new_checking_id=f"internal_{payment.checking_id}", conn=conn
+        )
+
+    task_manager.internal_invoice_queue.put_nowait(payment)
+    return payment
 
 
 async def handle_fiat_payment_confirmation(

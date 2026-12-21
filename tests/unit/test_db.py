@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, date, datetime
 
 import pytest
@@ -10,6 +11,7 @@ from lnbits.core.crud import (
     get_wallet_for_key,
 )
 from lnbits.core.crud.payments import get_payment
+from lnbits.core.db import db as core_db
 from lnbits.core.models import CreateInvoice, PaymentFilters
 from lnbits.core.services.payments import create_wallet_invoice
 from lnbits.db import POSTGRES, SQLITE, Filter, Filters, dict_to_model, model_to_dict
@@ -89,6 +91,39 @@ def test_datetime_filter_uses_database_timestamp_placeholder(
     assert filters.where() == f"WHERE {lower_statement} AND {upper_statement}"
     assert lower_bound.statement == lower_statement
     assert upper_bound.statement == upper_statement
+
+
+@pytest.mark.anyio
+async def test_connect_commits_on_success(app, to_user):
+    async with core_db.connect(auto_commit=False) as conn:
+        wallet = await create_wallet(user_id=to_user.id, conn=conn)
+
+    assert await get_wallet(wallet.id)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("error", [RuntimeError, asyncio.CancelledError])
+async def test_connect_rolls_back_on_error(app, to_user, error):
+    wallet = None
+    with pytest.raises(error):
+        async with core_db.connect(auto_commit=False) as conn:
+            wallet = await create_wallet(user_id=to_user.id, conn=conn)
+            raise error()
+
+    assert wallet is not None
+    assert await get_wallet(wallet.id) is None
+
+
+@pytest.mark.anyio
+async def test_connect_commits_each_write_by_default(app, to_user):
+    wallet = None
+    with pytest.raises(RuntimeError, match="after write"):
+        async with core_db.connect() as conn:
+            wallet = await create_wallet(user_id=to_user.id, conn=conn)
+            raise RuntimeError("after write")
+
+    assert wallet is not None
+    assert await get_wallet(wallet.id)
 
 
 @pytest.mark.anyio

@@ -295,7 +295,7 @@ async def test_cash_validation_creates_and_settles_with_owner_admin_key(
     )
     backend = mocker.patch("lnbits.core.services.payments.get_funding_source")
     notify = mocker.patch(
-        "lnbits.core.views.fiat_api.task_manager.internal_invoice_queue.put_nowait"
+        "lnbits.task_manager.task_manager.internal_invoice_queue.put_nowait"
     )
     data = {"amount": 12.34, "unit": "GBP", "internal_memo": "Till receipt"}
     for key in (None, wallet.inkey, from_wallet.adminkey):

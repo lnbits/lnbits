@@ -65,6 +65,8 @@ from .models import (
     PayLnurlRequest,
     RandomIdRequest,
     RandomIdResponse,
+    RecordCashPaymentRequest,
+    RecordCashPaymentResponse,
     RefreshPaymentRequest,
     RefreshPaymentResponse,
     SendUserNotificationRequest,
@@ -655,6 +657,43 @@ class ExtensionHostAPI:
             pending=payment.pending,
             failed=payment.failed,
             amount_msat=payment.amount,
+        )
+
+    @extension_api_method(
+        method_id="wallet.record_cash_payment",
+        namespace="wallet",
+        name="Record cash payment",
+        host_name="record_cash_payment",
+        sdk_name="recordCashPayment",
+        description="Record received cash as a settled payment in your fiat wallet.",
+        required_permission="wallet.cash_settlement",
+        require_auth=True,
+    )
+    async def wallet_record_cash_payment(
+        self, request: RecordCashPaymentRequest
+    ) -> RecordCashPaymentResponse:
+        from lnbits.core.services.extensions import cancellable_wasm_host_call
+        from lnbits.core.services.fiat_providers import record_cash_payment
+
+        with cancellable_wasm_host_call(self.invocation_id) as invocation:
+            if (
+                self.context != "user"
+                or not invocation
+                or invocation.trigger_type != "http"
+                or invocation.method != "POST"
+                or invocation.user_id != self.user_id
+                or invocation.extension_id != self.extension_id
+            ):
+                raise PermissionError("Recording cash requires a user POST route.")
+            wallet = await self._require_owned_wallet(
+                request.wallet_id, "Recording cash"
+            )
+            payment = await record_cash_payment(
+                wallet, amount=request.amount, unit=request.currency, memo=request.memo
+            )
+
+        return RecordCashPaymentResponse(
+            payment_hash=payment.payment_hash, status=payment.status
         )
 
     @extension_api_method(
