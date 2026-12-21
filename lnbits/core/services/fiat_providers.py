@@ -46,27 +46,23 @@ async def record_cash_payment(
         internal=True,
         extra={"fiat_method": "cash", "internal_memo": internal_memo},
     )
-    # Cancellation must roll back both the invoice and its settlement.
-    async with db.connect() as connection:
-        conn = Connection(
-            connection.conn, db.type, db.name, db.schema, auto_commit=False
+    async with db.connect(auto_commit=False) as conn:
+        payment = await create_invoice(
+            wallet_id=wallet.id,
+            amount=amount,
+            currency=data.unit,
+            memo=data.memo or settings.lnbits_site_title,
+            internal=data.internal,
+            extra=data.extra,
+            labels=data.labels,
+            conn=conn,
         )
-        async with conn.conn.begin():
-            payment = await create_invoice(
-                wallet_id=wallet.id,
-                amount=amount,
-                currency=data.unit,
-                memo=data.memo or settings.lnbits_site_title,
-                internal=data.internal,
-                extra=data.extra,
-                labels=data.labels,
-                conn=conn,
-            )
-            payment.status = PaymentState.SUCCESS
-            await update_payment(
-                payment, new_checking_id=f"internal_{payment.checking_id}", conn=conn
-            )
-        task_manager.internal_invoice_queue.put_nowait(payment)
+        payment.status = PaymentState.SUCCESS
+        await update_payment(
+            payment, new_checking_id=f"internal_{payment.checking_id}", conn=conn
+        )
+
+    task_manager.internal_invoice_queue.put_nowait(payment)
     return payment
 
 

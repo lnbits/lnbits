@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, date, datetime
 
 import pytest
@@ -89,6 +90,39 @@ def test_datetime_filter_uses_database_timestamp_placeholder(
     assert filters.where() == f"WHERE {lower_statement} AND {upper_statement}"
     assert lower_bound.statement == lower_statement
     assert upper_bound.statement == upper_statement
+
+
+@pytest.mark.anyio
+async def test_connect_commits_on_success(app, db, to_user):
+    async with db.connect(auto_commit=False) as conn:
+        wallet = await create_wallet(user_id=to_user.id, conn=conn)
+
+    assert await get_wallet(wallet.id)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("error", [RuntimeError, asyncio.CancelledError])
+async def test_connect_rolls_back_on_error(app, db, to_user, error):
+    wallet = None
+    with pytest.raises(error):
+        async with db.connect(auto_commit=False) as conn:
+            wallet = await create_wallet(user_id=to_user.id, conn=conn)
+            raise error()
+
+    assert wallet is not None
+    assert await get_wallet(wallet.id) is None
+
+
+@pytest.mark.anyio
+async def test_connect_commits_each_write_by_default(app, db, to_user):
+    wallet = None
+    with pytest.raises(RuntimeError, match="after write"):
+        async with db.connect() as conn:
+            wallet = await create_wallet(user_id=to_user.id, conn=conn)
+            raise RuntimeError("after write")
+
+    assert wallet is not None
+    assert await get_wallet(wallet.id)
 
 
 @pytest.mark.anyio

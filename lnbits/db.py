@@ -352,14 +352,18 @@ class Database(Compat):
         logger.trace(f"database {self.type} added for {self.name}")
 
     @asynccontextmanager
-    async def connect(self):
+    async def connect(self, *, auto_commit: bool = True):
+        """Commit each write by default, or use one transaction for the block."""
         await self.lock.acquire()
         try:
-            async with self.engine.connect() as conn:
+            context = self.engine.connect() if auto_commit else self.engine.begin()
+            async with context as conn:
                 if not conn:
                     raise Exception("Could not connect to the database")
 
-                wconn = Connection(conn, self.type, self.name, self.schema)
+                wconn = Connection(
+                    conn, self.type, self.name, self.schema, auto_commit=auto_commit
+                )
 
                 if self.schema:
                     if self.type in {POSTGRES, COCKROACH}:
