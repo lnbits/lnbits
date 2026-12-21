@@ -7,10 +7,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from lnbits.core.crud.settings import set_settings_field
 from lnbits.core.models.misc import SimpleStatus
 from lnbits.core.models.payments import Payment
+from lnbits.core.models.users import Account
 from lnbits.core.models.wallets import WalletTypeInfo
 from lnbits.core.services import update_cached_settings
 from lnbits.core.services.fiat_providers import record_cash_payment, test_connection
-from lnbits.decorators import check_admin, require_admin_key
+from lnbits.decorators import check_account_exists, check_admin, require_admin_key
 from lnbits.fiat import RevolutWallet, StripeWallet, get_fiat_provider
 from lnbits.fiat.base import (
     CreateFiatSubscription,
@@ -174,9 +175,18 @@ async def cancel_subscription(
 @fiat_router.post(
     "/{provider}/connection_token",
     status_code=HTTPStatus.OK,
-    dependencies=[Depends(check_admin)],
 )
-async def connection_token(provider: str):
+async def connection_token(
+    provider: str,
+    account: Account = Depends(check_account_exists),
+):
+    if not settings.is_admin_user(
+        account.id
+    ) and provider not in settings.get_fiat_providers_for_user(account.id):
+        raise HTTPException(
+            HTTPStatus.FORBIDDEN, "User not allowed to use this fiat provider."
+        )
+
     fiat_provider = await get_fiat_provider(provider)
     if not fiat_provider:
         raise HTTPException(status_code=404, detail="Fiat provider not found")

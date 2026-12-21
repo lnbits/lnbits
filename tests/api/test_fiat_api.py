@@ -178,6 +178,43 @@ async def test_fiat_api_connection_token_validates_provider_configuration(
 
 
 @pytest.mark.anyio
+async def test_fiat_api_connection_token_respects_provider_allowed_users(
+    client: AsyncClient,
+    user_headers_from: dict[str, str],
+    from_user,
+    to_user,
+    settings: Settings,
+    mocker: MockerFixture,
+):
+    mocker.patch("lnbits.core.views.fiat_api.StripeWallet", FakeStripeWallet)
+    provider = mocker.patch(
+        "lnbits.core.views.fiat_api.get_fiat_provider",
+        mocker.AsyncMock(return_value=FakeStripeWallet(secret="tok_user")),
+    )
+    settings.stripe_enabled = True
+
+    settings.stripe_limits.allowed_users = [to_user.id]
+    denied = await client.post(
+        "/api/v1/fiat/stripe/connection_token", headers=user_headers_from
+    )
+    assert denied.status_code == 403
+    provider.assert_not_awaited()
+
+    settings.stripe_limits.allowed_users = [from_user.id]
+    allowed = await client.post(
+        "/api/v1/fiat/stripe/connection_token", headers=user_headers_from
+    )
+    assert allowed.status_code == 200
+    assert allowed.json() == {"secret": "tok_user"}
+
+    settings.stripe_enabled = False
+    disabled = await client.post(
+        "/api/v1/fiat/stripe/connection_token", headers=user_headers_from
+    )
+    assert disabled.status_code == 403
+
+
+@pytest.mark.anyio
 async def test_fiat_api_creates_revolut_webhook(
     client: AsyncClient,
     superuser_token: str,
