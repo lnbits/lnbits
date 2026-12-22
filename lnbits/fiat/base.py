@@ -143,6 +143,11 @@ class FiatPaymentPendingStatus(FiatPaymentStatus):
 
 
 class FiatProvider(ABC):
+    supports_connection_token: bool = False
+
+    async def create_terminal_connection_token(self) -> dict:
+        raise NotImplementedError("Connection tokens are not supported")
+
     @abstractmethod
     async def cleanup(self):
         pass
