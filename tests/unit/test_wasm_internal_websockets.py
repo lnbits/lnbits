@@ -11,6 +11,7 @@ from lnbits.core.services.extensions import WasmInvocationCapacityError
 from lnbits.core.wasm_ext.api import inbound_websockets as inbound
 from lnbits.core.wasm_ext.api import outbound_websockets as outbound
 from lnbits.core.wasm_ext.api.host import ExtensionHostAPI
+from lnbits.core.wasm_ext.api.internal_websockets import InternalWebsocket
 from lnbits.core.wasm_ext.api.permissions import validate_wasm_extension_permissions
 from lnbits.core.wasm_ext.api.runtime import ExtensionAPIHost
 from lnbits.core.wasm_ext.wasm import invoke
@@ -44,7 +45,7 @@ def manifest(ext="shop", targets=("relay", "other")):
     }
 
 
-def host(user="alice", context="user", extension="shop", grants=(GRANT,)):
+def host(user: str | None = "alice", context="user", extension="shop", grants=(GRANT,)):
     return ExtensionAPIHost(
         ExtensionHostAPI(
             extension,
@@ -275,10 +276,9 @@ async def test_busy_handshake_bounded_queue_and_cancel(peers):
     opened = await api.invoke(OPEN, REQUEST)
     await asyncio.wait_for(entered.wait(), 2)
     conn = sockets.connections[opened["connectionId"]]
+    assert isinstance(conn.socket, InternalWebsocket)
     for i in range(conn.socket.requests.maxsize):
         await api.invoke("websocket.send", {**opened, "text": str(i)})
-    with pytest.raises(ValueError, match="full"):
-        await api.invoke("websocket.send", {**opened, "text": "overflow"})
     busy.set()
     await take(peers, "relay", "connect")
     await take(peers, "relay", "connected")
@@ -313,3 +313,45 @@ async def test_teardown(peers, action):
         await sockets.stop()
     await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 2)
     assert not clients.connections and not sockets.connections
+
+
+@pytest.mark.anyio
+async def test_slow_client_closes_on_overflow_and_can_reconnect(peers):
+    api = host()
+    opened = await api.invoke(OPEN, REQUEST)
+    cid = opened["connectionId"]
+    conn = sockets.connections[cid]
+    assert isinstance(conn.socket, InternalWebsocket)
+    await take(peers, "relay", "connect")
+    connected, _ = await take(peers, "relay", "connected")
+    receiver = host(None, "websocket", "relay", [LISTEN])
+    frame = {"connectionId": connected["connectionId"], "text": "reply"}
+    blocked, resume = asyncio.Event(), asyncio.Event()
+
+    async def dispatch(ext, handler, event, **options):
+        if ext == "shop" and event["type"] == "message":
+            blocked.set()
+            await resume.wait()
+            return {}
+        return await peers.dispatch(ext, handler, event, **options)
+
+    peers.invoke.side_effect = dispatch
+    await receiver.invoke("websocket.send_client", frame)
+    await asyncio.wait_for(blocked.wait(), 2)
+    for _ in range(conn.socket.replies.maxsize):
+        assert (await receiver.invoke("websocket.send_client", frame))["sent"]
+    assert not (await receiver.invoke("websocket.send_client", frame))["sent"]
+    resume.set()
+    await asyncio.wait_for(conn.task, 2)
+    await take(peers, "relay", "closed")
+    assert (await take(peers, "shop", "closed"))[0]["code"] == 1013
+    assert (await api.invoke(OPEN, REQUEST))["connectionId"] != cid
+
+
+@pytest.mark.anyio
+async def test_target_stop_before_admission(peers):
+    opened = await host().invoke(OPEN, REQUEST)
+    conn = sockets.connections[opened["connectionId"]]
+    await clients.stop("relay")
+    await asyncio.wait_for(conn.task, 2)
+    assert (await take(peers, "shop", "closed"))[0]["code"] == 1008

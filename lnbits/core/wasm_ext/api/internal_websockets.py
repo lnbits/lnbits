@@ -18,6 +18,10 @@ def permits_connection(
     )
 
 
+class InternalQueueFullError(ValueError):
+    """The slow peer is disconnected so it can resubscribe on a fresh link."""
+
+
 class InternalOpenError(ValueError):
     """Stable failure code for a guest that can retry a named open."""
 
@@ -52,10 +56,10 @@ class InternalWebsocket:
             raise PermissionError("Internal WebSocket is closed.")
 
     async def send(self, text: str) -> None:
-        self._enqueue(self.requests, text, self.target_limit)
+        await self._enqueue(self.requests, text, self.target_limit)
 
     async def send_text(self, text: str) -> None:
-        self._enqueue(self.replies, text, self.caller_limit)
+        await self._enqueue(self.replies, text, self.caller_limit)
 
     async def receive(self) -> dict:
         text = await self.requests.get()
@@ -77,11 +81,14 @@ class InternalWebsocket:
             queue.put_nowait(None)
         notify_wasm_capacity_changed()
 
-    def _enqueue(self, queue: asyncio.Queue[str | None], text: str, limit: int) -> None:
+    async def _enqueue(
+        self, queue: asyncio.Queue[str | None], text: str, limit: int
+    ) -> None:
         self.check_active()
         if limit and len(text.encode()) > limit:
             raise ValueError("Internal WebSocket message is too large.")
         try:
             queue.put_nowait(text)
         except asyncio.QueueFull:
-            raise ValueError("Internal WebSocket queue is full.") from None
+            await self.close(1013)
+            raise InternalQueueFullError("Internal WebSocket queue is full.") from None

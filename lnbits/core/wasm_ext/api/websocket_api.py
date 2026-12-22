@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from .inbound_websockets import inbound_websockets
-from .internal_websockets import InternalOpenError
+from .internal_websockets import InternalOpenError, InternalQueueFullError
 from .models import (
     WebsocketCloseResponse,
     WebsocketConnectionId,
@@ -120,9 +120,13 @@ class ExtensionWebsocketAPI:
         self, request: WebsocketSendRequest
     ) -> WebsocketPublishResponse:
         self._require_extension_socket_owner()
-        await inbound_websockets.send(
-            self.api.extension_id, request.connection_id, request.text
-        )
+        try:
+            await inbound_websockets.send(
+                self.api.extension_id, request.connection_id, request.text
+            )
+        except InternalQueueFullError:
+            # A slow internal client should not trap a shared upstream callback.
+            return WebsocketPublishResponse(sent=False)
         return WebsocketPublishResponse()
 
     @extension_api_method(

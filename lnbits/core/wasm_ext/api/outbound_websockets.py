@@ -281,7 +281,8 @@ class OutboundWebsockets:
             link.check_active()
         except PermissionError:
             await link.close(1008)
-            await _notify_closed(conn, 1008, "Access denied")
+            conn.socket = None
+            await _notify_closed(conn, link.close_code or 1008, "Access denied")
             return
         server = asyncio.create_task(
             inbound_websockets.serve_reserved(client, link.target_limit)

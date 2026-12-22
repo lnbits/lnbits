@@ -2306,7 +2306,9 @@ Treat all frame text as untrusted. The receiver uses its own extension storage
 and never acquires the caller's user identity or wallet access.
 
 Each direction has an ordered queue of 32 text frames. Sends enqueue without
-waiting for another guest. A full queue or oversize frame fails the send.
+waiting for another guest. Oversize frames fail the send. Filling the queue
+and sending another frame closes the link with code 1013. In that case
+`send_client` returns `sent: false` so other clients can continue receiving.
 Normal invocation byte limits and the inbound client rate limit apply.
 Queued messages wait for admission and available execution capacity. The
 handshake times out after ten seconds. A rejected handshake produces an
