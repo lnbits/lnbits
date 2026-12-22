@@ -497,5 +497,81 @@ window.localisation.it = {
   txid: 'TXID',
   vsize: 'Dimensione virtuale',
   weight: 'Peso',
-  n_block_fee: 'commissione {n} blocchi'
+  n_block_fee: 'commissione {n} blocchi',
+  extension_permission_wallet_invoice_status:
+    'Verificare lo stato delle fatture',
+  extension_permission_wallet_payments_refresh:
+    'Aggiornare lo stato dei pagamenti in sospeso',
+  extension_permission_ui_storage_local: 'Usare l’archivio locale del browser',
+  extension_permission_scheduler_user: 'Pianificare attività per te',
+  extension_permission_scheduler_extension:
+    'Pianificare attività condivise dell’estensione',
+  extension_permission_wallet_cash_settlement:
+    'Registrare come saldati i pagamenti in contanti nel tuo portafoglio in valuta fiat',
+  extension_permission_wallet_create_fiat_invoice_public:
+    'Creare fatture in valuta fiat da pagine pubbliche',
+  extension_permission_onchain_receive:
+    'Riservare indirizzi di ricezione on-chain',
+  extension_permission_onchain_reserve_address_public:
+    'Riservare indirizzi on-chain da pagine pubbliche',
+  extension_permission_onchain_payments_read:
+    'Verificare lo stato dei pagamenti on-chain',
+  extension_permission_risk_high: 'Rischio alto',
+  extension_permission_risk_medium: 'Rischio medio',
+  extension_permission_risk_low: 'Rischio basso',
+  extension_permission_scheduler_max_jobs_per_user:
+    'Numero massimo di attività per utente',
+  extension_permission_wallet_list: 'Elencare i portafogli',
+  extension_permission_wallet_balance_read:
+    'Visualizzare i saldi dei portafogli',
+  extension_permission_wallet_create_invoice: 'Creare fatture',
+  extension_permission_wallet_create_invoice_public:
+    'Creare fatture Lightning da pagine pubbliche',
+  extension_permission_wallet_create_and_spend:
+    'Creare portafogli con autorizzazioni di spesa',
+  extension_permission_wallet_pay_invoice: 'Pagare fatture',
+  extension_permission_wallet_pay_invoice_background:
+    'Effettuare pagamenti in background',
+  extension_permission_wallet_payments_read:
+    'Leggere la cronologia dei pagamenti del portafoglio',
+  extension_permission_wallet_payments_watch:
+    'Monitorare i pagamenti del portafoglio',
+  extension_permission_ext_storage_read: 'Leggere l’archivio dell’estensione',
+  extension_permission_ext_storage_write:
+    'Scrivere nell’archivio dell’estensione',
+  extension_permission_ext_storage_read_write:
+    'Leggere e scrivere nell’archivio dell’estensione',
+  extension_permission_ext_storage_transaction:
+    'Usare transazioni nell’archivio dell’estensione',
+  extension_permission_ext_storage_read_public:
+    'Leggere l’archivio pubblico dell’estensione',
+  extension_permission_ext_storage_append_public:
+    'Aggiungere dati all’archivio pubblico dell’estensione',
+  extension_permission_ext_download:
+    'Offrire download di file tramite le API dell’estensione',
+  extension_permission_assets:
+    'Caricare, visualizzare, gestire ed eliminare immagini di questa estensione e del tuo account',
+  extension_permission_extension_api_request: 'Usare altre estensioni',
+  extension_permission_http_request: 'Connettersi a siti esterni',
+  extension_permission_utils_basic: 'Usare gli strumenti di base di LNbits',
+  extension_permission_ui_camera_preview:
+    'Mostrare un’anteprima locale della fotocamera sotto il tuo controllo',
+  extension_permission_ui_camera_scan_qr: 'Scansionare codici QR',
+  extension_permission_websocket: 'Usare i WebSocket dell’estensione',
+  extension_permission_websocket_connect:
+    'Connettersi a server WebSocket remoti',
+  extension_permission_websocket_listen:
+    'Accettare connessioni WebSocket in ingresso',
+  extension_permission_websocket_publish: 'Pubblicare messaggi WebSocket',
+  extension_permission_websocket_subscribe: 'Iscriversi ai messaggi WebSocket',
+  extension_permission_nostr_publish:
+    'Pubblicare eventi Nostr firmati su qualsiasi relay WSS pubblico',
+  extension_permission_notifications_send_user_notification:
+    'Inviarti notifiche via email, Nostr o Telegram',
+  extension_permission_messaging_send_email:
+    'Inviare email agli indirizzi scelti dall’estensione',
+  extension_permission_messaging_send_nostr_dm:
+    'Inviare messaggi diretti Nostr alle chiavi pubbliche scelte dall’estensione',
+  extension_permission_messaging_send_telegram_message:
+    'Inviare messaggi alle chat Telegram scelte dall’estensione'
 }

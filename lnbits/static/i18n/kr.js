@@ -481,5 +481,64 @@ window.localisation.kr = {
   txid: 'TXID',
   vsize: '가상 크기',
   weight: '무게',
-  n_block_fee: '{n}블록 수수료'
+  n_block_fee: '{n}블록 수수료',
+  extension_permission_wallet_invoice_status: '청구서 상태 확인',
+  extension_permission_wallet_payments_refresh: '보류 중인 결제 상태 새로 고침',
+  extension_permission_ui_storage_local: '브라우저 로컬 저장소 사용',
+  extension_permission_scheduler_user: '사용자 작업 예약',
+  extension_permission_scheduler_extension: '확장 기능의 공유 작업 예약',
+  extension_permission_wallet_cash_settlement:
+    '법정화폐 지갑에 현금 수령을 정산 완료로 기록',
+  extension_permission_wallet_create_fiat_invoice_public:
+    '공개 페이지에서 법정화폐 청구서 생성',
+  extension_permission_onchain_receive: '온체인 수신 주소 예약',
+  extension_permission_onchain_reserve_address_public:
+    '공개 페이지에서 온체인 주소 예약',
+  extension_permission_onchain_payments_read: '온체인 결제 상태 확인',
+  extension_permission_risk_high: '높은 위험',
+  extension_permission_risk_medium: '중간 위험',
+  extension_permission_risk_low: '낮은 위험',
+  extension_permission_scheduler_max_jobs_per_user: '사용자당 최대 작업 수',
+  extension_permission_wallet_list: '지갑 목록 보기',
+  extension_permission_wallet_balance_read: '지갑 잔액 보기',
+  extension_permission_wallet_create_invoice: '청구서 생성',
+  extension_permission_wallet_create_invoice_public:
+    '공개 페이지에서 라이트닝 청구서 생성',
+  extension_permission_wallet_create_and_spend: '지출 권한이 있는 지갑 생성',
+  extension_permission_wallet_pay_invoice: '청구서 결제',
+  extension_permission_wallet_pay_invoice_background: '백그라운드 결제 실행',
+  extension_permission_wallet_payments_read: '지갑 결제 내역 읽기',
+  extension_permission_wallet_payments_watch: '지갑 결제 모니터링',
+  extension_permission_ext_storage_read: '확장 기능 저장소 읽기',
+  extension_permission_ext_storage_write: '확장 기능 저장소에 쓰기',
+  extension_permission_ext_storage_read_write: '확장 기능 저장소 읽기 및 쓰기',
+  extension_permission_ext_storage_transaction:
+    '확장 기능 저장소 트랜잭션 사용',
+  extension_permission_ext_storage_read_public: '확장 기능의 공개 저장소 읽기',
+  extension_permission_ext_storage_append_public:
+    '확장 기능의 공개 저장소에 데이터 추가',
+  extension_permission_ext_download: '확장 기능 API를 통해 파일 다운로드 제공',
+  extension_permission_assets:
+    '이 확장 기능과 내 계정의 이미지 업로드, 보기, 관리 및 삭제',
+  extension_permission_extension_api_request: '다른 확장 기능 사용',
+  extension_permission_http_request: '외부 웹사이트에 연결',
+  extension_permission_utils_basic: 'LNbits 기본 도구 사용',
+  extension_permission_ui_camera_preview:
+    '사용자가 제어하는 로컬 카메라 미리보기 표시',
+  extension_permission_ui_camera_scan_qr: 'QR 코드 스캔',
+  extension_permission_websocket: '확장 기능의 WebSocket 사용',
+  extension_permission_websocket_connect: '원격 WebSocket 서버에 연결',
+  extension_permission_websocket_listen: '수신 WebSocket 연결 허용',
+  extension_permission_websocket_publish: 'WebSocket 메시지 게시',
+  extension_permission_websocket_subscribe: 'WebSocket 메시지 구독',
+  extension_permission_nostr_publish:
+    '모든 공개 WSS 릴레이에 서명된 Nostr 이벤트 게시',
+  extension_permission_notifications_send_user_notification:
+    '이메일, Nostr 또는 Telegram으로 사용자에게 알림 전송',
+  extension_permission_messaging_send_email:
+    '확장 기능이 선택한 주소로 이메일 전송',
+  extension_permission_messaging_send_nostr_dm:
+    '확장 기능이 선택한 공개 키로 Nostr 다이렉트 메시지 전송',
+  extension_permission_messaging_send_telegram_message:
+    '확장 기능이 선택한 Telegram 채팅에 메시지 전송'
 }

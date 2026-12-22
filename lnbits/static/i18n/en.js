@@ -723,6 +723,20 @@ window.localisation.en = {
   extension_permissions_grant_install: 'Grant and install',
   extension_permissions_high_risk_warning:
     'Review the high-risk permissions below before granting access.',
+  extension_permission_wallet_invoice_status: 'Check invoice status',
+  extension_permission_wallet_payments_refresh:
+    'Refresh pending payment status',
+  extension_permission_ui_storage_local: 'Use local browser storage',
+  extension_permission_scheduler_user: 'Schedule tasks for you',
+  extension_permission_scheduler_extension: 'Schedule shared extension tasks',
+  extension_permission_wallet_cash_settlement:
+    'Record cash payments as settled in your fiat wallet',
+  extension_permission_wallet_create_fiat_invoice_public:
+    'Create fiat invoices from public pages',
+  extension_permission_onchain_receive: 'Reserve on-chain receiving addresses',
+  extension_permission_onchain_reserve_address_public:
+    'Reserve on-chain addresses from public pages',
+  extension_permission_onchain_payments_read: 'Check on-chain payment status',
   extension_permission_risk_low: 'Low risk',
   extension_permission_risk_medium: 'Medium risk',
   extension_permission_risk_high: 'High risk',

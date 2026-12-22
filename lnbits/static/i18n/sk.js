@@ -491,5 +491,77 @@ window.localisation.sk = {
   txid: 'TXID',
   vsize: 'Virtuálna veľkosť',
   weight: 'Váha',
-  n_block_fee: 'poplatok {n} blokov'
+  n_block_fee: 'poplatok {n} blokov',
+  extension_permission_wallet_invoice_status: 'Skontrolovať stav faktúry',
+  extension_permission_wallet_payments_refresh:
+    'Aktualizovať stav čakajúcich platieb',
+  extension_permission_ui_storage_local:
+    'Používať miestne úložisko prehliadača',
+  extension_permission_scheduler_user: 'Plánovať úlohy pre vás',
+  extension_permission_scheduler_extension:
+    'Plánovať zdieľané úlohy rozšírenia',
+  extension_permission_wallet_cash_settlement:
+    'Zaznamenávať hotovostné platby ako vyrovnané vo vašej fiat peňaženke',
+  extension_permission_wallet_create_fiat_invoice_public:
+    'Vytvárať faktúry vo fiat mene z verejných stránok',
+  extension_permission_onchain_receive:
+    'Rezervovať adresy na príjem platieb na blockchaine',
+  extension_permission_onchain_reserve_address_public:
+    'Rezervovať blockchainové adresy z verejných stránok',
+  extension_permission_onchain_payments_read:
+    'Overovať stav platieb na blockchaine',
+  extension_permission_risk_high: 'Vysoké riziko',
+  extension_permission_risk_medium: 'Stredné riziko',
+  extension_permission_risk_low: 'Nízke riziko',
+  extension_permission_scheduler_max_jobs_per_user:
+    'Najvyšší počet úloh na používateľa',
+  extension_permission_wallet_list: 'Zobraziť zoznam peňaženiek',
+  extension_permission_wallet_balance_read: 'Zobraziť zostatky peňaženiek',
+  extension_permission_wallet_create_invoice: 'Vytvárať faktúry',
+  extension_permission_wallet_create_invoice_public:
+    'Vytvárať Lightning faktúry z verejných stránok',
+  extension_permission_wallet_create_and_spend:
+    'Vytvárať peňaženky s oprávnením míňať',
+  extension_permission_wallet_pay_invoice: 'Platiť faktúry',
+  extension_permission_wallet_pay_invoice_background:
+    'Vykonávať platby na pozadí',
+  extension_permission_wallet_payments_read: 'Čítať históriu platieb peňaženky',
+  extension_permission_wallet_payments_watch: 'Sledovať platby peňaženky',
+  extension_permission_ext_storage_read: 'Čítať z úložiska rozšírenia',
+  extension_permission_ext_storage_write: 'Zapisovať do úložiska rozšírenia',
+  extension_permission_ext_storage_read_write:
+    'Čítať a zapisovať údaje v úložisku rozšírenia',
+  extension_permission_ext_storage_transaction:
+    'Používať transakcie v úložisku rozšírenia',
+  extension_permission_ext_storage_read_public:
+    'Čítať z verejného úložiska rozšírenia',
+  extension_permission_ext_storage_append_public:
+    'Pridávať údaje do verejného úložiska rozšírenia',
+  extension_permission_ext_download:
+    'Ponúkať sťahovanie súborov cez API rozšírenia',
+  extension_permission_assets:
+    'Nahrávať, zobrazovať, spravovať a mazať obrázky tohto rozšírenia a vášho účtu',
+  extension_permission_extension_api_request: 'Používať iné rozšírenia',
+  extension_permission_http_request: 'Pripájať sa k externým webom',
+  extension_permission_utils_basic: 'Používať základné nástroje LNbits',
+  extension_permission_ui_camera_preview:
+    'Zobraziť miestny náhľad kamery pod vašou kontrolou',
+  extension_permission_ui_camera_scan_qr: 'Skenovať QR kódy',
+  extension_permission_websocket: 'Používať WebSockety rozšírenia',
+  extension_permission_websocket_connect:
+    'Pripájať sa k vzdialeným serverom WebSocket',
+  extension_permission_websocket_listen:
+    'Prijímať prichádzajúce spojenia WebSocket',
+  extension_permission_websocket_publish: 'Publikovať správy cez WebSocket',
+  extension_permission_websocket_subscribe: 'Odoberať správy cez WebSocket',
+  extension_permission_nostr_publish:
+    'Publikovať podpísané udalosti Nostr na ľubovoľnom verejnom relay serveri WSS',
+  extension_permission_notifications_send_user_notification:
+    'Posielať vám oznámenia e-mailom, cez Nostr alebo Telegram',
+  extension_permission_messaging_send_email:
+    'Posielať e-maily na adresy vybrané rozšírením',
+  extension_permission_messaging_send_nostr_dm:
+    'Posielať priame správy Nostr na verejné kľúče vybrané rozšírením',
+  extension_permission_messaging_send_telegram_message:
+    'Posielať správy do chatov Telegramu vybraných rozšírením'
 }

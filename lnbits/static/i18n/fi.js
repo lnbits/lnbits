@@ -694,5 +694,78 @@ window.localisation.fi = {
   txid: 'TXID',
   vsize: 'Virtuaalikoko',
   weight: 'Paino',
-  n_block_fee: '{n} lohkon maksu'
+  n_block_fee: '{n} lohkon maksu',
+  extension_permission_wallet_invoice_status: 'Tarkista laskun tila',
+  extension_permission_wallet_payments_refresh:
+    'Päivitä odottavien maksujen tila',
+  extension_permission_ui_storage_local:
+    'Käytä selaimen paikallista tallennustilaa',
+  extension_permission_scheduler_user: 'Ajasta tehtäviä sinulle',
+  extension_permission_scheduler_extension:
+    'Ajasta laajennuksen yhteisiä tehtäviä',
+  extension_permission_wallet_cash_settlement:
+    'Kirjaa käteismaksut suoritetuiksi fiat-lompakkoosi',
+  extension_permission_wallet_create_fiat_invoice_public:
+    'Luo fiat-laskuja julkisilta sivuilta',
+  extension_permission_onchain_receive:
+    'Varaa vastaanotto-osoitteita lohkoketjussa',
+  extension_permission_onchain_reserve_address_public:
+    'Varaa lohkoketjuosoitteita julkisilta sivuilta',
+  extension_permission_onchain_payments_read:
+    'Tarkista lohkoketjumaksujen tila',
+  extension_permission_risk_high: 'Suuri riski',
+  extension_permission_risk_medium: 'Keskisuuri riski',
+  extension_permission_risk_low: 'Pieni riski',
+  extension_permission_scheduler_max_jobs_per_user:
+    'Tehtävien enimmäismäärä käyttäjää kohden',
+  extension_permission_wallet_list: 'Listaa lompakot',
+  extension_permission_wallet_balance_read: 'Näytä lompakoiden saldot',
+  extension_permission_wallet_create_invoice: 'Luo laskuja',
+  extension_permission_wallet_create_invoice_public:
+    'Luo Lightning-laskuja julkisilta sivuilta',
+  extension_permission_wallet_create_and_spend:
+    'Luo lompakoita käyttöoikeudella varojen kuluttamiseen',
+  extension_permission_wallet_pay_invoice: 'Maksa laskuja',
+  extension_permission_wallet_pay_invoice_background:
+    'Suorita maksuja taustalla',
+  extension_permission_wallet_payments_read: 'Lue lompakon maksuhistoriaa',
+  extension_permission_wallet_payments_watch: 'Seuraa lompakon maksuja',
+  extension_permission_ext_storage_read: 'Lue laajennuksen tallennustilaa',
+  extension_permission_ext_storage_write:
+    'Kirjoita laajennuksen tallennustilaan',
+  extension_permission_ext_storage_read_write:
+    'Lue ja kirjoita laajennuksen tallennustilan tietoja',
+  extension_permission_ext_storage_transaction:
+    'Käytä laajennuksen tallennustilan transaktioita',
+  extension_permission_ext_storage_read_public:
+    'Lue laajennuksen julkista tallennustilaa',
+  extension_permission_ext_storage_append_public:
+    'Lisää tietoja laajennuksen julkiseen tallennustilaan',
+  extension_permission_ext_download:
+    'Tarjoa tiedostoja ladattavaksi laajennuksen rajapintojen kautta',
+  extension_permission_assets:
+    'Lataa palvelimelle, näytä, hallitse ja poista tämän laajennuksen ja tilisi kuvia',
+  extension_permission_extension_api_request: 'Käytä muita laajennuksia',
+  extension_permission_http_request:
+    'Muodosta yhteys ulkoisiin verkkosivustoihin',
+  extension_permission_utils_basic: 'Käytä LNbitsin perustyökaluja',
+  extension_permission_ui_camera_preview:
+    'Näytä hallinnassasi oleva paikallinen kameran esikatselu',
+  extension_permission_ui_camera_scan_qr: 'Skannaa QR-koodeja',
+  extension_permission_websocket: 'Käytä laajennuksen WebSocket-yhteyksiä',
+  extension_permission_websocket_connect:
+    'Yhdistä ulkoisiin WebSocket-palvelimiin',
+  extension_permission_websocket_listen: 'Hyväksy saapuvia WebSocket-yhteyksiä',
+  extension_permission_websocket_publish: 'Julkaise WebSocket-viestejä',
+  extension_permission_websocket_subscribe: 'Tilaa WebSocket-viestejä',
+  extension_permission_nostr_publish:
+    'Julkaise allekirjoitettuja Nostr-tapahtumia millä tahansa julkisella WSS-välityspalvelimella',
+  extension_permission_notifications_send_user_notification:
+    'Lähetä sinulle ilmoituksia sähköpostitse, Nostrissa tai Telegramissa',
+  extension_permission_messaging_send_email:
+    'Lähetä sähköpostia laajennuksen valitsemiin osoitteisiin',
+  extension_permission_messaging_send_nostr_dm:
+    'Lähetä Nostr-yksityisviestejä laajennuksen valitsemille julkisille avaimille',
+  extension_permission_messaging_send_telegram_message:
+    'Lähetä viestejä laajennuksen valitsemiin Telegram-keskusteluihin'
 }

@@ -487,5 +487,72 @@ window.localisation.jp = {
   txid: 'TXID',
   vsize: '仮想サイズ',
   weight: '重量',
-  n_block_fee: '{n}ブロック手数料'
+  n_block_fee: '{n}ブロック手数料',
+  extension_permission_wallet_invoice_status: '請求書の状態を確認する',
+  extension_permission_wallet_payments_refresh: '保留中の支払い状況を更新する',
+  extension_permission_ui_storage_local:
+    'ブラウザーのローカルストレージを使用する',
+  extension_permission_scheduler_user: 'あなたのタスクを予約する',
+  extension_permission_scheduler_extension: '拡張機能の共有タスクを予約する',
+  extension_permission_wallet_cash_settlement:
+    '法定通貨ウォレットに現金の受け取りを決済済みとして記録する',
+  extension_permission_wallet_create_fiat_invoice_public:
+    '公開ページから法定通貨の請求書を作成する',
+  extension_permission_onchain_receive: 'オンチェーンの受取アドレスを予約する',
+  extension_permission_onchain_reserve_address_public:
+    '公開ページからオンチェーンアドレスを予約する',
+  extension_permission_onchain_payments_read:
+    'オンチェーンの支払い状況を確認する',
+  extension_permission_risk_high: '高リスク',
+  extension_permission_risk_medium: '中リスク',
+  extension_permission_risk_low: '低リスク',
+  extension_permission_scheduler_max_jobs_per_user:
+    'ユーザーごとの最大タスク数',
+  extension_permission_wallet_list: 'ウォレットの一覧を表示する',
+  extension_permission_wallet_balance_read: 'ウォレットの残高を表示する',
+  extension_permission_wallet_create_invoice: '請求書を作成する',
+  extension_permission_wallet_create_invoice_public:
+    '公開ページからライトニング請求書を作成する',
+  extension_permission_wallet_create_and_spend:
+    '支出権限付きのウォレットを作成する',
+  extension_permission_wallet_pay_invoice: '請求書の支払いを行う',
+  extension_permission_wallet_pay_invoice_background:
+    'バックグラウンドで支払う',
+  extension_permission_wallet_payments_read: 'ウォレットの支払い履歴を読み取る',
+  extension_permission_wallet_payments_watch: 'ウォレットの支払いを監視する',
+  extension_permission_ext_storage_read: '拡張機能のストレージを読み取る',
+  extension_permission_ext_storage_write: '拡張機能のストレージに書き込む',
+  extension_permission_ext_storage_read_write:
+    '拡張機能のストレージを読み書きする',
+  extension_permission_ext_storage_transaction:
+    '拡張機能のストレージでトランザクションを使用する',
+  extension_permission_ext_storage_read_public:
+    '拡張機能の公開ストレージを読み取る',
+  extension_permission_ext_storage_append_public:
+    '拡張機能の公開ストレージにデータを追加する',
+  extension_permission_ext_download:
+    '拡張機能の API 経由でファイルのダウンロードを提供する',
+  extension_permission_assets:
+    'この拡張機能とあなたのアカウントの画像をアップロード、表示、管理、削除する',
+  extension_permission_extension_api_request: '他の拡張機能を使う',
+  extension_permission_http_request: '外部サイトに接続する',
+  extension_permission_utils_basic: 'LNbits の基本ツールを使う',
+  extension_permission_ui_camera_preview:
+    'あなたが操作できるカメラのプレビューを端末上に表示する',
+  extension_permission_ui_camera_scan_qr: 'QR コードをスキャンする',
+  extension_permission_websocket: '拡張機能の WebSocket を使用する',
+  extension_permission_websocket_connect: '外部の WebSocket サーバーに接続する',
+  extension_permission_websocket_listen: 'WebSocket の着信接続を受け付ける',
+  extension_permission_websocket_publish: 'WebSocket メッセージを配信する',
+  extension_permission_websocket_subscribe: 'WebSocket メッセージを購読する',
+  extension_permission_nostr_publish:
+    '任意の公開 WSS リレーに署名済み Nostr イベントを公開する',
+  extension_permission_notifications_send_user_notification:
+    'メール、Nostr、Telegram であなたに通知を送る',
+  extension_permission_messaging_send_email:
+    '拡張機能が選んだ宛先にメールを送る',
+  extension_permission_messaging_send_nostr_dm:
+    '拡張機能が選んだ公開鍵に Nostr のダイレクトメッセージを送る',
+  extension_permission_messaging_send_telegram_message:
+    '拡張機能が選んだ Telegram チャットにメッセージを送る'
 }

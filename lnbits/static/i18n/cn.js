@@ -461,5 +461,60 @@ window.localisation.cn = {
   txid: 'TXID',
   vsize: '虚拟大小',
   weight: '权重',
-  n_block_fee: '{n} 区块手续费'
+  n_block_fee: '{n} 区块手续费',
+  extension_permission_wallet_invoice_status: '查看发票状态',
+  extension_permission_wallet_payments_refresh: '刷新待处理付款的状态',
+  extension_permission_ui_storage_local: '使用浏览器本地存储',
+  extension_permission_scheduler_user: '为你安排定时任务',
+  extension_permission_scheduler_extension: '安排扩展程序的共享定时任务',
+  extension_permission_wallet_cash_settlement:
+    '在你的法币钱包中将现金收款记为已结算',
+  extension_permission_wallet_create_fiat_invoice_public:
+    '从公开页面创建法币发票',
+  extension_permission_onchain_receive: '预留链上收款地址',
+  extension_permission_onchain_reserve_address_public: '从公开页面预留链上地址',
+  extension_permission_onchain_payments_read: '查看链上付款状态',
+  extension_permission_risk_high: '高风险',
+  extension_permission_risk_medium: '中等风险',
+  extension_permission_risk_low: '低风险',
+  extension_permission_scheduler_max_jobs_per_user: '每位用户的任务数上限',
+  extension_permission_wallet_list: '列出钱包',
+  extension_permission_wallet_balance_read: '查看钱包余额',
+  extension_permission_wallet_create_invoice: '创建发票',
+  extension_permission_wallet_create_invoice_public:
+    '从公开页面创建闪电网络发票',
+  extension_permission_wallet_create_and_spend: '创建具有支出权限的钱包',
+  extension_permission_wallet_pay_invoice: '支付发票',
+  extension_permission_wallet_pay_invoice_background: '在后台付款',
+  extension_permission_wallet_payments_read: '读取钱包付款历史记录',
+  extension_permission_wallet_payments_watch: '监控钱包付款',
+  extension_permission_ext_storage_read: '读取扩展程序存储',
+  extension_permission_ext_storage_write: '写入扩展程序存储',
+  extension_permission_ext_storage_read_write: '读写扩展程序存储',
+  extension_permission_ext_storage_transaction: '使用扩展程序存储事务',
+  extension_permission_ext_storage_read_public: '读取扩展程序的公共存储',
+  extension_permission_ext_storage_append_public:
+    '向扩展程序的公共存储追加数据',
+  extension_permission_ext_download: '通过扩展程序 API 提供文件下载',
+  extension_permission_assets:
+    '上传、查看、管理和删除此扩展程序及你账户中的图片',
+  extension_permission_extension_api_request: '使用其他扩展程序',
+  extension_permission_http_request: '连接外部网站',
+  extension_permission_utils_basic: '使用 LNbits 基本工具',
+  extension_permission_ui_camera_preview: '显示由你控制的本地摄像头预览',
+  extension_permission_ui_camera_scan_qr: '扫描二维码',
+  extension_permission_websocket: '使用扩展程序的 WebSocket',
+  extension_permission_websocket_connect: '连接远程 WebSocket 服务器',
+  extension_permission_websocket_listen: '接受传入的 WebSocket 连接',
+  extension_permission_websocket_publish: '发布 WebSocket 消息',
+  extension_permission_websocket_subscribe: '订阅 WebSocket 消息',
+  extension_permission_nostr_publish:
+    '向任意公共 WSS 中继发布已签名的 Nostr 事件',
+  extension_permission_notifications_send_user_notification:
+    '通过电子邮件、Nostr 或 Telegram 向你发送通知',
+  extension_permission_messaging_send_email: '向扩展程序选择的地址发送电子邮件',
+  extension_permission_messaging_send_nostr_dm:
+    '向扩展程序选择的公钥发送 Nostr 私信',
+  extension_permission_messaging_send_telegram_message:
+    '向扩展程序选择的 Telegram 聊天发送消息'
 }

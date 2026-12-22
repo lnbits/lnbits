@@ -488,5 +488,73 @@ window.localisation.pi = {
   txid: 'TXID',
   vsize: 'Virtual Size',
   weight: 'Weight',
-  n_block_fee: '{n}-block booty'
+  n_block_fee: '{n}-block booty',
+  extension_permission_wallet_invoice_status: 'Check yer invoice status',
+  extension_permission_wallet_payments_refresh:
+    'Refresh the status of yer pending payments',
+  extension_permission_ui_storage_local: 'Use yer browser’s local storage',
+  extension_permission_scheduler_user: 'Schedule tasks for ye',
+  extension_permission_scheduler_extension:
+    'Schedule shared tasks for the extension',
+  extension_permission_wallet_cash_settlement:
+    'Mark cash payments as settled in yer fiat wallet',
+  extension_permission_wallet_create_fiat_invoice_public:
+    'Create fiat invoices from public pages',
+  extension_permission_onchain_receive: 'Reserve on-chain receiving addresses',
+  extension_permission_onchain_reserve_address_public:
+    'Reserve on-chain addresses from public pages',
+  extension_permission_onchain_payments_read: 'Check on-chain payment status',
+  extension_permission_risk_high: 'High risk',
+  extension_permission_risk_medium: 'Medium risk',
+  extension_permission_risk_low: 'Low risk',
+  extension_permission_scheduler_max_jobs_per_user: 'Max tasks per buccaneer',
+  extension_permission_wallet_list: 'List yer wallets',
+  extension_permission_wallet_balance_read: 'View yer wallet balances',
+  extension_permission_wallet_create_invoice: 'Create invoices',
+  extension_permission_wallet_create_invoice_public:
+    'Create Lightning invoices from public pages',
+  extension_permission_wallet_create_and_spend:
+    'Create wallets with leave to spend',
+  extension_permission_wallet_pay_invoice: 'Pay invoices',
+  extension_permission_wallet_pay_invoice_background:
+    'Make payments in the background',
+  extension_permission_wallet_payments_read: 'Read yer wallet payment history',
+  extension_permission_wallet_payments_watch:
+    'Keep watch over yer wallet payments',
+  extension_permission_ext_storage_read: 'Read the extension’s stores',
+  extension_permission_ext_storage_write: 'Write to the extension’s stores',
+  extension_permission_ext_storage_read_write:
+    'Read and write to the extension’s stores',
+  extension_permission_ext_storage_transaction:
+    'Use transactions in the extension’s stores',
+  extension_permission_ext_storage_read_public:
+    'Read the extension’s public stores',
+  extension_permission_ext_storage_append_public:
+    'Add data to the extension’s public stores',
+  extension_permission_ext_download:
+    'Offer file downloads through extension APIs',
+  extension_permission_assets:
+    'Upload, view, manage and delete images from this extension and yer account',
+  extension_permission_extension_api_request: 'Use other extensions',
+  extension_permission_http_request: 'Connect to outside websites',
+  extension_permission_utils_basic: 'Use basic LNbits tools',
+  extension_permission_ui_camera_preview:
+    'Show a local camera preview under yer control',
+  extension_permission_ui_camera_scan_qr: 'Scan QR codes',
+  extension_permission_websocket: 'Use the extension’s WebSockets',
+  extension_permission_websocket_connect: 'Connect to remote WebSocket servers',
+  extension_permission_websocket_listen:
+    'Accept incoming WebSocket connections',
+  extension_permission_websocket_publish: 'Publish WebSocket messages',
+  extension_permission_websocket_subscribe: 'Subscribe to WebSocket messages',
+  extension_permission_nostr_publish:
+    'Publish signed Nostr events to any public WSS relay',
+  extension_permission_notifications_send_user_notification:
+    'Send ye notifications by email, Nostr or Telegram',
+  extension_permission_messaging_send_email:
+    'Send email to addresses the extension picks',
+  extension_permission_messaging_send_nostr_dm:
+    'Send Nostr direct messages to public keys the extension picks',
+  extension_permission_messaging_send_telegram_message:
+    'Send messages to Telegram chats the extension picks'
 }

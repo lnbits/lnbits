@@ -428,8 +428,9 @@
     let addedReadWriteStorage = false
     let addedWebsocket = false
 
+    const riskOrder = {high: 0, medium: 1, low: 2}
     return permissionList
-      .map((permission, index) => {
+      .map(permission => {
         if (
           hasReadWriteStorage &&
           ['ext.storage.read', 'ext.storage.write'].includes(permission.id)
@@ -437,7 +438,6 @@
           if (addedReadWriteStorage) return null
           addedReadWriteStorage = true
           return {
-            index,
             orderId: 'ext.storage.read',
             permissions: [
               permissionsById.get('ext.storage.read'),
@@ -452,7 +452,6 @@
           if (addedWebsocket) return null
           addedWebsocket = true
           return {
-            index,
             orderId: 'websocket',
             permissions: [
               permissionsById.get('websocket.publish'),
@@ -461,22 +460,25 @@
           }
         }
         return {
-          index,
           orderId: permission.id,
           permissions: [permission]
         }
       })
       .filter(Boolean)
-      .sort((left, right) => {
-        const leftOrder = permissionOrderIndex(left.orderId)
-        const rightOrder = permissionOrderIndex(right.orderId)
-        return leftOrder === rightOrder
-          ? left.index - right.index
-          : leftOrder - rightOrder
-      })
-      .map(group =>
-        permissionDisplayItem(group.permissions, extensions || [], translate)
+      .map(group => ({
+        order: permissionOrderIndex(group.orderId),
+        item: permissionDisplayItem(
+          group.permissions,
+          extensions || [],
+          translate
+        )
+      }))
+      .sort(
+        (a, b) =>
+          riskOrder[a.item.risk.level] - riskOrder[b.item.risk.level] ||
+          a.order - b.order
       )
+      .map(group => group.item)
   }
 
   window.LNbitsExtensionPermissions = {

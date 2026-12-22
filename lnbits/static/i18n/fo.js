@@ -533,6 +533,56 @@ window.localisation.fo = {
   extension_permissions_grant_install: 'Játta og innlegg',
   extension_permissions_high_risk_warning:
     'Hetta ískoytisforritið biður um rættindi at flyta pening.',
+  extension_permission_wallet_invoice_status: 'Kanna støðuna á gjaldsumbønum',
+  extension_permission_wallet_payments_refresh:
+    'Dagføra støðuna á gjøldum, ið bíða',
+  extension_permission_ui_storage_local: 'Brúka staðbundna goymslu í kaganum',
+  extension_permission_scheduler_user: 'Tíðarseta uppgávur fyri teg',
+  extension_permission_scheduler_extension:
+    'Tíðarseta felags uppgávur hjá ískoytisforritinum',
+  extension_permission_wallet_cash_settlement:
+    'Skráseta kontantgjøld sum avgreidd í tíni fiat-mappu',
+  extension_permission_wallet_create_fiat_invoice_public:
+    'Gera gjaldsumbønir í fiat-gjaldoyra frá almennum síðum',
+  extension_permission_onchain_receive:
+    'Seta móttøkubústaðir av á blokkketurni',
+  extension_permission_onchain_reserve_address_public:
+    'Seta bústaðir av á blokkketurni frá almennum síðum',
+  extension_permission_onchain_payments_read:
+    'Kanna støðuna á gjøldum á blokkketurni',
+  extension_permission_scheduler_max_jobs_per_user:
+    'Mesta tal av uppgávum fyri hvønn brúkara',
+  extension_permission_wallet_create_and_spend:
+    'Stovna mappur við loyvi at brúka pening',
+  extension_permission_wallet_payments_read: 'Lesa gjaldssøguna hjá mappuni',
+  extension_permission_ext_storage_transaction:
+    'Brúka transaktiónir í ískoytisforritagoymsluni',
+  extension_permission_ext_storage_append_public:
+    'Leggja dátur afturat almennu goymsluni hjá ískoytisforritinum',
+  extension_permission_ext_download:
+    'Bjóða fílur til niðurtøku um API hjá ískoytisforritinum',
+  extension_permission_assets:
+    'Leggja upp, vísa, umsita og strika myndir hjá hesum ískoytisforriti og tínari kontu',
+  extension_permission_ui_camera_preview:
+    'Vísa eina staðbundna mynd frá vakmyndatólinum, sum tú stýrir',
+  extension_permission_websocket:
+    'Brúka WebSocket-sambond hjá ískoytisforritinum',
+  extension_permission_websocket_connect:
+    'Sambinda við fjarstaddar WebSocket-ambætarar',
+  extension_permission_websocket_listen:
+    'Taka ímóti innkomandi WebSocket-sambondum',
+  extension_permission_websocket_publish: 'Birta WebSocket-boð',
+  extension_permission_websocket_subscribe: 'Halda WebSocket-boð',
+  extension_permission_nostr_publish:
+    'Birta undirskrivaðar Nostr-hendingar á einum og hvørjum almennum WSS-miðlara',
+  extension_permission_notifications_send_user_notification:
+    'Senda tær fráboðanir við telduposti, Nostr ella Telegram',
+  extension_permission_messaging_send_email:
+    'Senda teldupost til bústaðir, sum ískoytisforritið velur',
+  extension_permission_messaging_send_nostr_dm:
+    'Senda beinleiðis Nostr-boð til almennar lyklar, sum ískoytisforritið velur',
+  extension_permission_messaging_send_telegram_message:
+    'Senda boð til Telegram-samrøður, sum ískoytisforritið velur',
   extension_permission_risk_low: 'Lítil váði',
   extension_permission_risk_medium: 'Miðal váði',
   extension_permission_risk_high: 'Stórur váði',
