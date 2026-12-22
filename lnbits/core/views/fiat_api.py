@@ -180,9 +180,13 @@ async def connection_token(
     provider: str,
     account: Account = Depends(check_account_exists),
 ):
-    if not settings.is_admin_user(
-        account.id
-    ) and provider not in settings.get_fiat_providers_for_user(account.id):
+    if settings.is_admin_user(account.id):
+        await check_admin(account)
+    elif (
+        provider != "stripe"
+        or not settings.stripe_enabled
+        or account.id not in settings.stripe_limits.allowed_users
+    ):
         raise HTTPException(
             HTTPStatus.FORBIDDEN, "User not allowed to use this fiat provider."
         )
