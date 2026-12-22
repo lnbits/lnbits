@@ -247,6 +247,37 @@ async def test_create_fiat_invoice(
 
 
 @pytest.mark.anyio
+async def test_create_invoice_ignores_caller_fiat_provider_extra(
+    client, inkey_headers_to
+):
+    data = await get_random_invoice_data()
+    data["extra"] = {
+        "fiat_payment_request": "https://example.com/checkout",
+        "fiat_checking_id": "checkout_123",
+        "note": "kept",
+    }
+    response = await client.post(
+        "/api/v1/payments", json=data, headers=inkey_headers_to
+    )
+    assert response.status_code == 201
+    invoice = response.json()
+    assert invoice["payment_request"] == invoice["bolt11"]
+    assert "fiat_payment_request" not in invoice["extra"]
+    assert "fiat_checking_id" not in invoice["extra"]
+    assert invoice["extra"]["note"] == "kept"
+
+    response = await client.get(
+        f"/api/v1/payments/{invoice['payment_hash']}", headers=inkey_headers_to
+    )
+    assert response.is_success
+    details = response.json()["details"]
+    assert details["payment_request"] == details["bolt11"]
+    assert "fiat_payment_request" not in details["extra"]
+    assert "fiat_checking_id" not in details["extra"]
+    assert details["extra"]["note"] == "kept"
+
+
+@pytest.mark.anyio
 async def test_create_fiat_invoice_with_lnurl_withdraw_rejected(
     client, inkey_headers_to
 ):

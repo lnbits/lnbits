@@ -5,8 +5,8 @@
   >
     <div ref="qrWrapper" class="qrcode__wrapper">
       <a
-        :href="href"
-        :title="href === '' ? value : href"
+        :href="safeHref"
+        :title="safeHref === '' ? value : safeHref"
         @click="clickQrCode"
         class="no-link full-width"
       >

@@ -80,13 +80,13 @@ window.app.component('lnbits-qrcode', {
       printWindow.close()
     },
     clickQrCode(event) {
-      if (this.href === '') {
+      if (this.safeHref === '') {
         this.utils.copyText(this.value)
         event.preventDefault()
         event.stopPropagation()
         return false
-      } else if (this.href && this.href.startsWith('http')) {
-        window.open(this.href, '_blank')
+      } else if (this.safeHref.startsWith('http')) {
+        window.open(this.safeHref, '_blank')
         event.preventDefault()
       }
     },
@@ -170,6 +170,19 @@ window.app.component('lnbits-qrcode', {
     this.$refs.qrCode.$el.removeAttribute('height')
   },
   computed: {
+    safeHref() {
+      // Only web and wallet links are followed; other values copy on click.
+      const href = (this.href || '').trim()
+      try {
+        const url = new URL(href)
+        if (
+          ['http:', 'https:', 'lightning:', 'bitcoin:'].includes(url.protocol)
+        ) {
+          return href
+        }
+      } catch (_error) {}
+      return ''
+    },
     optimizedValue() {
       const separatorIndex = this.value.indexOf(':')
       const type =

@@ -235,6 +235,7 @@ def _payment(state="pending"):
         status=state,
         extension="paywallwasm",
         preimage="private",
+        fiat_provider="stripe",
         extra={"fiat_payment_request": "https://checkout.example/pay"},
         extension_context=PaymentExtensionContext(
             extension_id="paywallwasm",

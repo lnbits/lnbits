@@ -148,10 +148,11 @@ class Payment(BaseModel):
 
     def __init__(self, **data):
         super().__init__(**data)
-        if "fiat_payment_request" in self.extra:
-            self.payment_request = self.extra["fiat_payment_request"]
-        else:
-            self.payment_request = self.bolt11
+        # Only the provider can supply checkout details for an incoming payment.
+        if self.is_in and not self.fiat_provider:
+            self.extra.pop("fiat_payment_request", None)
+            self.extra.pop("fiat_checking_id", None)
+        self.payment_request = self.extra.get("fiat_payment_request", self.bolt11)
 
     @property
     def pending(self) -> bool:

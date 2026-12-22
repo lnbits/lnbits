@@ -47,6 +47,31 @@ def test_create_invoice_receiving_does_not_require_payment_request():
     assert invoice.payment_request is None
 
 
+def test_incoming_payment_ignores_stored_checkout_without_provider():
+    extra = {
+        "fiat_payment_request": "https://example.com/checkout",
+        "fiat_checking_id": "checkout_123",
+        "order": {"id": 123},
+    }
+    payment = dict_to_model({**_payment_data(), "extra": json.dumps(extra)}, Payment)
+
+    assert payment.payment_request == payment.bolt11
+    assert payment.model_dump()["extra"] == {"order": {"id": 123}}
+
+
+def test_stripe_terminal_payment_keeps_provider_request():
+    extra = {
+        "fiat_method": "terminal",
+        "fiat_payment_request": "terminal_token_example",
+        "fiat_checking_id": "pi_123",
+    }
+    row = {**_payment_data(), "fiat_provider": "stripe", "extra": json.dumps(extra)}
+    payment = dict_to_model(row, Payment)
+
+    assert payment.payment_request == extra["fiat_payment_request"]
+    assert payment.extra == extra
+
+
 @pytest.mark.parametrize("db_type", [SQLITE, POSTGRES])
 @pytest.mark.parametrize("source_id", [None, "row-1"])
 def test_payment_extension_context_preserves_database_and_api_json(
