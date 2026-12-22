@@ -512,6 +512,7 @@ window.localisation.pl = {
     'Sprawdzać stan płatności w łańcuchu bloków',
   extension_permission_risk_high: 'Wysokie ryzyko',
   extension_permission_risk_medium: 'Średnie ryzyko',
+  extension_permission_configure: 'Konfiguruj',
   extension_permission_risk_low: 'Niskie ryzyko',
   extension_permission_scheduler_max_jobs_per_user:
     'Maksymalna liczba zadań na użytkownika',

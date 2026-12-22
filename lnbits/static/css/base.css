@@ -484,6 +484,12 @@ body.body--dark .q-field--error .q-field__messages {
   width: 500px;
 }
 
+.lnbits__permission-config {
+  padding: 12px;
+  border-left: 3px solid #2196f3;
+  background: rgba(33, 150, 243, 0.08);
+}
+
 .blur-and-disable {
   filter: blur(4px); /* blur entire element & children */
   pointer-events: none; /* block mouse interaction */

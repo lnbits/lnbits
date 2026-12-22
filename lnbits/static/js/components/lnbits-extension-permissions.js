@@ -539,6 +539,20 @@
       }
     },
     methods: {
+      isConfigurable(permission) {
+        return (
+          (this.editableHttpHosts && permission.id === 'http.request') ||
+          (this.editableAppendPublicLimits &&
+            permission.appendPolicies.length > 0) ||
+          (this.editableWebsocketPublishLimits &&
+            permission.websocketPublishPolicies.length > 0) ||
+          (this.editableSchedulerUserLimits &&
+            permission.id === 'scheduler.user' &&
+            this.permissions.some(
+              item => item.id === permission.id && item.policies?.length
+            ))
+        )
+      },
       setAllowAnyHttps(enabled) {
         if (!this.editableHttpHosts || !this.httpPermission) return
         this.httpPermission.allow_any_https = enabled === true

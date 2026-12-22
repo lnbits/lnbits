@@ -518,6 +518,7 @@ window.localisation.it = {
     'Verificare lo stato dei pagamenti on-chain',
   extension_permission_risk_high: 'Rischio alto',
   extension_permission_risk_medium: 'Rischio medio',
+  extension_permission_configure: 'Configura',
   extension_permission_risk_low: 'Rischio basso',
   extension_permission_scheduler_max_jobs_per_user:
     'Numero massimo di attività per utente',

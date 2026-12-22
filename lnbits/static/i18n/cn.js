@@ -476,6 +476,7 @@ window.localisation.cn = {
   extension_permission_onchain_payments_read: '查看链上付款状态',
   extension_permission_risk_high: '高风险',
   extension_permission_risk_medium: '中等风险',
+  extension_permission_configure: '配置',
   extension_permission_risk_low: '低风险',
   extension_permission_scheduler_max_jobs_per_user: '每位用户的任务数上限',
   extension_permission_wallet_list: '列出钱包',

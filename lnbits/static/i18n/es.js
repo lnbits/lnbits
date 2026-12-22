@@ -730,6 +730,7 @@ window.localisation.es = {
     'Consultar el estado de pagos en cadena',
   extension_permission_risk_high: 'Riesgo alto',
   extension_permission_risk_medium: 'Riesgo medio',
+  extension_permission_configure: 'Configurar',
   extension_permission_risk_low: 'Riesgo bajo',
   extension_permission_scheduler_max_jobs_per_user:
     'Máximo de tareas por usuario',

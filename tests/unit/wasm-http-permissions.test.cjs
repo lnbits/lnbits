@@ -428,3 +428,37 @@ test('sorts grouped permissions by effective risk, then existing display order',
   permissions[6].allow_any_https = false
   assert.equal(display(permissions)[0].id, 'wallet.list')
 })
+
+test('Configure badge follows visible editors and their edit permissions', () => {
+  let component
+  const window = {app: {component: (_, options) => (component = options)}}
+  vm.runInNewContext(
+    readFileSync(
+      'lnbits/static/js/components/lnbits-extension-permissions.js',
+      'utf8'
+    ),
+    {window, URL}
+  )
+  const policy = {
+    table: 'logs',
+    source_table: 'orders',
+    source_id_field: 'order_id'
+  }
+  for (const [id, flag] of [
+    ['http.request', 'editableHttpHosts'],
+    ['scheduler.user', 'editableSchedulerUserLimits'],
+    ['ext.storage.append_public', 'editableAppendPublicLimits'],
+    ['websocket.publish', 'editableWebsocketPublishLimits']
+  ]) {
+    const permissions = [{id, policies: [policy]}]
+    if (id === 'websocket.publish')
+      permissions.push({id: 'websocket.subscribe'})
+    const ctx = {permissions, $t: key => key, ...component.methods}
+    const item = () => component.computed.displayItems.call(ctx)[0]
+    assert.ok(!ctx.isConfigurable(item()), id)
+    ctx[flag] = true
+    assert.ok(ctx.isConfigurable(item()), id)
+    permissions[0].policies = []
+    assert.equal(Boolean(ctx.isConfigurable(item())), id === 'http.request', id)
+  }
+})

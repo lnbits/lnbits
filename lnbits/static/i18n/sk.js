@@ -512,6 +512,7 @@ window.localisation.sk = {
     'Overovať stav platieb na blockchaine',
   extension_permission_risk_high: 'Vysoké riziko',
   extension_permission_risk_medium: 'Stredné riziko',
+  extension_permission_configure: 'Nastaviť',
   extension_permission_risk_low: 'Nízke riziko',
   extension_permission_scheduler_max_jobs_per_user:
     'Najvyšší počet úloh na používateľa',
