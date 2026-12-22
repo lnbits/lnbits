@@ -1,7 +1,12 @@
+import re
 from collections.abc import Iterable
 from typing import Any
 
-from lnbits.core.models.extensions import ExtensionPermission, InstallableExtension
+from lnbits.core.models.extensions import (
+    EXTENSION_ID_PATTERN,
+    ExtensionPermission,
+    InstallableExtension,
+)
 from lnbits.core.models.scheduler import SchedulePolicy, UserSchedulePolicy
 from lnbits.core.wasm_ext.api.registry import extension_api_permission_ids
 from lnbits.core.wasm_ext.api.websockets import (
@@ -23,6 +28,7 @@ _POLICY_AWARE_PERMISSION_IDS = {
     "scheduler.extension",
     "wallet.create_invoice_public",
     "wallet.create_fiat_invoice_public",
+    "websocket.connect_internal",
     "websocket.publish",
 }
 _OWNER_ID_FIELD = "__lnbits_owner_id__"
@@ -90,7 +96,8 @@ def validate_wasm_extension_permissions(
         granted_permissions,
     )
     if not ext_info.is_admin_only and any(
-        permission.id in {"websocket.connect", "websocket.listen"}
+        permission.id
+        in {"websocket.connect", "websocket.connect_internal", "websocket.listen"}
         for permission in granted_permissions
     ):
         raise ValueError("WebSocket connections require an admin-only extension.")
@@ -179,6 +186,10 @@ def _permission_grant_is_subset(
             granted.policies,
             allow_max_rows_per_source_override=allow_admin_policy_overrides,
         )
+    if requested.id == "websocket.connect_internal":
+        return _internal_targets(granted.policies) <= _internal_targets(
+            requested.policies
+        )
     if requested.id == "websocket.publish":
         return _websocket_publish_grant_is_subset(
             requested.policies,
@@ -231,6 +242,8 @@ def _validate_requested_permission_policies(
                     f"Extension '{ext_id}' requests invalid policies for permission "
                     f"'{permission.id}': {exc}"
                 ) from exc
+        if permission.id == "websocket.connect_internal":
+            _internal_targets(permission.policies, ext_id)
         if permission.id != "websocket.publish":
             continue
         if _websocket_publish_policy(permission.policies) is None:
@@ -238,6 +251,26 @@ def _validate_requested_permission_policies(
                 f"Extension '{ext_id}' requests invalid policies for permission "
                 "'websocket.publish'."
             )
+
+
+def _internal_targets(
+    policies: list[Any] | None, caller: str | None = None
+) -> set[str]:
+    targets: set[str] = set()
+    for policy in policies or []:
+        if (
+            not isinstance(policy, dict)
+            or set(policy) != {"id"}
+            or not isinstance(policy["id"], str)
+            or len(policy["id"]) > 128
+            or not re.fullmatch(EXTENSION_ID_PATTERN, policy["id"])
+            or policy["id"] in targets
+        ):
+            raise ValueError("Invalid or duplicate internal WebSocket target.")
+        targets.add(policy["id"])
+    if caller and (not targets or caller in targets):
+        raise ValueError("Declare at least one other internal WebSocket target.")
+    return targets
 
 
 def _policy_list(policies: list[Any] | None) -> list[Any]:

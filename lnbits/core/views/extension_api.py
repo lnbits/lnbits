@@ -18,7 +18,7 @@ from lnbits.core.crud.extensions import (
 from lnbits.core.crud.settings import set_settings_field
 from lnbits.core.crud.users import get_account, get_account_by_username
 from lnbits.core.crud.wallets import get_wallet, get_wallets_ids
-from lnbits.core.db import db
+from lnbits.core.db import core_app_extra, db
 from lnbits.core.models import (
     SimpleStatus,
 )
@@ -592,7 +592,18 @@ async def api_get_extension_permissions(
         installed_ext.id, installed_ext.permissions, strict=False
     )
     user_ext = await get_user_extension(account_id.id, ext_id)
+    targets: list[str] = []
+    if settings.is_admin_user(account_id.id):
+        extension = core_app_extra.wasm_extension_registry.get(ext_id)
+        if extension:
+            targets = [
+                policy["id"]
+                for permission in extension.config.permissions
+                if permission.id == "websocket.connect_internal"
+                for policy in permission.policies or []
+            ]
     return ExtensionPermissionsResponse(
+        internal_websocket_targets=targets,
         extension_permissions=extension_permissions,
         user_permissions=_safe_user_extension_permissions(
             user_ext.permissions if user_ext else {}
@@ -626,8 +637,7 @@ async def api_update_extension_permissions(
         await update_installed_extension(installed_ext)
         if not any(p.id == "websocket.listen" for p in installed_ext.permissions):
             await inbound_websockets.stop(ext_id)
-        if not any(p.id == "websocket.connect" for p in installed_ext.permissions):
-            await outbound_websockets.stop(ext_id)
+        await outbound_websockets.apply_permissions(installed_ext)
     except ValueError as exc:
         raise HTTPException(
             status_code=HTTPStatus.BAD_REQUEST,

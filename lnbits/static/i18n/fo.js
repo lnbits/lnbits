@@ -567,6 +567,8 @@ window.localisation.fo = {
     'Vísa eina staðbundna mynd frá vakmyndatólinum, sum tú stýrir',
   extension_permission_websocket:
     'Brúka WebSocket-sambond hjá ískoytisforritinum',
+  extension_permission_websocket_connect_internal:
+    'Sambinda við vald ískoytisforrit gjøgnum innanhýsis WebSocket',
   extension_permission_websocket_connect:
     'Sambinda við fjarstaddar WebSocket-ambætarar',
   extension_permission_websocket_listen:

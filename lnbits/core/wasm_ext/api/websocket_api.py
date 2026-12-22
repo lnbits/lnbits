@@ -3,9 +3,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from .inbound_websockets import inbound_websockets
+from .internal_websockets import InternalOpenError
 from .models import (
     WebsocketCloseResponse,
     WebsocketConnectionId,
+    WebsocketOpenInternalRequest,
+    WebsocketOpenInternalResponse,
     WebsocketOpenRequest,
     WebsocketPublishRequest,
     WebsocketPublishResponse,
@@ -39,15 +42,40 @@ class ExtensionWebsocketAPI:
         return WebsocketConnectionId(connection_id=connection_id)
 
     @extension_api_method(
+        method_id="websocket.open_internal",
+        namespace="websocket",
+        name="Open internal WebSocket",
+        host_name="websocket_open_internal",
+        sdk_name="openInternal",
+        description="Connect to an approved websocket.connect_internal target.",
+    )
+    async def open_internal(
+        self, request: WebsocketOpenInternalRequest
+    ) -> WebsocketOpenInternalResponse:
+        user = self._outbound_user()
+        # A trap would abort the whole scheduled job, including unrelated
+        # connections. Report expected permission and availability errors as data.
+        try:
+            self._require_internal_target(request.extension_id)
+            connection_id = await outbound_websockets.open_internal(
+                self.api.extension_id, user, request.extension_id, request.name
+            )
+        except PermissionError:
+            return WebsocketOpenInternalResponse(error="unauthorized")
+        except InternalOpenError as exc:
+            return WebsocketOpenInternalResponse(error=str(exc))
+        return WebsocketOpenInternalResponse(connection_id=connection_id)
+
+    @extension_api_method(
         method_id="websocket.send",
         namespace="websocket",
         name="Send WebSocket text",
         host_name="websocket_send",
         sdk_name="send",
         description="Send text on an owned outbound connection.",
-        required_permission="websocket.connect",
     )
     async def send(self, request: WebsocketSendRequest) -> WebsocketPublishResponse:
+        self._require_connection_permission(request.connection_id)
         await outbound_websockets.send(
             self.api.extension_id,
             self._outbound_user(),
@@ -63,11 +91,19 @@ class ExtensionWebsocketAPI:
         host_name="websocket_close",
         sdk_name="close",
         description="Close an owned outbound connection.",
-        required_permission="websocket.connect",
     )
     async def close(self, request: WebsocketConnectionId) -> WebsocketCloseResponse:
+        user = self._outbound_user()
+        # Persisted internal IDs can outlive a process or a revoked grant.
+        # Nothing needs to be opened or authorized to discard a stale ID.
+        if (
+            request.connection_id.startswith("internal-")
+            and request.connection_id not in outbound_websockets.connections
+        ):
+            return WebsocketCloseResponse(closed=False)
+        self._require_connection_permission(request.connection_id)
         await outbound_websockets.close(
-            self.api.extension_id, self._outbound_user(), request.connection_id
+            self.api.extension_id, user, request.connection_id
         )
         return WebsocketCloseResponse()
 
@@ -126,6 +162,19 @@ class ExtensionWebsocketAPI:
             max_messages_per_second=self._publish_rate_limit(),
         )
         return WebsocketPublishResponse()
+
+    def _require_connection_permission(self, connection_id: str) -> None:
+        conn = outbound_websockets.connections.get(connection_id)
+        if conn and conn.target_id:
+            self._require_internal_target(conn.target_id)
+        else:
+            self.api.require_permission("websocket.connect")
+
+    def _require_internal_target(self, target_id: str) -> None:
+        permission = "websocket.connect_internal"
+        self.api.require_permission(permission)
+        if {"id": target_id} not in self.api.permission_policies.get(permission, []):
+            raise PermissionError("Internal WebSocket target is not approved.")
 
     def _outbound_user(self) -> str | None:
         if self.api.context in {"user", "schedule", "websocket"} and self.api.user_id:

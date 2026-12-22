@@ -258,6 +258,9 @@ class ExtensionPermissionCheckResponse(BaseModel):
 
 
 class ExtensionPermissionsResponse(BaseModel):
+    internal_websocket_targets: list[str] = Field(
+        default_factory=list, exclude_if=lambda v: not v
+    )
     extension_permissions: list[ExtensionPermission] = Field(default_factory=list)
     user_permissions: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
 

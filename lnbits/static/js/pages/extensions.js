@@ -543,6 +543,18 @@ window.PageExtensions = {
         editor.extensionPermissions = this.cloneEditableExtensionPermissions(
           data.extension_permissions || []
         )
+        editor.internalTargets = data.internal_websocket_targets || []
+        if (
+          editor.internalTargets.length &&
+          !editor.extensionPermissions.some(
+            permission => permission.id === 'websocket.connect_internal'
+          )
+        ) {
+          editor.extensionPermissions.push({
+            id: 'websocket.connect_internal',
+            policies: []
+          })
+        }
         editor.userPermissions = this.cloneUserPermissions(
           data.user_permissions || {}
         )
@@ -676,9 +688,12 @@ window.PageExtensions = {
           (permission?.id === 'ext.storage.append_public' &&
             Array.isArray(permission.policies) &&
             permission.policies.length > 0) ||
-          ['http.request', 'websocket.publish', 'scheduler.user'].includes(
-            permission?.id
-          )
+          [
+            'http.request',
+            'websocket.connect_internal',
+            'websocket.publish',
+            'scheduler.user'
+          ].includes(permission?.id)
       )
     },
     async saveManagedExtensionPermissions() {
@@ -1263,8 +1278,14 @@ window.PageExtensions = {
         // A manifest can request access, but only the admin can check the box.
         const requestsAnyHttps = http?.allow_any_https === true
         if (http) http.allow_any_https = false
+        const internal = draft.find(
+          permission => permission.id === 'websocket.connect_internal'
+        )
+        const internalTargets = (internal?.policies || []).map(p => p.id)
+        if (internal) internal.policies = []
         this.permissionGrant = {
           show: true,
+          internalTargets,
           permissions: draft,
           requestsAnyHttps,
           resolve

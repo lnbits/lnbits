@@ -21,6 +21,17 @@ from lnbits.core.models.users import Account
 from lnbits.settings import settings
 from lnbits.utils.safe_http import safe_websocket
 
+from .inbound_websockets import (
+    InboundConnection,
+    check_inbound_access,
+    inbound_websockets,
+)
+from .internal_websockets import (
+    InternalOpenError,
+    InternalWebsocket,
+    permits_connection,
+)
+
 
 @dataclass
 class OutboundConnection:
@@ -32,7 +43,8 @@ class OutboundConnection:
     ready: asyncio.Future[bool] = field(
         default_factory=lambda: asyncio.get_running_loop().create_future()
     )
-    socket: ClientConnection | None = None
+    socket: ClientConnection | InternalWebsocket | None = None
+    target_id: str | None = None
     task: asyncio.Task[None] = field(init=False, repr=False)
     failure: str | None = None
     waiters: int = 0
@@ -50,8 +62,6 @@ class OutboundWebsockets:
     async def open(
         self, extension_id: str, user_id: str | None, url: str, name: str | None
     ) -> str:
-        from lnbits.core.services.extensions import resolve_wasm_runtime_limits
-
         try:
             target = httpx.URL(url)
         except httpx.InvalidURL:
@@ -68,40 +78,16 @@ class OutboundWebsockets:
         url = str(target)
         endpoint = str(target.copy_with(path="", query=None))
         installed, _, _ = await _check_access(extension_id, user_id)
-        # All reservations run on the host event loop. Keep lookup, quota check and
-        # insertion together before the first await so concurrent opens share a slot.
-        owned = [
-            c
-            for c in self.connections.values()
-            if c.extension_id == extension_id
-            and c.user_id == user_id
-            and not c.slot_released
-            and not c.task.done()
-        ]
-        conn = next(
-            (
-                c
-                for c in owned
-                if name is not None
-                and c.name == name
-                and (not c.ready.done() or (c.socket and c.socket.close_code is None))
-            ),
-            None,
-        )
-        if conn:
-            if conn.url != url:
-                raise ValueError(
-                    f"Cannot open WebSocket {endpoint}: name already belongs "
-                    "to a different destination."
-                )
-        else:
-            limit = resolve_wasm_runtime_limits(installed)[
-                "wasm_runtime_max_websockets_per_user"
-            ]
-            if limit and len(owned) >= limit:
-                raise ValueError(
-                    f"Cannot open WebSocket {endpoint}: connection limit reached."
-                )
+        try:
+            conn = self._lookup(installed, extension_id, user_id, url, name)
+        except InternalOpenError as exc:
+            detail = (
+                "connection limit reached"
+                if str(exc) == "limit"
+                else "name already belongs to a different destination"
+            )
+            raise ValueError(f"Cannot open WebSocket {endpoint}: {detail}.") from None
+        if not conn:
             conn = OutboundConnection(extension_id, user_id, url, name)
             conn.task = asyncio.create_task(self._listen(conn))
             self.connections[conn.id] = conn
@@ -122,6 +108,54 @@ class OutboundWebsockets:
                 conn.release_slot()
                 conn.task.cancel()
                 await asyncio.gather(conn.task, return_exceptions=True)
+
+    async def open_internal(
+        self, extension_id: str, user_id: str | None, target_id: str, name: str | None
+    ) -> str:
+        from lnbits.core.services.extensions import resolve_wasm_runtime_limits
+
+        installed, _, _ = await _check_access(extension_id, user_id, target_id)
+        caller = core_app_extra.wasm_extension_registry.get(extension_id)
+        try:
+            target, handler = await check_inbound_access(target_id)
+        except PermissionError:
+            raise InternalOpenError("unavailable") from None
+        receiver = core_app_extra.wasm_extension_registry.get(target_id)
+        if not caller or not receiver:
+            raise InternalOpenError("unavailable")
+
+        # Reserve both ends atomically. Admission runs in its own task, so an
+        # opening guest never waits for another invocation or owner lock.
+        url = f"internal:{target_id}"
+        existing = self._lookup(installed, extension_id, user_id, url, name)
+        if existing:
+            return existing.id
+        limits = resolve_wasm_runtime_limits(target)
+        link = InternalWebsocket(
+            extension_id,
+            target_id,
+            caller.session_id,
+            receiver.session_id,
+            resolve_wasm_runtime_limits(installed)["wasm_runtime_max_request_bytes"],
+            limits["wasm_runtime_max_request_bytes"],
+        )
+        client = inbound_websockets.reserve(target_id, handler, link, limits)
+        if not client:
+            raise InternalOpenError("limit")
+        conn = OutboundConnection(
+            extension_id,
+            user_id,
+            url,
+            name,
+            id=f"internal-{uuid4().hex}",
+            socket=link,
+            target_id=target_id,
+        )
+        conn.ready.set_result(True)
+        conn.task = asyncio.create_task(self._listen_internal(conn, client, link))
+        self.connections[conn.id] = conn
+        conn.task.add_done_callback(partial(self._discard, conn, client=client))
+        return conn.id
 
     async def send(
         self, extension_id: str, user_id: str | None, connection_id: str, text: str
@@ -150,6 +184,16 @@ class OutboundWebsockets:
             ]
         )
 
+    async def apply_permissions(self, installed: InstallableExtension) -> None:
+        await self._cancel(
+            [
+                c.task
+                for c in self.connections.values()
+                if c.extension_id == installed.id
+                and not permits_connection(installed.permissions, c.target_id)
+            ]
+        )
+
     async def apply_admin_settings(self) -> None:
         denied = []
         for conn in list(self.connections.values()):
@@ -164,6 +208,44 @@ class OutboundWebsockets:
                     denied.append(conn.task)
         await self._cancel(denied)
 
+    def _lookup(
+        self,
+        installed: InstallableExtension,
+        extension_id: str,
+        user_id: str | None,
+        url: str,
+        name: str | None,
+    ) -> OutboundConnection | None:
+        from lnbits.core.services.extensions import resolve_wasm_runtime_limits
+
+        count = 0
+        for conn in self.connections.values():
+            if (
+                conn.extension_id != extension_id
+                or conn.user_id != user_id
+                or conn.slot_released
+                or conn.task.done()
+            ):
+                continue
+            count += 1
+            if (
+                name is not None
+                and conn.name == name
+                and (
+                    not conn.ready.done()
+                    or (conn.socket and conn.socket.close_code is None)
+                )
+            ):
+                if conn.url != url:
+                    raise InternalOpenError("conflict")
+                return conn
+        limit = resolve_wasm_runtime_limits(installed)[
+            "wasm_runtime_max_websockets_per_user"
+        ]
+        if limit and count >= limit:
+            raise InternalOpenError("limit")
+        return None
+
     async def _cancel(self, tasks: list[asyncio.Task[None]]) -> None:
         for task in tasks:
             task.cancel()
@@ -171,8 +253,7 @@ class OutboundWebsockets:
 
     async def _owned_socket(
         self, extension_id: str, user_id: str | None, connection_id: str
-    ) -> ClientConnection:
-        await _check_access(extension_id, user_id)
+    ) -> ClientConnection | InternalWebsocket:
         conn = self.connections.get(connection_id)
         if (
             not conn
@@ -181,7 +262,55 @@ class OutboundWebsockets:
             or not conn.socket
         ):
             raise ValueError("Unknown outbound WebSocket connection.")
-        return conn.socket
+        socket = conn.socket
+        await _check_access(extension_id, user_id, conn.target_id)
+        if conn.target_id:
+            await check_inbound_access(conn.target_id)
+        return socket
+
+    async def _listen_internal(
+        self,
+        conn: OutboundConnection,
+        client: InboundConnection,
+        link: InternalWebsocket,
+    ) -> None:
+        # A caller may have lost its grant while checking the target or before
+        # this task first ran. Recheck before forwarding even the handshake.
+        try:
+            await _check_access(conn.extension_id, conn.user_id, conn.target_id)
+            link.check_active()
+        except PermissionError:
+            await link.close(1008)
+            await _notify_closed(conn, 1008, "Access denied")
+            return
+        server = asyncio.create_task(
+            inbound_websockets.serve_reserved(client, link.target_limit)
+        )
+        try:
+            while settings.lnbits_running:
+                message = await link.replies.get()
+                if message is None:
+                    break
+                await _dispatch(conn, {"type": "message", "text": message})
+        except PermissionError:
+            await link.close(1008)
+        except Exception:
+            await link.close(1011)
+        finally:
+            await link.close(1001)
+            conn.socket = None
+            try:
+                async with asyncio.timeout(10):
+                    await server
+            except TimeoutError:
+                logger.debug("Internal WebSocket cleanup timed out for {}", conn.id)
+        code = link.close_code or 1006
+        reason = {
+            1000: "",
+            1008: "Access denied",
+            1011: "WebSocket callback failed",
+        }.get(code, "Connection closed")
+        await _notify_closed(conn, code, reason)
 
     async def _listen(self, conn: OutboundConnection) -> None:
         endpoint = str(httpx.URL(conn.url).copy_with(path="", query=None))
@@ -227,18 +356,18 @@ class OutboundWebsockets:
                     endpoint,
                     code,
                 )
-            try:
-                await _dispatch(
-                    conn, {"type": "closed", "code": code, "reason": reason}
-                )
-            except Exception as exc:
-                logger.debug(
-                    "WASM WebSocket {} close callback failed ({})",
-                    conn.id,
-                    type(exc).__name__,
-                )
+            await _notify_closed(conn, code, reason)
 
-    def _discard(self, conn: OutboundConnection, _task: asyncio.Task) -> None:
+    def _discard(
+        self,
+        conn: OutboundConnection,
+        _task: asyncio.Task,
+        *,
+        client: InboundConnection | None = None,
+    ) -> None:
+        # A task cancelled before its first instruction runs has no finally block.
+        if client:
+            inbound_websockets.connections.pop(client.id, None)
         self.connections.pop(conn.id, None)
         if not conn.ready.done():
             conn.ready.set_result(False)
@@ -247,8 +376,17 @@ class OutboundWebsockets:
 outbound_websockets = OutboundWebsockets()
 
 
+async def _notify_closed(conn: OutboundConnection, code: int, reason: str) -> None:
+    try:
+        await _dispatch(conn, {"type": "closed", "code": code, "reason": reason})
+    except Exception as exc:
+        logger.debug(
+            "WASM WebSocket {} close callback failed ({})", conn.id, type(exc).__name__
+        )
+
+
 async def _check_access(
-    extension_id: str, user_id: str | None
+    extension_id: str, user_id: str | None, target_id: str | None = None
 ) -> tuple[InstallableExtension, Account | None, str]:
     installed = await get_installed_extension(extension_id)
     extension = core_app_extra.wasm_extension_registry.get(extension_id)
@@ -259,7 +397,15 @@ async def _check_access(
         or not installed
         or not installed.active
         or not installed.is_admin_only
-        or not any(p.id == "websocket.connect" for p in installed.permissions)
+        or not permits_connection(installed.permissions, target_id)
+        or (
+            target_id is not None
+            and (
+                target_id == extension_id
+                or not extension
+                or not permits_connection(extension.config.permissions, target_id)
+            )
+        )
         or not handler
     ):
         raise PermissionError(
@@ -286,7 +432,14 @@ async def _dispatch(conn: OutboundConnection, event: dict[str, Any]) -> None:
     from ..wasm.invoke import invoke_wasm_extension_export
 
     while settings.lnbits_running:
-        _, user, handler = await _check_access(conn.extension_id, conn.user_id)
+        _, user, handler = await _check_access(
+            conn.extension_id, conn.user_id, conn.target_id
+        )
+        check = None
+        if isinstance(conn.socket, InternalWebsocket):
+            await check_inbound_access(conn.socket.target_id)
+            check = conn.socket.check_active
+            check()
         try:
             await invoke_wasm_extension_export(
                 conn.extension_id,
@@ -299,7 +452,7 @@ async def _dispatch(conn: OutboundConnection, event: dict[str, Any]) -> None:
                 event_type=event["type"],
                 # Bound pending close notices by the socket quota. Once admitted,
                 # the close handler can use this slot to open its replacement.
-                on_admitted=conn.release_slot if event["type"] == "closed" else None,
+                on_admitted=conn.release_slot if event["type"] == "closed" else check,
             )
             return
         except WasmInvocationCapacityError as exc:

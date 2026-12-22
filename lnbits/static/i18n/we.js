@@ -545,6 +545,8 @@ window.localisation.we = {
   extension_permission_ui_camera_scan_qr: 'Sganio codau QR',
   extension_permission_websocket:
     'Defnyddio cysylltiadau WebSocket yr estyniad',
+  extension_permission_websocket_connect_internal:
+    'Cysylltu ag estyniadau dethol trwy WebSockets mewnol',
   extension_permission_websocket_connect:
     'Cysylltu â gweinyddion WebSocket pell',
   extension_permission_websocket_listen:

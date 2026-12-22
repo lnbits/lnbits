@@ -552,6 +552,8 @@ window.localisation.pt = {
     'Mostrar uma pré-visualização local da câmara sob seu controlo',
   extension_permission_ui_camera_scan_qr: 'Ler códigos QR',
   extension_permission_websocket: 'Usar WebSockets da extensão',
+  extension_permission_websocket_connect_internal:
+    'Ligar às extensões selecionadas através de WebSockets internos',
   extension_permission_websocket_connect:
     'Conectar-se a servidores WebSocket remotos',
   extension_permission_websocket_listen:

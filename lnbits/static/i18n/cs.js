@@ -540,6 +540,8 @@ window.localisation.cs = {
     'Zobrazit místní náhled kamery pod vaší kontrolou',
   extension_permission_ui_camera_scan_qr: 'Skenovat QR kódy',
   extension_permission_websocket: 'Používat WebSockety rozšíření',
+  extension_permission_websocket_connect_internal:
+    'Připojit se k vybraným rozšířením přes interní WebSocket',
   extension_permission_websocket_connect:
     'Připojovat se ke vzdáleným serverům WebSocket',
   extension_permission_websocket_listen: 'Přijímat příchozí spojení WebSocket',

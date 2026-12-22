@@ -16,6 +16,7 @@ from lnbits.core.db import core_app_extra
 from lnbits.core.models.extensions import InstallableExtension
 from lnbits.settings import settings
 
+from .internal_websockets import InternalWebsocket
 from .websockets import WEBSOCKET_CLIENT_MAX_MESSAGES_PER_SECOND
 
 WEBSOCKET_SEND_TIMEOUT_SECONDS = 5.0
@@ -25,7 +26,7 @@ WEBSOCKET_SEND_TIMEOUT_SECONDS = 5.0
 class InboundConnection:
     extension_id: str
     handler: str
-    websocket: WebSocket
+    websocket: WebSocket | InternalWebsocket
     id: str = field(default_factory=lambda: uuid4().hex)
     write_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     accepted: bool = False
@@ -35,13 +36,16 @@ class InboundConnection:
     async def accept(self) -> None:
         async with self.write_lock:
             self.check_event("connect")
-            await self.websocket.accept()
+            if not isinstance(self.websocket, InternalWebsocket):
+                await self.websocket.accept()
             self.accepted = True
 
     async def close(self, code: int) -> None:
         async with self.write_lock:
             self.closed = True
-            if WebSocketState.DISCONNECTED not in (
+            if isinstance(self.websocket, InternalWebsocket):
+                await self.websocket.close(code)
+            elif WebSocketState.DISCONNECTED not in (
                 self.websocket.client_state,
                 self.websocket.application_state,
             ):
@@ -57,6 +61,8 @@ class InboundConnection:
             or (self.closed and event != "closed")
         ):
             raise PermissionError("Inbound WebSocket is closed.")
+        if event != "closed" and isinstance(self.websocket, InternalWebsocket):
+            self.websocket.check_active()
 
 
 class InboundWebsockets:
@@ -67,11 +73,24 @@ class InboundWebsockets:
         from lnbits.core.services.extensions import resolve_wasm_runtime_limits
 
         try:
-            installed, handler = await _check_access(extension_id)
+            installed, handler = await check_inbound_access(extension_id)
         except PermissionError:
             await websocket.close(code=1008)
             return
         limits = resolve_wasm_runtime_limits(installed)
+        conn = self.reserve(extension_id, handler, websocket, limits)
+        if conn is None:
+            await websocket.close(code=1013)
+            return
+        await self.serve_reserved(conn, limits["wasm_runtime_max_request_bytes"])
+
+    def reserve(
+        self,
+        extension_id: str,
+        handler: str,
+        websocket: WebSocket | InternalWebsocket,
+        limits: dict[str, int],
+    ) -> InboundConnection | None:
         limit = limits["wasm_runtime_max_websockets_per_user"]
         # Reserve before awaiting authorization, including handshakes in the quota.
         if (
@@ -79,20 +98,28 @@ class InboundWebsockets:
             and sum(c.extension_id == extension_id for c in self.connections.values())
             >= limit
         ):
-            await websocket.close(code=1013)
-            return
+            return None
         conn = InboundConnection(extension_id, handler, websocket)
         self.connections[conn.id] = conn
+        return conn
+
+    async def serve_reserved(self, conn: InboundConnection, max_bytes: int) -> None:
+        websocket = conn.websocket
         code = 1000
         try:
-            token = websocket.path_params.get("token")
-            decision = await self._dispatch(conn, "connect", token=token)
+            if isinstance(websocket, InternalWebsocket):
+                token = None
+                async with asyncio.timeout(10):
+                    decision = await self._dispatch(conn, "connect", token=token)
+            else:
+                token = websocket.path_params.get("token")
+                decision = await self._dispatch(conn, "connect", token=token)
             if decision.get("accept") is not True:
                 code = 1008
                 return
             await conn.accept()
             await self._dispatch(conn, "connected", token=token)
-            code = await self._listen(conn, limits["wasm_runtime_max_request_bytes"])
+            code = await self._listen(conn, max_bytes)
         except WebSocketDisconnect as exc:
             code = exc.code
         except PermissionError:
@@ -160,7 +187,7 @@ class InboundWebsockets:
                 await self.stop(ext_id)
 
     async def _client(self, extension_id: str, connection_id: str) -> InboundConnection:
-        await _check_access(extension_id)
+        await check_inbound_access(extension_id)
         conn = self.connections.get(connection_id)
         if (
             not conn
@@ -198,8 +225,13 @@ class InboundWebsockets:
         from lnbits.core.services.extensions import WasmInvocationCapacityError
         from lnbits.core.wasm_ext.wasm.invoke import invoke_wasm_extension_export
 
+        internal = isinstance(conn.websocket, InternalWebsocket)
+        if isinstance(conn.websocket, InternalWebsocket):
+            fields["internalExtensionId"] = conn.websocket.caller_id
+            if event == "connected":
+                fields["internalSessionId"] = conn.websocket.target_session
         while settings.lnbits_running and not conn.revoked:
-            _, handler = await _check_access(conn.extension_id)
+            _, handler = await check_inbound_access(conn.extension_id)
             if handler != conn.handler:
                 raise PermissionError("Inbound WebSocket handler changed.")
             conn.check_event(event)
@@ -217,7 +249,7 @@ class InboundWebsockets:
                     on_admitted=lambda: conn.check_event(event),
                 )
             except WasmInvocationCapacityError as exc:
-                if event == "connect":
+                if event == "connect" and not internal:
                     raise
                 await exc.capacity_changed.wait()
         raise PermissionError("Inbound WebSocket is unavailable.")
@@ -226,7 +258,7 @@ class InboundWebsockets:
 inbound_websockets = InboundWebsockets()
 
 
-async def _check_access(extension_id: str) -> tuple[InstallableExtension, str]:
+async def check_inbound_access(extension_id: str) -> tuple[InstallableExtension, str]:
     installed = await get_installed_extension(extension_id)
     extension = core_app_extra.wasm_extension_registry.get(extension_id)
     handler = extension.config.events.on_websocket_client if extension else None

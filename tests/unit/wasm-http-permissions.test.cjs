@@ -33,6 +33,13 @@ function editor(policies, editable = true, allowAny = false) {
   }
   instance.httpPermission = component.computed.httpPermission.call(instance)
   return {
+    selectInternalTarget(permission, targets, id, enabled) {
+      component.methods.setInternalTarget.call(
+        {permissions: [permission], internalTargets: targets},
+        id,
+        enabled
+      )
+    },
     display: permissions =>
       window.LNbitsExtensionPermissions.displayItems({permissions}),
     policies: () => Array.from(permission.policies),
@@ -427,4 +434,35 @@ test('sorts grouped permissions by effective risk, then existing display order',
   )
   permissions[6].allow_any_https = false
   assert.equal(display(permissions)[0].id, 'wallet.list')
+})
+
+test('internal WebSocket targets require individual opt-in', async () => {
+  const {page} = manager()
+  const ui = editor([])
+  const declared = {
+    id: 'websocket.connect_internal',
+    policies: [{id: 'relay'}, {id: 'other'}]
+  }
+  const grant = page.confirmExtensionPermissions([declared])
+  const {permissions, internalTargets} = page.permissionGrant
+  const draft = permissions[0]
+  assert.equal(draft.policies.length, 0)
+  assert.deepEqual(Array.from(internalTargets), ['relay', 'other'])
+  assert.equal(page.extensionPermissionsHaveEditableLimits(permissions), true)
+  for (const id of ['other', 'relay', 'undeclared']) {
+    ui.selectInternalTarget(draft, internalTargets, id, true)
+  }
+  ui.selectInternalTarget(draft, internalTargets, 'other', false)
+  const [item] = ui.display(permissions)
+  assert.equal(item.risk.level, 'medium')
+  assert.deepEqual(
+    Array.from(item.badges, b => b.key),
+    ['relay']
+  )
+  page.grantExtensionPermissions()
+  assert.deepEqual(
+    Array.from((await grant)[0].policies, p => p.id),
+    ['relay']
+  )
+  assert.equal(declared.policies.length, 2)
 })

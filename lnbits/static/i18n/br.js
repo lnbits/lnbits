@@ -920,6 +920,8 @@ window.localisation.br = {
     'Mostrar uma prévia local da câmera sob seu controle',
   extension_permission_ui_camera_scan_qr: 'Escanear códigos QR',
   extension_permission_websocket: 'Usar WebSockets da extensão',
+  extension_permission_websocket_connect_internal:
+    'Conectar-se às extensões selecionadas por WebSocket interno',
   extension_permission_websocket_connect:
     'Conectar-se a servidores WebSocket remotos',
   extension_permission_websocket_listen:

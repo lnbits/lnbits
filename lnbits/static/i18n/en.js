@@ -818,6 +818,8 @@ window.localisation.en = {
   extension_permission_websocket_publish_limits: 'Publish limits',
   extension_permission_websocket_publish_max_messages_per_second:
     'Max messages per second',
+  extension_permission_websocket_connect_internal:
+    'Connect to selected extensions via internal WebSockets',
   extension_permission_websocket_connect: 'Connect to remote WebSocket servers',
   extension_permission_websocket_listen:
     'Accept incoming WebSocket connections',
