@@ -193,6 +193,13 @@ async def test_fiat_api_connection_token_respects_provider_allowed_users(
     )
     settings.stripe_enabled = True
 
+    settings.stripe_limits.allowed_users = []
+    unlisted = await client.post(
+        "/api/v1/fiat/stripe/connection_token", headers=user_headers_from
+    )
+    assert unlisted.status_code == 403
+    provider.assert_not_awaited()
+
     settings.stripe_limits.allowed_users = [to_user.id]
     denied = await client.post(
         "/api/v1/fiat/stripe/connection_token", headers=user_headers_from
@@ -212,6 +219,35 @@ async def test_fiat_api_connection_token_respects_provider_allowed_users(
         "/api/v1/fiat/stripe/connection_token", headers=user_headers_from
     )
     assert disabled.status_code == 403
+    assert provider.await_count == 1
+
+
+@pytest.mark.anyio
+async def test_fiat_api_connection_token_requires_admin_credentials(
+    client: AsyncClient,
+    superuser_token: str,
+    settings: Settings,
+    mocker: MockerFixture,
+):
+    settings.stripe_enabled = True
+    settings.stripe_limits.allowed_users = [settings.super_user]
+    mocker.patch(
+        "lnbits.core.models.users.Account.has_password",
+        new_callable=mocker.PropertyMock,
+        return_value=False,
+    )
+    provider = mocker.patch("lnbits.core.views.fiat_api.get_fiat_provider")
+
+    response = await client.post(
+        "/api/v1/fiat/stripe/connection_token",
+        headers={"Authorization": f"Bearer {superuser_token}"},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == (
+        "Admin users must have credentials configured."
+    )
+    provider.assert_not_awaited()
 
 
 @pytest.mark.anyio
