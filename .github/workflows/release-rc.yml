@@ -14,7 +14,14 @@ permissions:
 
 jobs:
 
+  wasm-releases:
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/wasm-releases.yml
+
   release:
+    needs: [ wasm-releases ]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
