@@ -170,6 +170,10 @@
                 "
                 v-text="extension.name"
               ></div>
+              <q-badge
+                v-if="extension.isAdminOnly"
+                v-text="$t('admin_only')"
+              ></q-badge>
               <div style="justify-content: space-between; display: flex">
                 <lnbits-extension-rating
                   :rating="
@@ -317,21 +321,14 @@
                 @click="disableExtension(extension)"
                 :label="$t('disable')"
               ></q-btn>
-              <q-badge
-                v-if="
-                  extension.isAdminOnly &&
-                  !g.user.admin &&
-                  !extension.adminAccessGranted
-                "
-                v-text="$t('admin_only')"
-              >
-              </q-badge>
-
               <q-btn
-                v-else-if="
+                v-if="
                   extension.isInstalled &&
                   extension.isActive &&
-                  !g.user.extensions.includes(extension.id)
+                  !g.user.extensions.includes(extension.id) &&
+                  (!extension.isAdminOnly ||
+                    g.user.admin ||
+                    extension.adminAccessGranted)
                 "
                 flat
                 color="primary"
