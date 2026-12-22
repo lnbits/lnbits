@@ -90,6 +90,24 @@ def test_wasm_extension_install_ui_requests_permissions_before_install_paths():
     assert wasm_bulk_update_skip_message in extensions_page
 
 
+def test_admin_only_badge_is_independent_of_extension_actions():
+    template = (ROOT / "lnbits/templates/pages/extensions.vue").read_text(
+        encoding="utf-8"
+    )
+    card, actions = template.split("<q-card-actions", 1)
+    assert '''v-if="extension.isAdminOnly" v-text="$t('admin_only')"''' in " ".join(
+        card.split()
+    )
+    assert "$t('admin_only')" not in actions
+    enable = actions.split('@click="enableExtensionForUser(extension)"')[0].rsplit(
+        "<q-btn", 1
+    )[-1]
+    assert (
+        "(!extension.isAdminOnly || g.user.admin || extension.adminAccessGranted)"
+        in " ".join(enable.split())
+    )
+
+
 def test_extension_install_ui_warns_only_for_python_releases():
     extensions_template = (ROOT / "lnbits/templates/pages/extensions.vue").read_text(
         encoding="utf-8"
