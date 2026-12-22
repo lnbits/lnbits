@@ -3,8 +3,9 @@ from httpx import AsyncClient
 from pytest_mock.plugin import MockerFixture
 
 from lnbits.core.models.misc import SimpleStatus
-from lnbits.fiat.base import FiatSubscriptionResponse
+from lnbits.fiat.base import FiatProvider, FiatSubscriptionResponse
 from lnbits.fiat.revolut import REVOLUT_WEBHOOK_EVENTS
+from lnbits.fiat.stripe import StripeWallet
 from lnbits.settings import Settings
 
 
@@ -15,7 +16,9 @@ class _UnsetSecret:
 UNSET_SECRET = _UnsetSecret()
 
 
-class FakeStripeWallet:
+class FakeTokenProvider:
+    supports_connection_token = True
+
     def __init__(self, secret: str | None | _UnsetSecret = UNSET_SECRET):
         self._secret = (
             "connection-token" if isinstance(secret, _UnsetSecret) else secret
@@ -143,9 +146,13 @@ async def test_fiat_api_connection_token_validates_provider_configuration(
     assert missing.status_code == 404
     assert not_found.await_count == 1
 
+    unsupported_wallet = mocker.Mock(
+        spec=FiatProvider,
+        supports_connection_token=FiatProvider.supports_connection_token,
+    )
     unsupported_provider = mocker.patch(
         "lnbits.core.views.fiat_api.get_fiat_provider",
-        mocker.AsyncMock(return_value=object()),
+        mocker.AsyncMock(return_value=unsupported_wallet),
     )
     unsupported = await client.post(
         "/api/v1/fiat/paypal/connection_token", headers=headers
@@ -153,8 +160,7 @@ async def test_fiat_api_connection_token_validates_provider_configuration(
     assert unsupported.status_code == 400
     assert unsupported_provider.await_count == 1
 
-    mocker.patch("lnbits.core.views.fiat_api.StripeWallet", FakeStripeWallet)
-    bad_wallet = FakeStripeWallet(secret=None)
+    bad_wallet = FakeTokenProvider(secret=None)
     bad_provider = mocker.patch(
         "lnbits.core.views.fiat_api.get_fiat_provider",
         mocker.AsyncMock(return_value=bad_wallet),
@@ -166,7 +172,8 @@ async def test_fiat_api_connection_token_validates_provider_configuration(
     assert no_secret.json()["detail"] == "Failed to create connection token"
     assert bad_provider.await_count == 1
 
-    good_wallet = FakeStripeWallet(secret="tok_live")
+    assert StripeWallet.supports_connection_token
+    good_wallet = FakeTokenProvider(secret="tok_live")
     good_provider = mocker.patch(
         "lnbits.core.views.fiat_api.get_fiat_provider",
         mocker.AsyncMock(return_value=good_wallet),
@@ -175,6 +182,89 @@ async def test_fiat_api_connection_token_validates_provider_configuration(
     assert ok.status_code == 200
     assert ok.json() == {"secret": "tok_live"}
     assert good_provider.await_count == 1
+
+
+@pytest.mark.anyio
+async def test_fiat_api_connection_token_respects_provider_allowed_users(
+    client: AsyncClient,
+    user_headers_from: dict[str, str],
+    from_user,
+    to_user,
+    settings: Settings,
+    mocker: MockerFixture,
+):
+    provider = mocker.patch(
+        "lnbits.core.views.fiat_api.get_fiat_provider",
+        mocker.AsyncMock(return_value=FakeTokenProvider(secret="tok_user")),
+    )
+    settings.stripe_enabled = True
+
+    settings.stripe_limits.allowed_users = []
+    unlisted = await client.post(
+        "/api/v1/fiat/stripe/connection_token", headers=user_headers_from
+    )
+    assert unlisted.status_code == 403
+    provider.assert_not_awaited()
+
+    settings.stripe_limits.allowed_users = [to_user.id]
+    denied = await client.post(
+        "/api/v1/fiat/stripe/connection_token", headers=user_headers_from
+    )
+    assert denied.status_code == 403
+    provider.assert_not_awaited()
+
+    settings.stripe_limits.allowed_users = [from_user.id]
+    allowed = await client.post(
+        "/api/v1/fiat/stripe/connection_token", headers=user_headers_from
+    )
+    assert allowed.status_code == 200
+    assert allowed.json() == {"secret": "tok_user"}
+
+    settings.stripe_enabled = False
+    disabled = await client.post(
+        "/api/v1/fiat/stripe/connection_token", headers=user_headers_from
+    )
+    assert disabled.status_code == 403
+    assert provider.await_count == 1
+
+    # A provider opting in uses its own allowlist.
+    settings.square_enabled = True
+    settings.square_limits.allowed_users = []
+    url = "/api/v1/fiat/square/connection_token"
+    denied = await client.post(url, headers=user_headers_from)
+    assert denied.status_code == 403
+    assert provider.await_count == 1
+
+    settings.square_limits.allowed_users = [from_user.id]
+    allowed = await client.post(url, headers=user_headers_from)
+    assert allowed.status_code == 200
+    provider.assert_awaited_with("square")
+
+
+@pytest.mark.anyio
+async def test_fiat_api_connection_token_requires_admin_credentials(
+    client: AsyncClient,
+    superuser_token: str,
+    settings: Settings,
+    mocker: MockerFixture,
+):
+    settings.stripe_enabled = True
+    settings.stripe_limits.allowed_users = [settings.super_user]
+    mocker.patch(
+        "lnbits.core.models.users.Account.has_password",
+        new_callable=mocker.PropertyMock,
+        return_value=False,
+    )
+    provider = mocker.patch("lnbits.core.views.fiat_api.get_fiat_provider")
+
+    response = await client.post(
+        "/api/v1/fiat/stripe/connection_token",
+        headers={"Authorization": f"Bearer {superuser_token}"},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Admin users must have credentials configured."
+    provider.assert_not_awaited()
 
 
 @pytest.mark.anyio
