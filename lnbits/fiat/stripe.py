@@ -86,6 +86,8 @@ class StripeCreateInvoiceOptions(BaseModel):
 class StripeWallet(FiatProvider):
     """https://docs.stripe.com/api"""
 
+    supports_connection_token: bool = True
+
     def __init__(self):
         logger.debug("Initializing StripeWallet")
         self._settings_fields = self._settings_connection_fields()
