@@ -489,5 +489,76 @@ window.localisation.we = {
   txid: 'TXID',
   vsize: 'Maint Rhithwir',
   weight: 'Pwysau',
-  n_block_fee: 'ffi {n} bloc'
+  n_block_fee: 'ffi {n} bloc',
+  extension_permission_wallet_invoice_status: 'Gwirio statws anfonebau',
+  extension_permission_wallet_payments_refresh:
+    'Diweddaru statws taliadau ar y gweill',
+  extension_permission_ui_storage_local: 'Defnyddio storfa leol y porwr',
+  extension_permission_scheduler_user: 'Amserlennu tasgau ar eich cyfer',
+  extension_permission_scheduler_extension:
+    'Amserlennu tasgau cyffredin yr estyniad',
+  extension_permission_wallet_cash_settlement:
+    'Cofnodi taliadau arian parod fel rhai wedi’u setlo yn eich waled arian fiat',
+  extension_permission_wallet_create_fiat_invoice_public:
+    'Creu anfonebau arian fiat o dudalennau cyhoeddus',
+  extension_permission_onchain_receive: 'Cadw cyfeiriadau derbyn ar y gadwyn',
+  extension_permission_onchain_reserve_address_public:
+    'Cadw cyfeiriadau ar y gadwyn o dudalennau cyhoeddus',
+  extension_permission_onchain_payments_read:
+    'Gwirio statws taliadau ar y gadwyn',
+  extension_permission_risk_high: 'Risg uchel',
+  extension_permission_risk_medium: 'Risg ganolig',
+  extension_permission_risk_low: 'Risg isel',
+  extension_permission_scheduler_max_jobs_per_user:
+    'Uchafswm y tasgau fesul defnyddiwr',
+  extension_permission_wallet_list: 'Rhestru waledi',
+  extension_permission_wallet_balance_read: 'Gweld balansau waledi',
+  extension_permission_wallet_create_invoice: 'Creu anfonebau',
+  extension_permission_wallet_create_invoice_public:
+    'Creu anfonebau Lightning o dudalennau cyhoeddus',
+  extension_permission_wallet_create_and_spend:
+    'Creu waledi gyda chaniatâd i wario',
+  extension_permission_wallet_pay_invoice: 'Talu anfonebau',
+  extension_permission_wallet_pay_invoice_background:
+    'Gwneud taliadau yn y cefndir',
+  extension_permission_wallet_payments_read: 'Darllen hanes taliadau’r waled',
+  extension_permission_wallet_payments_watch: 'Monitro taliadau’r waled',
+  extension_permission_ext_storage_read: 'Darllen storfa’r estyniad',
+  extension_permission_ext_storage_write: 'Ysgrifennu i storfa’r estyniad',
+  extension_permission_ext_storage_read_write:
+    'Darllen ac ysgrifennu yn storfa’r estyniad',
+  extension_permission_ext_storage_transaction:
+    'Defnyddio trafodion yn storfa’r estyniad',
+  extension_permission_ext_storage_read_public:
+    'Darllen storfa gyhoeddus yr estyniad',
+  extension_permission_ext_storage_append_public:
+    'Ychwanegu data at storfa gyhoeddus yr estyniad',
+  extension_permission_ext_download:
+    'Cynnig ffeiliau i’w lawrlwytho drwy APIs yr estyniad',
+  extension_permission_assets:
+    'Uwchlwytho, gweld, rheoli a dileu delweddau’r estyniad hwn a’ch cyfrif',
+  extension_permission_extension_api_request: 'Defnyddio estyniadau eraill',
+  extension_permission_http_request: 'Cysylltu â gwefannau allanol',
+  extension_permission_utils_basic: 'Defnyddio offer sylfaenol LNbits',
+  extension_permission_ui_camera_preview:
+    'Dangos rhagolwg lleol o’r camera o dan eich rheolaeth',
+  extension_permission_ui_camera_scan_qr: 'Sganio codau QR',
+  extension_permission_websocket:
+    'Defnyddio cysylltiadau WebSocket yr estyniad',
+  extension_permission_websocket_connect:
+    'Cysylltu â gweinyddion WebSocket pell',
+  extension_permission_websocket_listen:
+    'Derbyn cysylltiadau WebSocket sy’n dod i mewn',
+  extension_permission_websocket_publish: 'Cyhoeddi negeseuon WebSocket',
+  extension_permission_websocket_subscribe: 'Tanysgrifio i negeseuon WebSocket',
+  extension_permission_nostr_publish:
+    'Cyhoeddi digwyddiadau Nostr wedi’u llofnodi ar unrhyw gyfnewidydd WSS cyhoeddus',
+  extension_permission_notifications_send_user_notification:
+    'Anfon hysbysiadau atoch drwy e-bost, Nostr neu Telegram',
+  extension_permission_messaging_send_email:
+    'Anfon e-byst i gyfeiriadau a ddewisir gan yr estyniad',
+  extension_permission_messaging_send_nostr_dm:
+    'Anfon negeseuon uniongyrchol Nostr at allweddi cyhoeddus a ddewisir gan yr estyniad',
+  extension_permission_messaging_send_telegram_message:
+    'Anfon negeseuon i sgyrsiau Telegram a ddewisir gan yr estyniad'
 }

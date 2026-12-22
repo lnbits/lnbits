@@ -33,6 +33,8 @@ function editor(policies, editable = true, allowAny = false) {
   }
   instance.httpPermission = component.computed.httpPermission.call(instance)
   return {
+    display: permissions =>
+      window.LNbitsExtensionPermissions.displayItems({permissions}),
     policies: () => Array.from(permission.policies),
     toggle: enabled => instance.setAllowAnyHttps(enabled),
     item: () => component.computed.displayItems.call(instance)[0],
@@ -397,4 +399,32 @@ test('confirming a stale removal cannot delete a grant from another extension', 
     requests.map(r => r.method),
     ['GET', 'GET']
   )
+})
+
+test('sorts grouped permissions by effective risk, then existing display order', () => {
+  const {display} = editor([])
+  const permissions = [
+    {id: 'ext.storage.write'},
+    {id: 'scheduler.user'},
+    {id: 'websocket.listen'},
+    {id: 'ui.storage.local'},
+    {id: 'websocket.connect'},
+    {id: 'wallet.list'},
+    {id: 'http.request', allow_any_https: true},
+    {id: 'ext.storage.read'}
+  ]
+  assert.deepEqual(
+    Array.from(display(permissions), item => item.id),
+    [
+      'http.request',
+      'wallet.list',
+      'websocket.listen',
+      'websocket.connect',
+      'ext.storage.read_write',
+      'scheduler.user',
+      'ui.storage.local'
+    ]
+  )
+  permissions[6].allow_any_https = false
+  assert.equal(display(permissions)[0].id, 'wallet.list')
 })

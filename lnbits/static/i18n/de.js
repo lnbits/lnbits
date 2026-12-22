@@ -705,5 +705,78 @@ window.localisation.de = {
     stop_bits: 'Stoppbits',
     pin_number_button_1: 'Pin-Nummer (Taste 1)',
     pin_number_button_2: 'Pin-Nummer (Taste 2)'
-  }
+  },
+  extension_permission_wallet_invoice_status: 'Rechnungsstatus prüfen',
+  extension_permission_wallet_payments_refresh:
+    'Status ausstehender Zahlungen aktualisieren',
+  extension_permission_ui_storage_local: 'Lokalen Browserspeicher nutzen',
+  extension_permission_scheduler_user: 'Aufgaben für dich planen',
+  extension_permission_scheduler_extension:
+    'Gemeinsame Aufgaben der Erweiterung planen',
+  extension_permission_wallet_cash_settlement:
+    'Barzahlungen in deiner Fiat-Wallet als bezahlt verbuchen',
+  extension_permission_wallet_create_fiat_invoice_public:
+    'Fiat-Rechnungen über öffentliche Seiten erstellen',
+  extension_permission_onchain_receive: 'On-Chain-Empfangsadressen reservieren',
+  extension_permission_onchain_reserve_address_public:
+    'On-Chain-Adressen über öffentliche Seiten reservieren',
+  extension_permission_onchain_payments_read:
+    'Status von On-Chain-Zahlungen prüfen',
+  extension_permission_risk_high: 'Hohes Risiko',
+  extension_permission_risk_medium: 'Mittleres Risiko',
+  extension_permission_risk_low: 'Geringes Risiko',
+  extension_permission_scheduler_max_jobs_per_user:
+    'Maximale Aufgaben pro Nutzer',
+  extension_permission_wallet_list: 'Wallets auflisten',
+  extension_permission_wallet_balance_read: 'Wallet-Guthaben anzeigen',
+  extension_permission_wallet_create_invoice: 'Rechnungen erstellen',
+  extension_permission_wallet_create_invoice_public:
+    'Lightning-Rechnungen über öffentliche Seiten erstellen',
+  extension_permission_wallet_create_and_spend:
+    'Wallets mit Ausgabeberechtigung erstellen',
+  extension_permission_wallet_pay_invoice: 'Rechnungen bezahlen',
+  extension_permission_wallet_pay_invoice_background:
+    'Zahlungen im Hintergrund ausführen',
+  extension_permission_wallet_payments_read: 'Zahlungsverlauf der Wallet lesen',
+  extension_permission_wallet_payments_watch: 'Wallet-Zahlungen überwachen',
+  extension_permission_ext_storage_read: 'Erweiterungsspeicher lesen',
+  extension_permission_ext_storage_write:
+    'In den Erweiterungsspeicher schreiben',
+  extension_permission_ext_storage_read_write:
+    'Erweiterungsspeicher lesen und beschreiben',
+  extension_permission_ext_storage_transaction:
+    'Transaktionen im Erweiterungsspeicher nutzen',
+  extension_permission_ext_storage_read_public:
+    'Öffentlichen Erweiterungsspeicher lesen',
+  extension_permission_ext_storage_append_public:
+    'Daten zum öffentlichen Erweiterungsspeicher hinzufügen',
+  extension_permission_ext_download:
+    'Dateidownloads über Erweiterungs-APIs anbieten',
+  extension_permission_assets:
+    'Bilder der Erweiterung und deines Kontos hochladen, ansehen, verwalten und löschen',
+  extension_permission_extension_api_request: 'Andere Erweiterungen nutzen',
+  extension_permission_http_request:
+    'Verbindung zu externen Websites herstellen',
+  extension_permission_utils_basic: 'LNbits-Grundfunktionen nutzen',
+  extension_permission_ui_camera_preview:
+    'Lokale Kameravorschau unter deiner Kontrolle anzeigen',
+  extension_permission_ui_camera_scan_qr: 'QR-Codes scannen',
+  extension_permission_websocket: 'WebSockets der Erweiterung nutzen',
+  extension_permission_websocket_connect:
+    'Mit entfernten WebSocket-Servern verbinden',
+  extension_permission_websocket_listen:
+    'Eingehende WebSocket-Verbindungen annehmen',
+  extension_permission_websocket_publish:
+    'WebSocket-Nachrichten veröffentlichen',
+  extension_permission_websocket_subscribe: 'WebSocket-Nachrichten abonnieren',
+  extension_permission_nostr_publish:
+    'Signierte Nostr-Ereignisse auf beliebigen öffentlichen WSS-Relays veröffentlichen',
+  extension_permission_notifications_send_user_notification:
+    'Dir Benachrichtigungen per E-Mail, Nostr oder Telegram senden',
+  extension_permission_messaging_send_email:
+    'E-Mails an von der Erweiterung gewählte Adressen senden',
+  extension_permission_messaging_send_nostr_dm:
+    'Nostr-Direktnachrichten an von der Erweiterung gewählte öffentliche Schlüssel senden',
+  extension_permission_messaging_send_telegram_message:
+    'Nachrichten an von der Erweiterung gewählte Telegram-Chats senden'
 }

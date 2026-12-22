@@ -3,6 +3,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from lnbits.core.wasm_ext.api.registry import extension_api_permission_ids
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -64,6 +66,17 @@ def test_wasm_frontend_bridge_restricts_api_routes_and_realtime_actions():
     assert "/api/v1/ext/ws/${extensionId}/${encodeURIComponent(itemId)}" in bridge
     assert "/api/v1/payments/ws/${encodeURIComponent(paymentHash)}" in bridge
     assert "message.action === 'ui.scan_qr'" in bridge
+
+
+def test_all_locales_label_wasm_permissions():
+    ids = extension_api_permission_ids() | {"ext.storage.read_write", "websocket"}
+    keys = {f"extension_permission_{name.replace('.', '_')}:" for name in ids}
+    for path in (ROOT / "lnbits/static/i18n").glob("*.js"):
+        if path.name == "i18n.js":
+            continue
+        source = path.read_text(encoding="utf-8")
+        missing = sorted(key for key in keys if key not in source)
+        assert not missing, f"{path.name}: {missing}"
 
 
 def test_wasm_extension_install_ui_requests_permissions_before_install_paths():

@@ -497,5 +497,74 @@ window.localisation.nl = {
   txid: 'TXID',
   vsize: 'Virtuele grootte',
   weight: 'Gewicht',
-  n_block_fee: '{n}-blok vergoeding'
+  n_block_fee: '{n}-blok vergoeding',
+  extension_permission_wallet_invoice_status: 'Factuurstatus bekijken',
+  extension_permission_wallet_payments_refresh:
+    'Status van openstaande betalingen bijwerken',
+  extension_permission_ui_storage_local: 'Lokale browseropslag gebruiken',
+  extension_permission_scheduler_user: 'Taken voor jou plannen',
+  extension_permission_scheduler_extension: 'Gedeelde extensietaken plannen',
+  extension_permission_wallet_cash_settlement:
+    'Contante betalingen als voldaan boeken in je fiatwallet',
+  extension_permission_wallet_create_fiat_invoice_public:
+    'Fiatfacturen aanmaken vanaf openbare pagina’s',
+  extension_permission_onchain_receive: 'On-chain ontvangstadressen reserveren',
+  extension_permission_onchain_reserve_address_public:
+    'On-chain adressen reserveren vanaf openbare pagina’s',
+  extension_permission_onchain_payments_read:
+    'Status van on-chain betalingen bekijken',
+  extension_permission_risk_high: 'Hoog risico',
+  extension_permission_risk_medium: 'Gemiddeld risico',
+  extension_permission_risk_low: 'Laag risico',
+  extension_permission_scheduler_max_jobs_per_user:
+    'Maximaal aantal taken per gebruiker',
+  extension_permission_wallet_list: 'Wallets weergeven',
+  extension_permission_wallet_balance_read: 'Walletsaldi bekijken',
+  extension_permission_wallet_create_invoice: 'Facturen aanmaken',
+  extension_permission_wallet_create_invoice_public:
+    'Lightning-facturen aanmaken vanaf openbare pagina’s',
+  extension_permission_wallet_create_and_spend:
+    'Wallets met uitgaverechten aanmaken',
+  extension_permission_wallet_pay_invoice: 'Facturen betalen',
+  extension_permission_wallet_pay_invoice_background:
+    'Betalingen op de achtergrond uitvoeren',
+  extension_permission_wallet_payments_read:
+    'Betalingsgeschiedenis van de wallet lezen',
+  extension_permission_wallet_payments_watch: 'Walletbetalingen volgen',
+  extension_permission_ext_storage_read: 'Extensieopslag lezen',
+  extension_permission_ext_storage_write: 'Naar extensieopslag schrijven',
+  extension_permission_ext_storage_read_write:
+    'Extensieopslag lezen en beschrijven',
+  extension_permission_ext_storage_transaction:
+    'Transacties in de extensieopslag gebruiken',
+  extension_permission_ext_storage_read_public: 'Openbare extensieopslag lezen',
+  extension_permission_ext_storage_append_public:
+    'Gegevens toevoegen aan de openbare extensieopslag',
+  extension_permission_ext_download:
+    'Bestandsdownloads via extensie-API’s aanbieden',
+  extension_permission_assets:
+    'Afbeeldingen van deze extensie en je account uploaden, bekijken, beheren en verwijderen',
+  extension_permission_extension_api_request: 'Andere extensies gebruiken',
+  extension_permission_http_request: 'Verbinding maken met externe websites',
+  extension_permission_utils_basic: 'Basisfuncties van LNbits gebruiken',
+  extension_permission_ui_camera_preview:
+    'Een lokaal camerabeeld tonen dat je zelf beheert',
+  extension_permission_ui_camera_scan_qr: 'QR-codes scannen',
+  extension_permission_websocket: 'WebSockets van de extensie gebruiken',
+  extension_permission_websocket_connect:
+    'Verbinding maken met externe WebSocket-servers',
+  extension_permission_websocket_listen:
+    'Inkomende WebSocket-verbindingen accepteren',
+  extension_permission_websocket_publish: 'WebSocket-berichten publiceren',
+  extension_permission_websocket_subscribe: 'Abonneren op WebSocket-berichten',
+  extension_permission_nostr_publish:
+    'Ondertekende Nostr-gebeurtenissen publiceren op elke openbare WSS-relay',
+  extension_permission_notifications_send_user_notification:
+    'Je meldingen sturen via e-mail, Nostr of Telegram',
+  extension_permission_messaging_send_email:
+    'E-mails sturen naar adressen die de extensie kiest',
+  extension_permission_messaging_send_nostr_dm:
+    'Nostr-privéberichten sturen naar openbare sleutels die de extensie kiest',
+  extension_permission_messaging_send_telegram_message:
+    'Berichten sturen naar Telegram-chats die de extensie kiest'
 }
