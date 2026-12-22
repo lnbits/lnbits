@@ -94,12 +94,9 @@ class ExtensionWebsocketAPI:
     )
     async def close(self, request: WebsocketConnectionId) -> WebsocketCloseResponse:
         user = self._outbound_user()
-        # Persisted internal IDs can outlive a process or a revoked grant.
-        # Nothing needs to be opened or authorized to discard a stale ID.
-        if (
-            request.connection_id.startswith("internal-")
-            and request.connection_id not in outbound_websockets.connections
-        ):
+        # A provider change can retire either kind of persisted ID after a
+        # restart or revocation. No live socket is touched in this case.
+        if request.connection_id not in outbound_websockets.connections:
             return WebsocketCloseResponse(closed=False)
         self._require_connection_permission(request.connection_id)
         await outbound_websockets.close(

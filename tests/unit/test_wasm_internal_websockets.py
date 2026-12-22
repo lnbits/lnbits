@@ -238,6 +238,21 @@ async def test_concurrent_named_open_quota_and_revocation(peers):
 
 
 @pytest.mark.anyio
+async def test_switch_from_stale_external_id_after_restart(peers):
+    stale = {"connectionId": uuid4().hex}
+    api = host()
+    assert await api.invoke("websocket.close", stale) == {"closed": False}
+    with pytest.raises(PermissionError):
+        await api.invoke("websocket.send", {**stale, "text": "blocked"})
+    active = await api.invoke(OPEN, REQUEST)
+    await take(peers, "relay", "connect")
+    await take(peers, "relay", "connected")
+    with pytest.raises(PermissionError):
+        await host(grants=[]).invoke("websocket.close", active)
+    assert await api.invoke("websocket.close", active) == {"closed": True}
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("failure", ["reject", "exception", "timeout"])
 async def test_failed_admission_closes_without_forwarding(peers, failure):
     if failure == "reject":

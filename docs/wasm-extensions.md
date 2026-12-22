@@ -2319,8 +2319,10 @@ and idempotent retries for important messages.
 Revoking a target disconnects that target's connections. Disabling, removing
 or upgrading either extension or shutting down LNbits also ends the link.
 Callbacks require current grants, so cleanup must tolerate a missing close
-event. Closing a stale internal ID returns `closed: false`. Use a scheduled
-named open to re-establish connections and subscriptions after a restart.
+event. Closing an ID that no longer exists returns `closed: false` for both
+internal and external sockets. Live IDs still require the appropriate grant
+and the original owner. Use a scheduled named open to re-establish connections
+and subscriptions after a restart.
 External WSS connections retain their independent grant, TLS and destination
 validation.
 
