@@ -168,7 +168,7 @@ async def test_round_trip_and_identity(peers, user, context):
     admission, options = await take(peers, "relay", "connect")
     assert options["context"] == "websocket-handshake" and admission["token"] is None
     connected, _ = await take(peers, "relay", "connected")
-    assert connected["internalSessionId"] == peers.registry["relay"].session_id
+    assert connected["internalSessionId"]
     client = admission["connectionId"]
     assert client != cid and connected["connectionId"] == client
     assert (await take(peers, "relay", "message"))[0][
@@ -355,3 +355,24 @@ async def test_target_stop_before_admission(peers):
     await clients.stop("relay")
     await asyncio.wait_for(conn.task, 2)
     assert (await take(peers, "shop", "closed"))[0]["code"] == 1008
+
+
+@pytest.mark.anyio
+async def test_restoring_listen_rotates_session_without_reinstall(peers):
+    async def connect(name):
+        opened = await host().invoke(OPEN, {**REQUEST, "name": name})
+        await take(peers, "relay", "connect")
+        event, _ = await take(peers, "relay", "connected")
+        return event["internalSessionId"], sockets.connections[opened["connectionId"]]
+
+    before, first = await connect("one")
+    same, second = await connect("two")
+    assert before == same
+    peers.installed["relay"].permissions = []
+    await clients.stop("relay")
+    await asyncio.wait_for(asyncio.gather(first.task, second.task), 2)
+    for _ in range(2):
+        await take(peers, "shop", "closed")
+    peers.installed["relay"].permissions = [LISTEN]
+    after, _ = await connect("one")
+    assert before != after

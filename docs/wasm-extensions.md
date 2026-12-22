@@ -2301,7 +2301,8 @@ The receiver gets the [usual client events](#serving-websocket-clients) with
 `token: null` during admission and after acceptance. Only internal events have a
 top-level `internalExtensionId` supplied by core. The `connected` event also
 contains `internalSessionId`, an opaque identifier for the receiving extension's
-current registration. Use a changed value to invalidate persisted client IDs.
+current listener lifetime. It changes on restart, upgrade or listen revocation.
+Use a changed value to invalidate persisted client IDs.
 Treat all frame text as untrusted. The receiver uses its own extension storage
 and never acquires the caller's user identity or wallet access.
 

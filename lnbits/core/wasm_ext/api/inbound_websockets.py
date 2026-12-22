@@ -68,6 +68,7 @@ class InboundConnection:
 class InboundWebsockets:
     def __init__(self) -> None:
         self.connections: dict[str, InboundConnection] = {}
+        self._listener_sessions: dict[str, str] = {}
 
     async def serve(self, extension_id: str, websocket: WebSocket) -> None:
         from lnbits.core.services.extensions import resolve_wasm_runtime_limits
@@ -172,6 +173,12 @@ class InboundWebsockets:
             for c in self.connections.values()
             if extension_id is None or c.extension_id == extension_id
         ]
+        # No closed callback is allowed after listen revocation. A fresh
+        # listener generation lets the receiver invalidate persisted IDs.
+        if extension_id is None:
+            self._listener_sessions.clear()
+        else:
+            self._listener_sessions.pop(extension_id, None)
         for conn in clients:
             conn.revoked = True
         if clients:
@@ -229,7 +236,9 @@ class InboundWebsockets:
         if isinstance(conn.websocket, InternalWebsocket):
             fields["internalExtensionId"] = conn.websocket.caller_id
             if event == "connected":
-                fields["internalSessionId"] = conn.websocket.target_session
+                fields["internalSessionId"] = self._listener_sessions.setdefault(
+                    conn.extension_id, uuid4().hex
+                )
         while settings.lnbits_running and not conn.revoked:
             _, handler = await check_inbound_access(conn.extension_id)
             if handler != conn.handler:
