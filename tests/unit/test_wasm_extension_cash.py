@@ -3,7 +3,7 @@ import asyncio
 import pytest
 from pydantic import ValidationError
 
-from lnbits.core.crud.payments import get_payments
+from lnbits.core.crud.payments import get_payments, update_payment
 from lnbits.core.crud.wallets import create_wallet, delete_wallet, get_wallet
 from lnbits.core.models.extensions import ExtensionPermission
 from lnbits.core.models.wallets import WalletType
@@ -129,6 +129,79 @@ async def test_stop_cash_recording_rolls_back(fiat, mocker, stage):
 
     assert not await get_payments(wallet_id=fiat.id)
     notify.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("stage", "error", "committed"),
+    [
+        ("before_commit", asyncio.CancelledError, False),
+        ("during_commit", asyncio.CancelledError, True),
+        ("after_commit", asyncio.CancelledError, True),
+        ("failed_commit", RuntimeError, False),
+    ],
+)
+async def test_cash_notification_at_commit(fiat, mocker, stage, error, committed):
+    mocker.patch(
+        "lnbits.utils.exchange_rates.get_fiat_rate_satoshis", return_value=1000
+    )
+    notify = mocker.patch(
+        "lnbits.task_manager.task_manager.internal_invoice_queue.put_nowait"
+    )
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def settle(*args, conn, **kwargs):
+        await update_payment(*args, conn=conn, **kwargs)
+        if stage == "before_commit":
+            caller = asyncio.current_task()
+            assert caller
+            caller.cancel()
+            return
+        dialect = conn.conn.dialect
+        commit = dialect.do_commit
+
+        def pause_commit(connection):
+            # Intercept only this transaction, leaving invocation cleanup alone.
+            dialect.do_commit = commit
+            if stage == "failed_commit":
+                connection.rollback()
+                raise RuntimeError("Cash commit failed")
+            if stage == "after_commit":
+                commit(connection)
+            entered.set()
+            connection.run_async(lambda _: release.wait())
+            if stage == "during_commit":
+                commit(connection)
+
+        mocker.patch.object(dialect, "do_commit", pause_commit)
+
+    update = mocker.patch(
+        "lnbits.core.services.fiat_providers.update_payment", side_effect=settle
+    )
+    task = asyncio.create_task(record(fiat))
+    try:
+        if committed:
+            await asyncio.wait_for(entered.wait(), timeout=5)
+            for _ in range(2):
+                task.cancel()
+                await asyncio.sleep(0)
+                assert not task.done()
+                notify.assert_not_called()
+            release.set()
+        with pytest.raises(error):
+            await asyncio.wait_for(task, timeout=5)
+    finally:
+        release.set()
+        await asyncio.gather(task, return_exceptions=True)
+
+    assert update.call_args.kwargs["conn"].conn.closed
+    if not committed:
+        assert not await get_payments(wallet_id=fiat.id)
+        notify.assert_not_called()
+        return
+    (payment,) = await get_payments(wallet_id=fiat.id)
+    assert payment.success
+    notify.assert_called_once()
+    assert notify.call_args.args[0].payment_hash == payment.payment_hash
 
 
 @pytest.mark.parametrize(

@@ -1,8 +1,10 @@
+import asyncio
 import hashlib
 import hmac
 import json
 import time
 from base64 import b64encode
+from contextlib import AsyncExitStack, suppress
 
 import httpx
 from loguru import logger
@@ -46,7 +48,8 @@ async def record_cash_payment(
         internal=True,
         extra={"fiat_method": "cash", "internal_memo": internal_memo},
     )
-    async with db.connect(auto_commit=False) as conn:
+    async with AsyncExitStack() as transaction:
+        conn = await transaction.enter_async_context(db.connect(auto_commit=False))
         payment = await create_invoice(
             wallet_id=wallet.id,
             amount=amount,
@@ -62,7 +65,26 @@ async def record_cash_payment(
             payment, new_checking_id=f"internal_{payment.checking_id}", conn=conn
         )
 
-    task_manager.internal_invoice_queue.put_nowait(payment)
+        caller = asyncio.current_task()
+
+        async def commit_and_notify() -> None:
+            # Leave the stack open for rollback if cancelled before commit starts.
+            if caller and caller.cancelling():
+                raise asyncio.CancelledError
+            await transaction.aclose()
+            task_manager.internal_invoice_queue.put_nowait(payment)
+
+        worker = asyncio.create_task(commit_and_notify())
+        try:
+            await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            # Resolve the commit even if the caller is cancelled again.
+            while not worker.done():
+                with suppress(asyncio.CancelledError, Exception):
+                    await asyncio.shield(worker)
+            if not worker.cancelled():
+                worker.exception()
+            raise
     return payment
 
 
