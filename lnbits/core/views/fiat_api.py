@@ -12,7 +12,7 @@ from lnbits.core.models.wallets import WalletTypeInfo
 from lnbits.core.services import update_cached_settings
 from lnbits.core.services.fiat_providers import record_cash_payment, test_connection
 from lnbits.decorators import check_account_exists, check_admin, require_admin_key
-from lnbits.fiat import RevolutWallet, StripeWallet, get_fiat_provider
+from lnbits.fiat import RevolutWallet, get_fiat_provider
 from lnbits.fiat.base import (
     CreateFiatSubscription,
     FiatProvider,
@@ -182,35 +182,33 @@ async def connection_token(
 ):
     if settings.is_admin_user(account.id):
         await check_admin(account)
-    elif (
-        provider != "stripe"
-        or not settings.stripe_enabled
-        or account.id not in settings.stripe_limits.allowed_users
-    ):
-        raise HTTPException(
-            HTTPStatus.FORBIDDEN, "User not allowed to use this fiat provider."
-        )
+    else:
+        limits = settings.get_fiat_provider_limits(provider)
+        if (
+            not settings.is_fiat_provider_enabled(provider)
+            or not limits
+            or account.id not in limits.allowed_users
+        ):
+            raise HTTPException(
+                HTTPStatus.FORBIDDEN, "User not allowed to use this fiat provider."
+            )
 
     fiat_provider = await get_fiat_provider(provider)
     if not fiat_provider:
         raise HTTPException(status_code=404, detail="Fiat provider not found")
 
-    if provider != "stripe":
+    if not fiat_provider.supports_connection_token:
         raise HTTPException(
             status_code=400,
             detail=f"Connection tokens are not supported for provider '{provider}'.",
         )
 
-    if not isinstance(fiat_provider, StripeWallet):
-        raise HTTPException(
-            status_code=500, detail="Stripe wallet/provider not configured"
-        )
     try:
         tok = await fiat_provider.create_terminal_connection_token()
         secret = tok.get("secret")
         if not secret:
             raise HTTPException(
-                status_code=502, detail="Stripe returned no connection token"
+                status_code=502, detail="Provider returned no connection token"
             )
         return {"secret": secret}
     except Exception as e:
