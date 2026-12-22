@@ -147,7 +147,8 @@ async def test_fiat_api_connection_token_validates_provider_configuration(
     assert not_found.await_count == 1
 
     unsupported_wallet = mocker.Mock(
-        spec=FiatProvider, supports_connection_token=FiatProvider.supports_connection_token
+        spec=FiatProvider,
+        supports_connection_token=FiatProvider.supports_connection_token,
     )
     unsupported_provider = mocker.patch(
         "lnbits.core.views.fiat_api.get_fiat_provider",
@@ -262,9 +263,7 @@ async def test_fiat_api_connection_token_requires_admin_credentials(
     )
 
     assert response.status_code == 403
-    assert response.json()["detail"] == (
-        "Admin users must have credentials configured."
-    )
+    assert response.json()["detail"] == "Admin users must have credentials configured."
     provider.assert_not_awaited()
 
 
