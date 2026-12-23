@@ -894,6 +894,37 @@ async def test_zbd_preserves_provider_id_and_exact_status(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        (
+            {"status": "completed", "fee": "2000", "preimage": "preimage"},
+            PaymentStatus(paid=True, fee_msat=-2_000, preimage="preimage"),
+        ),
+        ({"status": "completed", "fee": "0"}, PaymentStatus(paid=True, fee_msat=0)),
+        ({"status": "completed"}, PaymentStatus(paid=True)),
+        (
+            {"status": "completed", "fee": "invalid", "preimage": "preimage"},
+            PaymentStatus(paid=True, preimage="preimage"),
+        ),
+        ({"status": "pending", "fee": "2000"}, PaymentStatus(paid=None)),
+        ({"status": "failed", "fee": "2000"}, PaymentStatus(paid=False)),
+    ],
+)
+async def test_zbd_payment_status_preserves_completed_payment_details(
+    mocker: MockerFixture, data: dict, expected: PaymentStatus
+):
+    wallet = object.__new__(ZBDWallet)
+    cast(Any, wallet).client = SimpleNamespace(
+        get=mocker.AsyncMock(return_value=_response(200, json={"data": data}))
+    )
+
+    status = await wallet.get_payment_status("zbd-payment-id")
+
+    assert status == expected
+
+
+@pytest.mark.anyio
 async def test_zbd_terminal_status_does_not_require_provider_id(
     mocker: MockerFixture,
 ):
