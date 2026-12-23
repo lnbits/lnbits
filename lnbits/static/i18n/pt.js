@@ -514,6 +514,7 @@ window.localisation.pt = {
     'Consultar o estado de pagamentos on-chain',
   extension_permission_risk_high: 'Risco alto',
   extension_permission_risk_medium: 'Risco médio',
+  extension_permission_configure: 'Configurar',
   extension_permission_risk_low: 'Risco baixo',
   extension_permission_scheduler_max_jobs_per_user:
     'Máximo de tarefas por utilizador',

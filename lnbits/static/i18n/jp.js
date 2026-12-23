@@ -505,6 +505,7 @@ window.localisation.jp = {
     'オンチェーンの支払い状況を確認する',
   extension_permission_risk_high: '高リスク',
   extension_permission_risk_medium: '中リスク',
+  extension_permission_configure: '設定',
   extension_permission_risk_low: '低リスク',
   extension_permission_scheduler_max_jobs_per_user:
     'ユーザーごとの最大タスク数',

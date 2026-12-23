@@ -715,6 +715,7 @@ window.localisation.fi = {
     'Tarkista lohkoketjumaksujen tila',
   extension_permission_risk_high: 'Suuri riski',
   extension_permission_risk_medium: 'Keskisuuri riski',
+  extension_permission_configure: 'Määritä',
   extension_permission_risk_low: 'Pieni riski',
   extension_permission_scheduler_max_jobs_per_user:
     'Tehtävien enimmäismäärä käyttäjää kohden',

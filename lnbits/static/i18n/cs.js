@@ -505,6 +505,7 @@ window.localisation.cs = {
     'Ověřovat stav plateb na blockchainu',
   extension_permission_risk_high: 'Vysoké riziko',
   extension_permission_risk_medium: 'Střední riziko',
+  extension_permission_configure: 'Nastavit',
   extension_permission_risk_low: 'Nízké riziko',
   extension_permission_scheduler_max_jobs_per_user: 'Maximum úloh na uživatele',
   extension_permission_wallet_list: 'Vypsat peněženky',

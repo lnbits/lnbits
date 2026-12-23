@@ -33,6 +33,12 @@ function editor(policies, editable = true, allowAny = false) {
   }
   instance.httpPermission = component.computed.httpPermission.call(instance)
   return {
+    canConfigureTargets(permission, internalTargets) {
+      return component.methods.isConfigurable.call(
+        {internalTargets},
+        permission
+      )
+    },
     selectInternalTarget(permission, targets, id, enabled) {
       component.methods.setInternalTarget.call(
         {permissions: [permission], internalTargets: targets},
@@ -448,6 +454,8 @@ test('internal WebSocket targets require individual opt-in', async () => {
   const draft = permissions[0]
   assert.equal(draft.policies.length, 0)
   assert.deepEqual(Array.from(internalTargets), ['relay', 'other'])
+  assert.ok(ui.canConfigureTargets(draft, internalTargets))
+  assert.ok(!ui.canConfigureTargets(draft, []))
   assert.equal(page.extensionPermissionsHaveEditableLimits(permissions), true)
   for (const id of ['other', 'relay', 'undeclared']) {
     ui.selectInternalTarget(draft, internalTargets, id, true)
@@ -465,4 +473,38 @@ test('internal WebSocket targets require individual opt-in', async () => {
     ['relay']
   )
   assert.equal(declared.policies.length, 2)
+})
+
+test('Configure badge follows visible editors and their edit permissions', () => {
+  let component
+  const window = {app: {component: (_, options) => (component = options)}}
+  vm.runInNewContext(
+    readFileSync(
+      'lnbits/static/js/components/lnbits-extension-permissions.js',
+      'utf8'
+    ),
+    {window, URL}
+  )
+  const policy = {
+    table: 'logs',
+    source_table: 'orders',
+    source_id_field: 'order_id'
+  }
+  for (const [id, flag] of [
+    ['http.request', 'editableHttpHosts'],
+    ['scheduler.user', 'editableSchedulerUserLimits'],
+    ['ext.storage.append_public', 'editableAppendPublicLimits'],
+    ['websocket.publish', 'editableWebsocketPublishLimits']
+  ]) {
+    const permissions = [{id, policies: [policy]}]
+    if (id === 'websocket.publish')
+      permissions.push({id: 'websocket.subscribe'})
+    const ctx = {permissions, $t: key => key, ...component.methods}
+    const item = () => component.computed.displayItems.call(ctx)[0]
+    assert.ok(!ctx.isConfigurable(item()), id)
+    ctx[flag] = true
+    assert.ok(ctx.isConfigurable(item()), id)
+    permissions[0].policies = []
+    assert.equal(Boolean(ctx.isConfigurable(item())), id === 'http.request', id)
+  }
 })

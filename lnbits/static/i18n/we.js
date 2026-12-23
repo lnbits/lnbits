@@ -508,6 +508,7 @@ window.localisation.we = {
     'Gwirio statws taliadau ar y gadwyn',
   extension_permission_risk_high: 'Risg uchel',
   extension_permission_risk_medium: 'Risg ganolig',
+  extension_permission_configure: 'Ffurfweddu',
   extension_permission_risk_low: 'Risg isel',
   extension_permission_scheduler_max_jobs_per_user:
     'Uchafswm y tasgau fesul defnyddiwr',

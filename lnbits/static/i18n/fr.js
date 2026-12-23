@@ -733,6 +733,7 @@ window.localisation.fr = {
     'Consulter le statut des paiements sur la blockchain',
   extension_permission_risk_high: 'Risque élevé',
   extension_permission_risk_medium: 'Risque moyen',
+  extension_permission_configure: 'Configurer',
   extension_permission_risk_low: 'Risque faible',
   extension_permission_scheduler_max_jobs_per_user:
     'Nombre maximal de tâches par utilisateur',

@@ -497,6 +497,7 @@ window.localisation.kr = {
   extension_permission_onchain_payments_read: '온체인 결제 상태 확인',
   extension_permission_risk_high: '높은 위험',
   extension_permission_risk_medium: '중간 위험',
+  extension_permission_configure: '설정',
   extension_permission_risk_low: '낮은 위험',
   extension_permission_scheduler_max_jobs_per_user: '사용자당 최대 작업 수',
   extension_permission_wallet_list: '지갑 목록 보기',
