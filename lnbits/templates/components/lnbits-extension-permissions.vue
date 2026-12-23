@@ -235,7 +235,13 @@
             </div>
           </div>
         </div>
-        <div v-if="permission.id === 'websocket.connect_internal'">
+        <div
+          v-if="
+            permission.id === 'websocket.connect_internal' &&
+            internalTargets.length
+          "
+          class="lnbits__permission-config q-my-sm"
+        >
           <q-checkbox
             v-for="target in internalTargets"
             :key="target"
