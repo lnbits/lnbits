@@ -506,6 +506,7 @@ window.localisation.pi = {
   extension_permission_onchain_payments_read: 'Check on-chain payment status',
   extension_permission_risk_high: 'High risk',
   extension_permission_risk_medium: 'Medium risk',
+  extension_permission_configure: 'Configure',
   extension_permission_risk_low: 'Low risk',
   extension_permission_scheduler_max_jobs_per_user: 'Max tasks per buccaneer',
   extension_permission_wallet_list: 'List yer wallets',

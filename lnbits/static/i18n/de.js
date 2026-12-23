@@ -724,6 +724,7 @@ window.localisation.de = {
     'Status von On-Chain-Zahlungen prüfen',
   extension_permission_risk_high: 'Hohes Risiko',
   extension_permission_risk_medium: 'Mittleres Risiko',
+  extension_permission_configure: 'Konfigurieren',
   extension_permission_risk_low: 'Geringes Risiko',
   extension_permission_scheduler_max_jobs_per_user:
     'Maximale Aufgaben pro Nutzer',

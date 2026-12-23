@@ -22,10 +22,18 @@
               ></q-badge>
             </q-item-label>
             <div
-              v-if="permission.risk.level !== 'low' || permission.badges.length"
+              v-if="
+                isConfigurable(permission) ||
+                permission.risk.level !== 'low' ||
+                permission.badges.length
+              "
               class="row items-center q-gutter-xs col-auto q-mb-xs"
               style="max-width: 100%"
             >
+              <q-badge v-if="isConfigurable(permission)" color="blue-8">
+                <q-icon name="settings" size="14px" class="q-mr-xs"></q-icon>
+                <span v-text="$t('extension_permission_configure')"></span>
+              </q-badge>
               <q-badge
                 v-for="badge of permission.badges"
                 :key="badge.key"
@@ -76,17 +84,22 @@
               Timezone: <span v-text="policy?.timezone || 'UTC'"></span>
             </div>
             <template v-if="permission.id === 'scheduler.user'">
-              <q-input
+              <div
                 v-if="editableSchedulerUserLimits"
-                v-model.number="policy.max_jobs_per_user"
-                type="number"
-                dense
-                outlined
-                class="q-mt-sm q-mb-sm"
-                style="max-width: 240px"
-                :min="1"
-                :label="$t('extension_permission_scheduler_max_jobs_per_user')"
-              ></q-input>
+                class="lnbits__permission-config q-my-sm"
+              >
+                <q-input
+                  v-model.number="policy.max_jobs_per_user"
+                  type="number"
+                  dense
+                  outlined
+                  style="max-width: 240px"
+                  :min="1"
+                  :label="
+                    $t('extension_permission_scheduler_max_jobs_per_user')
+                  "
+                ></q-input>
+              </div>
               <div v-else>
                 <span
                   v-text="
@@ -153,22 +166,25 @@
               "
             >
               <span v-text="publicAppendPolicySentence(policy)"></span>
-              <q-input
+              <div
                 v-if="editableAppendPublicLimits"
-                v-model.number="policy.rawPolicy.max_rows_per_source"
-                type="number"
-                dense
-                outlined
-                class="q-mt-sm q-mb-sm"
-                style="max-width: 240px"
-                :min="1"
-                :max="maxRowsPerSourceLimit"
-                :label="
-                  $t(
-                    'extension_permission_ext_storage_append_public_max_rows_per_source'
-                  )
-                "
-              ></q-input>
+                class="lnbits__permission-config q-my-sm"
+              >
+                <q-input
+                  v-model.number="policy.rawPolicy.max_rows_per_source"
+                  type="number"
+                  dense
+                  outlined
+                  style="max-width: 240px"
+                  :min="1"
+                  :max="maxRowsPerSourceLimit"
+                  :label="
+                    $t(
+                      'extension_permission_ext_storage_append_public_max_rows_per_source'
+                    )
+                  "
+                ></q-input>
+              </div>
               <ul v-if="policy.allowedFields.length" class="q-pl-md">
                 <li
                   v-for="field of policy.allowedFields"
@@ -193,22 +209,25 @@
               class="text-caption"
               v-text="websocketPublishPolicySentence(policy)"
             ></span>
-            <q-input
+            <div
               v-if="editableWebsocketPublishLimits"
-              v-model.number="policy.rawPolicy.max_messages_per_second"
-              type="number"
-              dense
-              outlined
-              class="q-mt-sm q-mb-sm"
-              style="max-width: 240px"
-              :min="1"
-              :max="maxMessagesPerSecondLimit"
-              :label="
-                $t(
-                  'extension_permission_websocket_publish_max_messages_per_second'
-                )
-              "
-            ></q-input>
+              class="lnbits__permission-config q-my-sm"
+            >
+              <q-input
+                v-model.number="policy.rawPolicy.max_messages_per_second"
+                type="number"
+                dense
+                outlined
+                style="max-width: 240px"
+                :min="1"
+                :max="maxMessagesPerSecondLimit"
+                :label="
+                  $t(
+                    'extension_permission_websocket_publish_max_messages_per_second'
+                  )
+                "
+              ></q-input>
+            </div>
           </div>
         </div>
         <div v-if="permission.extensionAccess.length" class="q-mt-sm">
@@ -230,7 +249,11 @@
             ></q-badge>
           </div>
         </div>
-        <div v-if="permission.id === 'http.request'" class="q-mt-sm">
+        <div
+          v-if="permission.id === 'http.request'"
+          class="q-mt-sm"
+          :class="{'lnbits__permission-config': editableHttpHosts}"
+        >
           <q-checkbox
             v-if="editableHttpHosts || permission.allowAnyHttps"
             dense

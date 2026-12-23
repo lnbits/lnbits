@@ -583,6 +583,7 @@ window.localisation.fo = {
     'Senda beinleiðis Nostr-boð til almennar lyklar, sum ískoytisforritið velur',
   extension_permission_messaging_send_telegram_message:
     'Senda boð til Telegram-samrøður, sum ískoytisforritið velur',
+  extension_permission_configure: 'Stilla inn',
   extension_permission_risk_low: 'Lítil váði',
   extension_permission_risk_medium: 'Miðal váði',
   extension_permission_risk_high: 'Stórur váði',

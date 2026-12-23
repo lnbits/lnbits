@@ -737,6 +737,7 @@ window.localisation.en = {
   extension_permission_onchain_reserve_address_public:
     'Reserve on-chain addresses from public pages',
   extension_permission_onchain_payments_read: 'Check on-chain payment status',
+  extension_permission_configure: 'Configure',
   extension_permission_risk_low: 'Low risk',
   extension_permission_risk_medium: 'Medium risk',
   extension_permission_risk_high: 'High risk',

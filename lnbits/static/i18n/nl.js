@@ -515,6 +515,7 @@ window.localisation.nl = {
     'Status van on-chain betalingen bekijken',
   extension_permission_risk_high: 'Hoog risico',
   extension_permission_risk_medium: 'Gemiddeld risico',
+  extension_permission_configure: 'Instellen',
   extension_permission_risk_low: 'Laag risico',
   extension_permission_scheduler_max_jobs_per_user:
     'Maximaal aantal taken per gebruiker',
