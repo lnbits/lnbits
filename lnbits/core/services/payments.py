@@ -973,7 +973,8 @@ async def _pay_external_invoice(
 
     fee_reserve_msat = fee_reserve(amount_msat, internal=False)
 
-    if looks_like_bolt12_offer(payment.bolt11):
+    is_offer = looks_like_bolt12_offer(payment.bolt11)
+    if is_offer:
         wait_time = settings.lnbits_funding_source_pay_offer_wait_seconds
         task = task_manager.create_task(
             _fundingsource_pay_offer(
@@ -995,12 +996,22 @@ async def _pay_external_invoice(
     # make sure a hold invoice or deferred payment is not blocking the server
     wait_time = max(1, wait_time)
     try:
-        payment_response = await asyncio.wait_for(task.task, timeout=wait_time)
+        # An offer only gets its backend reference from this response,
+        # so the call must not be cancelled when we stop waiting.
+        payment_response = await asyncio.wait_for(
+            asyncio.shield(task.task) if is_offer else task.task,
+            timeout=wait_time,
+        )
     except TimeoutError:
         # return pending payment on timeout
         logger.debug(
             f"payment timeout after {wait_time}s, {checking_id} is still pending"
         )
+        if is_offer:
+            task_manager.create_task(
+                _handle_late_offer_response(payment, task.task),
+                f"late_offer_response_{checking_id}",
+            )
         return payment
 
     return await _handle_external_payment_response(
@@ -1621,3 +1632,22 @@ async def _get_existing_offer_payment(
             status="failed",
         )
     return payment
+
+
+async def _handle_late_offer_response(
+    payment: Payment, pay_offer_task: asyncio.Task
+) -> None:
+    try:
+        payment_response: PaymentResponse = await pay_offer_task
+    except Exception as exc:
+        logger.warning(f"offer payment {payment.checking_id} got no response: {exc}")
+        return
+    current = await get_standalone_payment(
+        payment.checking_id, wallet_id=payment.wallet_id
+    )
+    if not current or not current.pending:
+        return
+    try:
+        await _handle_external_payment_response(current, payment_response)
+    except PaymentError as exc:
+        logger.warning(f"offer payment {payment.checking_id}: {exc.message}")
