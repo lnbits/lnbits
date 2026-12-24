@@ -39,6 +39,7 @@ class StoredPayLinks(BaseModel):
 
 def _validate_lightning_address(value: str) -> LnAddress:
     try:
-        return LnAddress(value)
+        # LUD-16 usernames are lowercase, but people type them with capitals.
+        return LnAddress(value.lower())
     except LnAddressError as exc:
         raise ValueError("Invalid Lightning address.") from exc

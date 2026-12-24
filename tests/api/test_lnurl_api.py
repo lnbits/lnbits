@@ -219,6 +219,33 @@ async def test_lnurl_api_scan_routes_validate_and_forward(mocker):
 
 
 @pytest.mark.anyio
+async def test_lnurl_api_scan_post_accepts_mixed_case_lightning_address(
+    client, inkey_headers_from, mocker
+):
+    pay_response = make_lnurl_pay_response()
+    handle = mocker.patch(
+        "lnbits.core.views.lnurl_api.lnurl_handle",
+        mocker.AsyncMock(return_value=pay_response),
+    )
+
+    response = await client.post(
+        "/api/v1/lnurlscan",
+        json={"lnurl": "SoapMiner@Primal.net"},
+        headers=inkey_headers_from,
+    )
+
+    assert response.status_code == 200, response.text
+    assert handle.await_args.args[0] == "soapminer@primal.net"
+
+    payment = CreateLnurlPayment.model_validate(
+        {"lnurl": "SoapMiner@Primal.net", "amount": 1000}
+    )
+    assert payment.lnurl == "soapminer@primal.net"
+    assert isinstance(payment.lnurl, LnAddress)
+    assert str(payment.lnurl.url) == "https://primal.net/.well-known/lnurlp/soapminer"
+
+
+@pytest.mark.anyio
 async def test_lnurl_api_auth_and_pay_flow(mocker):
     user = await create_user_account(
         Account(
