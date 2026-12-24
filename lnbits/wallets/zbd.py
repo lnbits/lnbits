@@ -202,7 +202,18 @@ class ZBDWallet(Wallet):
             "expired": False,
             "failed": False,
         }
-        return PaymentStatus(paid=statuses.get(data.get("status")))
+        paid = statuses.get(data.get("status"))
+        if not paid:
+            return PaymentStatus(paid=paid)
+
+        fee = data.get("fee")
+        try:
+            fee_msat = -int(fee) if fee is not None else None
+        except (TypeError, ValueError):
+            fee_msat = None
+        return PaymentStatus(
+            paid=True, fee_msat=fee_msat, preimage=data.get("preimage")
+        )
 
     async def paid_invoices_stream(self) -> AsyncGenerator[str, None]:
         self.queue: asyncio.Queue = asyncio.Queue(0)
