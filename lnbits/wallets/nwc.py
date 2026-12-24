@@ -560,6 +560,7 @@ class NWCWallet(Wallet):
         memo: str | None = None,
         description_hash: bytes | None = None,
         unhashed_description: bytes | None = None,
+        expiry: int | None = None,
         **_,
     ) -> InvoiceResponse:
         desc = ""
@@ -579,18 +580,18 @@ class NWCWallet(Wallet):
                     ok=False,
                     error_message="make_invoice is not supported by this NWC service.",
                 )
-            resp = await self.conn.call(
-                "make_invoice",
-                {
-                    "amount": int(amount * 1000),  # nwc uses msats denominations
-                    "description_hash": desc_hash,
-                    "description": desc,
-                },
-            )
+            params: dict[str, Any] = {
+                "amount": int(amount * 1000),  # nwc uses msats denominations
+                "description_hash": desc_hash,
+                "description": desc,
+            }
+            if expiry:
+                params["expiry"] = int(expiry)  # seconds (NIP-47)
+            resp = await self.conn.call("make_invoice", params)
             checking_id = str(resp["payment_hash"])
             payment_request = resp.get("invoice", None)
             created_at = int(resp.get("created_at", time.time()))
-            expires_at = int(resp.get("expires_at", created_at + 3600))
+            expires_at = int(resp.get("expires_at", created_at + (expiry or 3600)))
             if (
                 self.conn.supports_method("lookup_invoice")
                 or self.conn.supports_method("list_transactions")
