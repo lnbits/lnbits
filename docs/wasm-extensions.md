@@ -1062,32 +1062,33 @@ A grant enables a free extension immediately. Paid extensions use the usual
 payment flow. Revoking a grant disables the extension for that account and
 closes its outbound WebSockets.
 
-| Capability                                       | Permission / restriction                                                                     |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| [Image assets](#product-images-in-lnbits-assets) | `assets` for the current extension and account, or public image reads by ID                  |
-| HTTP attachments                                 | `ext.download` on HTTP-mode routes, subject to the route's existing access checks            |
-| Private storage reads and writes                 | `ext.storage.read`, `ext.storage.write`; requires an owner                                   |
-| Atomic extension storage updates                 | `ext.storage.transaction` plus the storage permissions for each call                         |
-| Public reads and public append                   | `ext.storage.read_public`, `ext.storage.append_public`; explicit table/field/source policies |
-| List wallets / read balance                      | `wallet.list`, `wallet.balance.read`; accessible user wallets                                |
-| Read wallet payment history                      | `wallet.payments.read` on a user's wallet with permission to view payments                   |
-| Record received cash                             | `wallet.cash_settlement`; user POST route and owned fiat wallet                              |
-| Refresh payment status                           | `wallet.payments.refresh`; user's wallet with permission to view payments                    |
-| Create invoices and read Lightning addresses     | `wallet.create_invoice` on the user's wallet                                                 |
-| Public invoice creation                          | `wallet.create_invoice_public`; wallet selected through an approved stored source            |
-| Interactive outgoing payments                    | `wallet.pay_invoice`; user's wallet                                                          |
-| Background outgoing payments                     | `wallet.pay_invoice_background` plus an enabled per-wallet user grant                        |
-| Observe additional wallet payments               | `wallet.payments.watch` plus a per-wallet watch grant                                        |
-| Rates, conversions, invoice tools, fee reserves  | `utils.basic`                                                                                |
-| Outbound HTTPS                                   | `http.request`; approved origins and host network restrictions                               |
-| Publish signed Nostr events                      | `nostr.publish`; public WSS relays with host-enforced limits                                 |
-| [Another WASM API](#calling-another-wasm-api)    | `extension.api.request`; approved target/read-write policy and interactive account token     |
-| Core user notifications                          | `notifications.send_user_notification`; resolved user's saved channel settings               |
-| Messages to extension-selected recipients        | [Messaging](#sending-messages) requires a separate grant per channel                         |
-| Server-published channel messages                | `websocket.publish`; approved rate policy                                                    |
-| Outbound WebSocket connections                   | `websocket.connect` in an admin-only extension, with an `events.onWebSocket` handler         |
-| Browser channel access                           | `websocket.subscribe`; parent-managed connection                                             |
-| User / shared schedules                          | `scheduler.user` / `scheduler.extension`; approved handler, cron, timezone                   |
+| Capability                                       | Permission / restriction                                                                                              |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| [Image assets](#product-images-in-lnbits-assets) | `assets` for the current extension and account, or public image reads by ID                                           |
+| HTTP attachments                                 | `ext.download` on HTTP-mode routes, subject to the route's existing access checks                                     |
+| Private storage reads and writes                 | `ext.storage.read`, `ext.storage.write`; requires an owner                                                            |
+| Atomic extension storage updates                 | `ext.storage.transaction` plus the storage permissions for each call                                                  |
+| Public reads and public append                   | `ext.storage.read_public`, `ext.storage.append_public`; explicit table/field/source policies                          |
+| List wallets / read balance                      | `wallet.list`, `wallet.balance.read`; accessible user wallets                                                         |
+| Read wallet payment history                      | `wallet.payments.read` on a user's wallet with permission to view payments                                            |
+| Record received cash                             | `wallet.cash_settlement`; user POST route and owned fiat wallet                                                       |
+| Refresh payment status                           | `wallet.payments.refresh`; user's wallet with permission to view payments                                             |
+| Create invoices and read Lightning addresses     | `wallet.create_invoice` on the user's wallet                                                                          |
+| Public invoice creation                          | `wallet.create_invoice_public`; wallet selected through an approved stored source                                     |
+| Interactive outgoing payments                    | `wallet.pay_invoice`; user's wallet                                                                                   |
+| Background outgoing payments                     | `wallet.pay_invoice_background` plus an enabled per-wallet user grant                                                 |
+| Observe additional wallet payments               | `wallet.payments.watch` plus a per-wallet watch grant                                                                 |
+| Rates, conversions, invoice tools, fee reserves  | `utils.basic`                                                                                                         |
+| Outbound HTTPS                                   | `http.request`; approved origins and host network restrictions                                                        |
+| Publish signed Nostr events                      | `nostr.publish`; public WSS relays with host-enforced limits                                                          |
+| [Another WASM API](#calling-another-wasm-api)    | `extension.api.request`; approved target/read-write policy and interactive account token                              |
+| Core user notifications                          | `notifications.send_user_notification`; resolved user's saved channel settings                                        |
+| Messages to extension-selected recipients        | [Messaging](#sending-messages) requires a separate grant per channel                                                  |
+| Server-published channel messages                | `websocket.publish`; approved rate policy                                                                             |
+| Outbound WebSocket connections                   | `websocket.connect` in an admin-only extension, with an `events.onWebSocket` handler                                  |
+| [Internal WebSockets](#internal-websockets)      | `websocket.connect_internal` in an admin-only extension, with approved target IDs and an `events.onWebSocket` handler |
+| Browser channel access                           | `websocket.subscribe`; parent-managed connection                                                                      |
+| User / shared schedules                          | `scheduler.user` / `scheduler.extension`; approved handler, cron, timezone                                            |
 
 The [download response](#downloadable-files) is available on public, owner-context,
 user and admin HTTP routes only. It adds no host method for events, jobs or sockets.
@@ -1297,18 +1298,21 @@ jobs. See [scheduled work](#scheduled-work) for automatic schedules.
 
 #### Network and WebSockets
 
-| Host method              | Permission              | Contexts               | Ownership and limits                                                                                      |
-| ------------------------ | ----------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------- |
-| `http.request`           | `http.request`          | User, Event, Extension | Approved HTTPS origins or an explicit grant for any public HTTPS destination. Network checks still apply. |
-| `extension.api.request`  | `extension.api.request` | User route             | Requires the user's account token, an enabled WASM target and an approved read/write policy.              |
-| `websocket.publish`      | `websocket.publish`     | All except Handshake   | Publishes to an extension-local channel under the approved rate limit.                                    |
-| `websocket.open`         | `websocket.connect`     | User, Extension        | Opens or reuses a public WSS connection for this user or the extension.                                   |
-| `websocket.send`         | `websocket.connect`     | User, Extension        | Sends on an outbound socket belonging to the same extension and owner.                                    |
-| `websocket.close`        | `websocket.connect`     | User, Extension        | Closes an outbound socket belonging to the same extension and owner.                                      |
-| `websocket.send_client`  | `websocket.listen`      | Extension              | Sends to an accepted client of this extension.                                                            |
-| `websocket.close_client` | `websocket.listen`      | Extension              | Disconnects an accepted client of this extension.                                                         |
+| Host method               | Permission                   | Contexts               | Ownership and limits                                                                                      |
+| ------------------------- | ---------------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------- |
+| `http.request`            | `http.request`               | User, Event, Extension | Approved HTTPS origins or an explicit grant for any public HTTPS destination. Network checks still apply. |
+| `extension.api.request`   | `extension.api.request`      | User route             | Requires the user's account token, an enabled WASM target and an approved read/write policy.              |
+| `websocket.publish`       | `websocket.publish`          | All except Handshake   | Publishes to an extension-local channel under the approved rate limit.                                    |
+| `websocket.open`          | `websocket.connect`          | User, Extension        | Opens or reuses a public WSS connection for this user or the extension.                                   |
+| `websocket.open_internal` | `websocket.connect_internal` | User, Extension        | Queues admission to a declared and approved listener on this LNbits server.                               |
+| `websocket.send`          | Connection grant             | User, Extension        | Sends on an outbound socket belonging to the same extension and owner.                                    |
+| `websocket.close`         | Connection grant             | User, Extension        | Closes an outbound socket belonging to the same extension and owner.                                      |
+| `websocket.send_client`   | `websocket.listen`           | Extension              | Sends to an accepted client of this extension.                                                            |
+| `websocket.close_client`  | `websocket.listen`           | Extension              | Disconnects an accepted client of this extension.                                                         |
 
-`websocket.connect` and `websocket.listen` require an admin-only extension.
+The connection grant is `websocket.connect` for WSS and `websocket.connect_internal`
+for an approved local target. Both grants and `websocket.listen` require an
+admin-only extension. The host checks these grants dynamically for send and close.
 See [networking and live updates](#networking-and-live-updates) for the required
 handlers. The host checks [socket ownership](../lnbits/core/wasm_ext/api/websocket_api.py)
 and [extension API access](../lnbits/core/wasm_ext/client/extensions.py) separately.
@@ -2240,6 +2244,87 @@ Sources: [HTTP client](../lnbits/core/wasm_ext/client/http.py),
 [websocket channels and limits](../lnbits/core/wasm_ext/api/websockets.py),
 [outbound connections](../lnbits/core/wasm_ext/api/outbound_websockets.py),
 [parent bridge](../lnbits/static/js/wasm-extension-component.js).
+
+### Internal WebSockets
+
+Use an internal connection to exchange text with a WASM extension running in the
+same LNbits process. The caller declares its supported extension IDs in its
+manifest and supplies an `events.onWebSocket` export.
+
+```json
+{"id": "websocket.connect_internal", "policies": [{"id": "multirelay"}]}
+```
+
+Select individual targets during installation or later in **Manage → Permissions**.
+The administrator can select only declared IDs. An empty selection denies all
+internal opens. The target needs its normal `websocket.listen` grant and
+`events.onWebSocketClient` handler. It makes the admission decision. No additional
+per-caller grant, network URL, login token or API key is involved.
+
+Import this function on `lnbits:extension/host` alongside the ordinary send and
+close imports. The TypeScript SDK exposes it as `websocket.openInternal`.
+
+```wit
+record internal-request {
+    extension-id: string,
+    name: option<string>,
+}
+record internal-response {
+    connection-id: option<string>,
+    error: option<string>,
+}
+websocket-open-internal: func(request: internal-request) -> internal-response;
+```
+
+```ts
+const {connectionId, error} = await sdk.websocket.openInternal({
+  extensionId: 'multirelay',
+  name: 'merchant-123'
+})
+if (connectionId) await sdk.websocket.send({connectionId, text})
+```
+
+A successful open reserves both quotas and returns a connection ID **before
+admission**. On failure the ID is absent. The error is `unauthorized` for a
+missing caller grant or owner access, `unavailable` for a missing, inactive or
+unapproved listener, `limit` for either socket quota or `conflict` for a reused
+name with a different destination. The host checks authorization before
+looking up the target. Invalid invocation contexts still raise a host error.
+
+Caller ownership, names, quotas and callbacks follow the outbound rules above.
+User routes, user schedules and user-owned socket callbacks share the user's
+connections. Admin routes, shared schedules and extension-owned callbacks use
+the extension's connections. Public routes, invoice events and handshakes
+cannot open or manage these connections. Self-connections are forbidden.
+
+The receiver gets the [usual client events](#serving-websocket-clients) with
+`token: null` during admission and after acceptance. Only internal events have a
+top-level `internalExtensionId` supplied by core. The `connected` event also
+contains `internalSessionId`, an opaque identifier for the receiving extension's
+current listener lifetime. It changes on restart, upgrade or listen revocation.
+Use a changed value to invalidate persisted client IDs.
+Treat all frame text as untrusted. The receiver uses its own extension storage
+and never acquires the caller's user identity or wallet access.
+
+Each direction has an ordered queue of 32 text frames. Sends enqueue without
+waiting for another guest. Oversize frames fail the send. Filling the queue
+and sending another frame closes the link with code 1013. In that case
+`send_client` returns `sent: false` so other clients can continue receiving.
+Normal invocation byte limits and the inbound client rate limit apply.
+Queued messages wait for admission and available execution capacity. The
+handshake times out after ten seconds. A rejected handshake produces an
+outbound `closed` event with code 1008. A failed callback closes the link with 1011. Closing discards undelivered frames, so use application acknowledgments
+and idempotent retries for important messages.
+
+Revoking a target disconnects that target's connections. Disabling, removing
+or upgrading either extension or shutting down LNbits also ends the link.
+Callbacks require current grants, so cleanup must tolerate a missing close
+event. Closing an ID that no longer exists returns `closed: false` for both
+internal and external sockets. Live IDs still require the appropriate grant
+and the original owner. Use a scheduled named open to re-establish connections
+and subscriptions after a restart.
+External WSS connections retain their independent grant, TLS and destination
+validation.
 
 ### Serving WebSocket clients
 

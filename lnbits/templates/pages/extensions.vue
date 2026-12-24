@@ -475,6 +475,7 @@
       <lnbits-extension-permissions
         class="q-mt-md"
         :permissions="permissionGrant.permissions"
+        :internal-targets="g.user.admin ? permissionGrant.internalTargets : []"
         :extensions="extensions"
         :editable-http-hosts="g.user.admin === true"
         :editable-append-public-limits="g.user.admin === true"
@@ -950,6 +951,9 @@
         <lnbits-extension-permissions
           v-else-if="managedExtensionPermissions.extensionPermissions.length"
           :permissions="managedExtensionPermissions.extensionPermissions"
+          :internal-targets="
+            g.user.admin ? managedExtensionPermissions.internalTargets : []
+          "
           :extensions="extensions"
           :editable-http-hosts="g.user.admin === true"
           :editable-append-public-limits="g.user.admin === true"

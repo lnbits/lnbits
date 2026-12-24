@@ -543,6 +543,8 @@ window.localisation.pi = {
     'Show a local camera preview under yer control',
   extension_permission_ui_camera_scan_qr: 'Scan QR codes',
   extension_permission_websocket: 'Use the extension’s WebSockets',
+  extension_permission_websocket_connect_internal:
+    'Connect to selected extensions via internal WebSockets',
   extension_permission_websocket_connect: 'Connect to remote WebSocket servers',
   extension_permission_websocket_listen:
     'Accept incoming WebSocket connections',

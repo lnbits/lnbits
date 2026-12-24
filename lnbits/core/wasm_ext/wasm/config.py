@@ -187,6 +187,7 @@ class WasmExtensionConfig(_StrictWasmModel):
         permissions = {p.id for p in self.permissions}
         for field, callback, permission in (
             ("onWebSocket", self.events.on_websocket, "websocket.connect"),
+            ("onWebSocket", self.events.on_websocket, "websocket.connect_internal"),
             ("onWebSocketClient", self.events.on_websocket_client, "websocket.listen"),
         ):
             if callback is not None and callback not in event_exports:

@@ -528,6 +528,8 @@ window.localisation.kr = {
     '사용자가 제어하는 로컬 카메라 미리보기 표시',
   extension_permission_ui_camera_scan_qr: 'QR 코드 스캔',
   extension_permission_websocket: '확장 기능의 WebSocket 사용',
+  extension_permission_websocket_connect_internal:
+    '내부 WebSocket으로 선택한 확장 기능에 연결',
   extension_permission_websocket_connect: '원격 WebSocket 서버에 연결',
   extension_permission_websocket_listen: '수신 WebSocket 연결 허용',
   extension_permission_websocket_publish: 'WebSocket 메시지 게시',

@@ -158,6 +158,17 @@ class WebsocketOpenRequest(BaseModel):
     name: str | None = Field(None, min_length=1, max_length=128)
 
 
+class WebsocketOpenInternalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    extension_id: str = Field(min_length=1, max_length=128)
+    name: str | None = Field(None, min_length=1, max_length=128)
+
+
+class WebsocketOpenInternalResponse(BaseModel):
+    connection_id: str | None = None
+    error: str | None = None
+
+
 class WebsocketConnectionId(BaseModel):
     connection_id: str
 

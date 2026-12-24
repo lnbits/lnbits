@@ -16,7 +16,12 @@
             >
               <span v-text="permission.label"></span>
               <q-badge
-                v-if="permission.id === 'extension.api.request'"
+                v-if="
+                  [
+                    'extension.api.request',
+                    'websocket.connect_internal'
+                  ].includes(permission.id)
+                "
                 class="q-ml-xs"
                 label="WASM"
               ></q-badge>
@@ -229,6 +234,22 @@
               ></q-input>
             </div>
           </div>
+        </div>
+        <div
+          v-if="
+            permission.id === 'websocket.connect_internal' &&
+            internalTargets.length
+          "
+          class="lnbits__permission-config q-my-sm"
+        >
+          <q-checkbox
+            v-for="target in internalTargets"
+            :key="target"
+            class="q-mr-md"
+            :model-value="permission.badges.some(badge => badge.key === target)"
+            :label="target"
+            @update:model-value="enabled => setInternalTarget(target, enabled)"
+          ></q-checkbox>
         </div>
         <div v-if="permission.extensionAccess.length" class="q-mt-sm">
           <div

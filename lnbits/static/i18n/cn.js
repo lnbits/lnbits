@@ -505,6 +505,8 @@ window.localisation.cn = {
   extension_permission_ui_camera_preview: '显示由你控制的本地摄像头预览',
   extension_permission_ui_camera_scan_qr: '扫描二维码',
   extension_permission_websocket: '使用扩展程序的 WebSocket',
+  extension_permission_websocket_connect_internal:
+    '通过内部 WebSocket 连接到所选扩展程序',
   extension_permission_websocket_connect: '连接远程 WebSocket 服务器',
   extension_permission_websocket_listen: '接受传入的 WebSocket 连接',
   extension_permission_websocket_publish: '发布 WebSocket 消息',

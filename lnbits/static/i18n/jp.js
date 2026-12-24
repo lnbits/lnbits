@@ -542,6 +542,8 @@ window.localisation.jp = {
     'あなたが操作できるカメラのプレビューを端末上に表示する',
   extension_permission_ui_camera_scan_qr: 'QR コードをスキャンする',
   extension_permission_websocket: '拡張機能の WebSocket を使用する',
+  extension_permission_websocket_connect_internal:
+    '内部 WebSocket で選択した拡張機能に接続する',
   extension_permission_websocket_connect: '外部の WebSocket サーバーに接続する',
   extension_permission_websocket_listen: 'WebSocket の着信接続を受け付ける',
   extension_permission_websocket_publish: 'WebSocket メッセージを配信する',

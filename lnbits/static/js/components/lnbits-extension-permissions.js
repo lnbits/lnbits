@@ -117,9 +117,12 @@
       return highRisk(translateFn, 'extension_permission_http_any_warning')
     }
     if (
-      ['http.request', 'websocket.connect', 'websocket.listen'].includes(
-        permission.id
-      )
+      [
+        'http.request',
+        'websocket.connect',
+        'websocket.connect_internal',
+        'websocket.listen'
+      ].includes(permission.id)
     ) {
       return mediumRisk(translateFn)
     }
@@ -181,6 +184,7 @@
       'wallet.list',
       'wallet.balance.read',
       'extension.api.request',
+      'websocket.connect_internal',
       'http.request',
       'nostr.publish',
       'ui.camera.preview',
@@ -373,6 +377,13 @@
       }))
     }
 
+    if (permission.id === 'websocket.connect_internal') {
+      item.badges = (permission.policies || []).map(({id}) => ({
+        key: id,
+        label: extensionDisplayName(extensions, id)
+      }))
+    }
+
     if (permission.id === 'extension.api.request') {
       item.extensionAccess = extensionApiPermissionTargets(
         permission,
@@ -517,6 +528,10 @@
         type: Boolean,
         default: false
       },
+      internalTargets: {
+        type: Array,
+        default: () => []
+      },
       editableHttpHosts: {
         type: Boolean,
         default: false
@@ -539,8 +554,19 @@
       }
     },
     methods: {
+      setInternalTarget(id, enabled) {
+        if (!this.internalTargets.includes(id)) return
+        const permission = this.permissions.find(
+          p => p.id === 'websocket.connect_internal'
+        )
+        const selected = (permission.policies || []).filter(p => p.id !== id)
+        if (enabled) selected.push({id})
+        permission.policies = selected
+      },
       isConfigurable(permission) {
         return (
+          (permission.id === 'websocket.connect_internal' &&
+            this.internalTargets.length > 0) ||
           (this.editableHttpHosts && permission.id === 'http.request') ||
           (this.editableAppendPublicLimits &&
             permission.appendPolicies.length > 0) ||

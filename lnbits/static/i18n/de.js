@@ -763,6 +763,8 @@ window.localisation.de = {
     'Lokale Kameravorschau unter deiner Kontrolle anzeigen',
   extension_permission_ui_camera_scan_qr: 'QR-Codes scannen',
   extension_permission_websocket: 'WebSockets der Erweiterung nutzen',
+  extension_permission_websocket_connect_internal:
+    'Über interne WebSockets mit ausgewählten Erweiterungen verbinden',
   extension_permission_websocket_connect:
     'Mit entfernten WebSocket-Servern verbinden',
   extension_permission_websocket_listen:

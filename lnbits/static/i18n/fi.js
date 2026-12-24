@@ -754,6 +754,8 @@ window.localisation.fi = {
     'Näytä hallinnassasi oleva paikallinen kameran esikatselu',
   extension_permission_ui_camera_scan_qr: 'Skannaa QR-koodeja',
   extension_permission_websocket: 'Käytä laajennuksen WebSocket-yhteyksiä',
+  extension_permission_websocket_connect_internal:
+    'Yhdistä valittuihin laajennuksiin sisäisillä WebSocket-yhteyksillä',
   extension_permission_websocket_connect:
     'Yhdistä ulkoisiin WebSocket-palvelimiin',
   extension_permission_websocket_listen: 'Hyväksy saapuvia WebSocket-yhteyksiä',

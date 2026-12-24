@@ -549,6 +549,8 @@ window.localisation.sk = {
     'Zobraziť miestny náhľad kamery pod vašou kontrolou',
   extension_permission_ui_camera_scan_qr: 'Skenovať QR kódy',
   extension_permission_websocket: 'Používať WebSockety rozšírenia',
+  extension_permission_websocket_connect_internal:
+    'Pripojiť sa k vybraným rozšíreniam cez interný WebSocket',
   extension_permission_websocket_connect:
     'Pripájať sa k vzdialeným serverom WebSocket',
   extension_permission_websocket_listen:

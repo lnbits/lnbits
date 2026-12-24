@@ -21,6 +21,7 @@ _EXTENSION_RUNTIME_PERMISSION_IDS = {
     "wallet.pay_invoice",
     "wallet.pay_invoice_background",
     "wallet.payments.watch",
+    "websocket.connect_internal",
     "websocket.subscribe",
 }
 _RequestModel = TypeVar("_RequestModel", bound=BaseModel)

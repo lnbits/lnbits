@@ -552,6 +552,8 @@ window.localisation.nl = {
     'Een lokaal camerabeeld tonen dat je zelf beheert',
   extension_permission_ui_camera_scan_qr: 'QR-codes scannen',
   extension_permission_websocket: 'WebSockets van de extensie gebruiken',
+  extension_permission_websocket_connect_internal:
+    'Via interne WebSockets verbinding maken met geselecteerde extensies',
   extension_permission_websocket_connect:
     'Verbinding maken met externe WebSocket-servers',
   extension_permission_websocket_listen:

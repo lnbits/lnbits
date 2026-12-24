@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from lnbits.core.wasm_ext.wasm.config import (
     WasmExtensionConfig,
@@ -24,6 +25,7 @@ class WasmExtension:
     world: str
     exports: list[WasmExtensionExport]
     config: WasmExtensionConfig
+    session_id: str = field(default_factory=lambda: uuid4().hex, compare=False)
 
 
 def is_wasm_extension_id(ext_id: str) -> bool:
