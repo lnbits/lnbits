@@ -66,6 +66,7 @@ jobs:
     needs: [ lint ]
     permissions:
       contents: read
+      actions: read
     uses: ./.github/workflows/wasm-releases.yml
 
   regtest:

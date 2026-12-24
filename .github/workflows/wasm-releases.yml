@@ -3,12 +3,43 @@ name: WASM release compatibility
 on:
   workflow_call:
   workflow_dispatch:
+  schedule:
+    - cron: "17 2 * * *"
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      ref: ${{ steps.registry.outputs.ref }}
+      run: ${{ steps.registry.outputs.run }}
+      shards: ${{ steps.registry.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: registry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/wasm/plan.sh
+      # Only a successful workflow can supply the next run's baseline.
+      - uses: actions/upload-artifact@v4
+        if: steps.registry.outputs.marker
+        with:
+          name: ${{ steps.registry.outputs.marker }}
+          path: registry.sha256
+          retention-days: 14
+          overwrite: true
+
   releases:
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    env:
+      REGISTRY_REF: ${{ needs.plan.outputs.ref }}
+      FULL: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.registry.outputs.matrix }}
@@ -19,6 +50,7 @@ jobs:
       - uses: ./.github/actions/prepare
         with:
           python-version: "3.12"
+      - run: bash .github/wasm/test_plan.sh
       - name: Read compatible releases from extensions-dev.json
         id: registry
         run: |
@@ -27,7 +59,9 @@ jobs:
 
   isolated:
     name: wasm / ${{ matrix.id }}
-    needs: releases
+    needs: [plan, releases]
+    env:
+      REGISTRY_REF: ${{ needs.plan.outputs.ref }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -44,16 +78,27 @@ jobs:
           node-version: "24.x"
           npm: true
       - run: npm exec -- playwright install --with-deps chromium
+        if: matrix.suite == 'host'
+
+      - name: Run isolated checks for releases without a supported host runner
+        if: matrix.suite == 'shared'
+        env:
+          ONLY_EXTENSION: ${{ matrix.id }}
+        run: |
+          .venv/bin/python -m playwright install chromium
+          .venv/bin/python -u .github/wasm/shared.py
 
       - name: Check out the tests shipped with the release
+        if: matrix.suite == 'host'
         uses: actions/checkout@v4
         with:
           repository: ${{ matrix.repository }}
           ref: refs/tags/${{ matrix.tag }}
-          path: .ci/extension
+          path: .ci/${{ matrix.id }}
           persist-credentials: false
       - name: Stage the published ZIP for the extension's installer fixture
-        working-directory: .ci/extension
+        if: matrix.suite == 'host'
+        working-directory: .ci/${{ matrix.id }}
         env:
           ID: ${{ matrix.id }}
           VERSION: ${{ matrix.version }}
@@ -77,7 +122,7 @@ jobs:
           persist-credentials: false
       - name: Build the Blesk ATM test signer
         if: matrix.id == 'bleskatm'
-        run: make -C .ci/extension signer LNURL_SOURCE="$GITHUB_WORKSPACE/.ci/lnurl"
+        run: make -C .ci/${{ matrix.id }} signer LNURL_SOURCE="$GITHUB_WORKSPACE/.ci/lnurl"
       - name: Install the FOSSA ATM test proxy
         if: matrix.id == 'fossaatm'
         run: |
@@ -87,17 +132,37 @@ jobs:
           fi
       - name: Install the Nostr Names QR reader
         if: matrix.id == 'nostrnames'
-        working-directory: .ci/extension
+        working-directory: .ci/${{ matrix.id }}
         run: npm ci --ignore-scripts
 
-      - name: Run the extension's FakeWallet and Playwright suite
-        working-directory: .ci/extension
+      - name: Run the extension's host suite
+        if: matrix.suite == 'host'
+        working-directory: .ci/${{ matrix.id }}
         env:
           LNBITS_CORE_PATH: ${{ github.workspace }}
-        run: '"$LNBITS_CORE_PATH/.venv/bin/python" -u dev/host.py'
+          ID: ${{ matrix.id }}
+          VERSION: ${{ matrix.version }}
+        run: |
+          python="$LNBITS_CORE_PATH/.venv/bin/python"
+          case "$ID" in
+            pos|liverooms) "$python" -u test/check_host.py ;;
+            paysplit) "$python" -u dev/host_check.py "dist/$ID-$VERSION.zip" ;;
+            wallet_sweep) "$python" -u dev/test/host_integration.py ;;
+            *) "$python" -u dev/host.py ;;
+          esac
 
   shared:
-    name: All releases on one FakeWallet instance
+    name: ${{ github.event_name == 'pull_request' && format('Smoke shard {0}', matrix.shard) || 'All releases on one FakeWallet instance' }}
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    env:
+      REGISTRY_REF: ${{ needs.plan.outputs.ref }}
+      SHARD: ${{ matrix.shard }}
+      SHARDS: ${{ strategy.job-total }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -107,4 +172,5 @@ jobs:
       - uses: ./.github/actions/prepare
         with:
           python-version: "3.12"
+      - run: .venv/bin/python -m playwright install chromium
       - run: .venv/bin/python -u .github/wasm/shared.py
