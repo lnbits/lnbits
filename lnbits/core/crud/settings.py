@@ -28,7 +28,12 @@ async def get_super_settings() -> SuperSettings | None:
     if data:
         super_user = await get_settings_field("super_user")
         super_user_id = super_user.value if super_user else None
-        settings_dict = {"super_user": super_user_id, **data}
+        # Settings added since the database was created have no row yet. Keep their
+        # running value (from the environment) instead of the class default.
+        unstored = settings.model_dump(
+            include=set(EditableSettings.model_fields) - set(data)
+        )
+        settings_dict = {**unstored, "super_user": super_user_id, **data}
         return dict_to_model(settings_dict, SuperSettings)
     return None
 
