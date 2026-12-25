@@ -1,4 +1,4 @@
-/*! Axios v1.21.1 Copyright (c) 2026 Matt Zabriskie and contributors */
+/*! Axios v1.22.0 Copyright (c) 2026 Matt Zabriskie and contributors */
 (function (global, factory) {
   typeof exports === 'object' && typeof module !== 'undefined' ? module.exports = factory() :
   typeof define === 'function' && define.amd ? define(factory) :
@@ -84,7 +84,7 @@
         }) : AsyncFromSyncIteratorContinuation(n.apply(this.s, arguments));
       },
       throw: function (r) {
-        var n = this.s.return;
+        var n = this.s.throw;
         return void 0 === n ? Promise.reject(r) : AsyncFromSyncIteratorContinuation(n.apply(this.s, arguments));
       }
     }, new AsyncFromSyncIterator(r);
@@ -2166,7 +2166,7 @@
       }
     }]);
   }();
-  AxiosHeaders.accessor(['Content-Type', 'Content-Length', 'Accept', 'Accept-Encoding', 'User-Agent', 'Authorization']);
+  AxiosHeaders.accessor(['Content-Type', 'Content-Length', 'Content-Encoding', 'Accept', 'Accept-Encoding', 'User-Agent', 'Authorization']);
 
   // reserved names hotfix
   utils$1.reduceDescriptors(AxiosHeaders.prototype, function (_ref3, key) {
@@ -2825,8 +2825,10 @@
         var handler = {
           fulfilled: fulfilled,
           rejected: rejected,
-          synchronous: options ? options.synchronous : false,
-          runWhen: options ? options.runWhen : null
+          // Options from a class or template object are read as usual; a value
+          // only inherited from Object.prototype is ignored.
+          synchronous: options && utils$1.hasOwnInPrototypeChain(options, 'synchronous') ? options.synchronous : false,
+          runWhen: options && utils$1.hasOwnInPrototypeChain(options, 'runWhen') ? options.runWhen : null
         };
         var internals = this[$internals];
         if (this.handlers == null) {
@@ -3625,6 +3627,13 @@
     var end = baseURL.length;
     while (end > 0 && baseURL.charCodeAt(end - 1) === 47) {
       end--;
+    }
+    if (end === 0) {
+      // A base made only of slashes points at the root of the current origin.
+      // Drop leading slashes, backslashes, tabs and newlines from the relative
+      // URL as well: URL parsers ignore tabs and newlines and treat '\\' as '/',
+      // so leaving them would turn the result into a protocol-relative URL.
+      return '/' + relativeURL.replace(/^[/\\\t\n\r]+/, '');
     }
     return baseURL.slice(0, end) + '/' + relativeURL.replace(/^\/+/, '');
   }
@@ -4614,6 +4623,11 @@
               case 3:
                 _context4.p = 3;
                 _t2 = _context4.v;
+                // A progress callback can fail while the source iterator is suspended at
+                // a yield. Close it without delaying or replacing the original error.
+                // This return() call has no cancellation reason, so the source's cancel()
+                // receives undefined, as it does from the cancel() hook below.
+                iterator["return"]()["catch"](function () {});
                 _onFinish(_t2);
                 throw _t2;
               case 4:
@@ -4910,7 +4924,7 @@
     return estimateDataURLBytes(fragmentIndex === -1 ? url : url.slice(0, fragmentIndex), estimatePercentDecodedBase64Bytes, /; *base64[\t\n\f\r ]*$/i);
   }
 
-  var VERSION = "1.21.1";
+  var VERSION = "1.22.0";
 
   var DEFAULT_CHUNK_SIZE = 64 * 1024;
   var DEFAULT_REQUEST_OPTIONS = {
@@ -4962,6 +4976,42 @@
       return !!fn.apply(void 0, args);
     } catch (e) {
       return false;
+    }
+  };
+
+  // Marks a probe body's cancellation result as handled. Reads `then` once and
+  // does not go through the global Promise or `Promise.prototype.catch`, so a
+  // rejected cancellation from a custom body cannot surface as an unhandled
+  // rejection.
+  var ignoreRejection = function ignoreRejection(result) {
+    try {
+      if (result !== null && (_typeof(result) === 'object' || typeof result === 'function')) {
+        var then = result.then;
+        if (isFunction(then)) {
+          then.call(result, undefined, utils$1.noop);
+        }
+      }
+    } catch (e) {
+      // Ignored: the cancellation has already been requested.
+    }
+  };
+
+  // On Node.js 22 and older, the body of the throwaway `new Response('')` used by
+  // the response-stream probe leaves its stream's internal closed promise pending
+  // until the stream is cancelled, which async-leak detectors report for every
+  // realm that loads axios. This cleanup runs in `finally`, whether the check
+  // returned or threw, and is best-effort so it never affects the probe result.
+  var cancelProbeBody = function cancelProbeBody(body) {
+    if (body == null) {
+      return;
+    }
+    try {
+      var cancel = body.cancel;
+      if (isFunction(cancel)) {
+        ignoreRejection(cancel.call(body));
+      }
+    } catch (e) {
+      // Ignored: an uncancellable probe body is still a valid probe result.
     }
   };
   var maybeWithAuthCredentials = function maybeWithAuthCredentials(url) {
@@ -5030,12 +5080,17 @@
       });
       var hasContentType = request.headers.has('Content-Type');
       if (request.body != null) {
-        request.body.cancel();
+        ignoreRejection(request.body.cancel());
       }
       return duplexAccessed && !hasContentType;
     });
     var supportsResponseStream = isResponseSupported && isReadableStreamSupported && test(function () {
-      return utils$1.isReadableStream(new Response('').body);
+      var probeBody = new Response('').body;
+      try {
+        return utils$1.isReadableStream(probeBody);
+      } finally {
+        cancelProbeBody(probeBody);
+      }
     });
 
     // Some runtimes reject every explicit cache mode. Use own defaults for both
@@ -5511,6 +5566,27 @@
     }();
   };
   var seedCache = new Map();
+
+  // Every adapter the factory has created. The adapter is cached per
+  // environment, so one created for another environment, such as by
+  // `axios.getAdapter('fetch')` without a config, is still recognized.
+  var createdAdapters = new WeakSet();
+  var createAdapter = function createAdapter(env) {
+    var adapter = factory(env);
+    adapter && createdAdapters.add(adapter);
+    return adapter;
+  };
+
+  /**
+   * Check whether a function was created by the fetch adapter factory.
+   *
+   * @param {*} adapter The value to check
+   *
+   * @returns {boolean} `true` for a built-in fetch adapter
+   */
+  var isFetchAdapter = function isFetchAdapter(adapter) {
+    return createdAdapters.has(adapter);
+  };
   var getFetch = function getFetch(config) {
     var env = Object.create(null);
     var configuredEnv = config && utils$1.hasOwnProp(config, 'env') && config.env;
@@ -5532,7 +5608,7 @@
     while (i--) {
       seed = seeds[i];
       target = map.get(seed);
-      target === undefined && map.set(seed, target = i ? new Map() : factory(env));
+      target === undefined && map.set(seed, target = i ? new Map() : createAdapter(env));
       map = target;
     }
     return target;
@@ -5642,6 +5718,16 @@
   }
 
   /**
+   * Check whether a resolved adapter function is one of the built-in adapters.
+   *
+   * @param {Function} adapter The adapter resolved by `getAdapter`
+   * @returns {boolean} `true` for the built-in `xhr`, `http` or `fetch` adapter
+   */
+  function isBuiltinAdapter(adapter) {
+    return !!adapter && (adapter === knownAdapters.xhr || adapter === knownAdapters.http || isFetchAdapter(adapter));
+  }
+
+  /**
    * Exports Axios adapters and utility to resolve an adapter
    */
   var adapters = {
@@ -5651,11 +5737,63 @@
      */
     getAdapter: getAdapter,
     /**
+     * Check whether a resolved adapter is a built-in one.
+     * @type {Function}
+     */
+    isBuiltinAdapter: isBuiltinAdapter,
+    /**
      * Exposes all known adapters
      * @type {Object<string, Function|Object>}
      */
     adapters: knownAdapters
   };
+
+  /**
+   * Reject a `null` or `undefined` url that a built-in adapter would send
+   * somewhere the caller did not choose.
+   *
+   * With params, the nullish url becomes a query-only url such as `?foo=bar`,
+   * which a browser resolves against the current page. Without params, XHR
+   * requests `./null` or `./undefined` and the Node adapter throws a native
+   * `TypeError`.
+   *
+   * The request still has a destination when `baseURL` is set, or when the Node
+   * HTTP adapter is given a `socketPath`. A caller-supplied adapter handles its
+   * own destination and is not checked.
+   *
+   * `dispatchRequest` and `Axios#getUri` both call this, so `getUri` rejects
+   * exactly the configs that a request would reject. Request interceptors are
+   * not run by `getUri`, so a url that an interceptor would supply is still
+   * missing there. Keep this out of `buildURL` and `buildFullPath`: they only
+   * format urls and have other callers.
+   *
+   * @param {Object} config The merged request config
+   * @param {Function} resolveAdapter Returns the adapter that handles the
+   * request. Called only for a nullish url without `baseURL`, so a usable url
+   * never depends on adapter resolution.
+   *
+   * @returns {void}
+   */
+  function assertValidRequestUrl(config, resolveAdapter) {
+    var url = utils$1.getSafeProp(config, 'url');
+    if (url !== null && url !== undefined) {
+      return;
+    }
+    if (utils$1.getSafeProp(config, 'baseURL')) {
+      return;
+    }
+    var adapter = resolveAdapter();
+
+    // Only the Node HTTP adapter reads socketPath; XHR and fetch ignore it.
+    var httpAdapter = adapters.adapters.http;
+    if (httpAdapter && adapter === httpAdapter && utils$1.getSafeProp(config, 'socketPath')) {
+      return;
+    }
+    if (!adapters.isBuiltinAdapter(adapter)) {
+      return;
+    }
+    throw new AxiosError("Invalid URL: url cannot be ".concat(url === null ? 'null' : 'undefined', " when baseURL is not set"), AxiosError.ERR_INVALID_URL, config);
+  }
 
   /**
    * Throws a `CanceledError` if cancellation has been requested.
@@ -5725,6 +5863,11 @@
       config.headers.setContentType('application/x-www-form-urlencoded', false);
     }
     var adapter = adapters.getAdapter(config.adapter || defaults.adapter, config);
+
+    // Runs after resolution so a custom adapter is recognized in any form.
+    assertValidRequestUrl(config, function () {
+      return adapter;
+    });
     var now = resolveClock();
     var start = now();
     return adapter(config).then(function onAdapterResolution(response) {
@@ -6093,6 +6236,9 @@
       key: "getUri",
       value: function getUri(config) {
         config = mergeConfig(this.defaults, config);
+        assertValidRequestUrl(config, function () {
+          return adapters.getAdapter(config.adapter || defaults.adapter, config);
+        });
         var fullPath = buildFullPath(config.baseURL, config.url, config.allowAbsoluteUrls, config);
         return buildURL(fullPath, config.params, config.paramsSerializer);
       }
