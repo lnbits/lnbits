@@ -9,6 +9,7 @@ from lnbits.core.crud import (
     create_user_extension,
     delete_admin_settings,
     get_account,
+    get_admin_settings,
     get_super_settings,
     get_user_extension,
     get_user_extensions,
@@ -16,6 +17,7 @@ from lnbits.core.crud import (
     update_user_extension,
 )
 from lnbits.core.crud.settings import get_settings_field, set_settings_field
+from lnbits.core.db import db
 from lnbits.core.models import Account
 from lnbits.core.models.extensions import UserExtension
 from lnbits.core.models.users import RegisterUser
@@ -301,6 +303,66 @@ async def test_check_admin_settings_initializes_cache_and_marks_first_install(
         settings.lnbits_data_folder = previous_data_folder
         settings.lnbits_admin_ui = previous_admin_ui
         settings.first_install = previous_first_install
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("env_value", "stored_value", "expected"),
+    [
+        (True, None, True),
+        (False, None, False),
+        (True, False, False),
+        (False, True, True),
+    ],
+)
+async def test_check_admin_settings_uses_env_only_for_unstored_settings(
+    app, settings: Settings, tmp_path, env_value, stored_value, expected
+):
+    """An upgraded database has no row for settings added since it was created."""
+    field = "lnbits_lnurl_allow_private_ips"
+    previous_settings = await get_super_settings()
+    previous_values = {
+        name: getattr(settings, name)
+        for name in (
+            field,
+            "super_user",
+            "lnbits_data_folder",
+            "lnbits_admin_ui",
+            "first_install",
+        )
+    }
+
+    try:
+        await delete_admin_settings()
+        settings.super_user = uuid4().hex
+        settings.lnbits_data_folder = str(tmp_path)
+        settings.lnbits_admin_ui = True
+        await init_admin_settings(settings.super_user)
+        await db.execute(
+            "DELETE FROM system_settings WHERE id = :id AND tag = 'core'",
+            {"id": field},
+        )
+        if stored_value is not None:
+            await set_settings_field(field, stored_value)
+        # what Settings() holds at startup, before the database is read
+        settings.lnbits_lnurl_allow_private_ips = env_value
+
+        await check_admin_settings()
+
+        assert settings.lnbits_lnurl_allow_private_ips is expected
+        admin_settings = await get_admin_settings()
+        assert admin_settings is not None
+        assert admin_settings.lnbits_lnurl_allow_private_ips is expected
+    finally:
+        await delete_admin_settings()
+        if previous_settings:
+            await create_admin_settings(
+                previous_settings.super_user,
+                previous_settings.model_dump(exclude={"super_user"}),
+            )
+            update_cached_settings(previous_settings.model_dump())
+        for name, value in previous_values.items():
+            setattr(settings, name, value)
 
 
 @pytest.mark.anyio

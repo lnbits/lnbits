@@ -130,6 +130,7 @@ The Admin UI is enabled by default on new installs. To change the state:
 
 > [!NOTE]
 > With the Admin UI enabled, config is DB-backed and UI-managed settings ignore .env. Disable it to revert to [.env](../../.env.example) as the single source of truth.
+> A setting that is not in the database yet, for example one added by an update, uses its `.env` value until settings are saved in the Admin UI.
 
 ## Reset to defaults
 
