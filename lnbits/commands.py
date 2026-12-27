@@ -530,7 +530,7 @@ def encrypt_macaroon():
     key = getpass("Enter encryption key: ")
     aes = AESCipher(key.encode())
     try:
-        encrypted_macaroon = aes.encrypt(bytes.fromhex(macaroon))
+        encrypted_macaroon = aes.encrypt(macaroon.encode())
     except Exception as ex:
         click.echo(f"Error encrypting macaroon: {ex}")
         return

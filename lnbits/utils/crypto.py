@@ -57,7 +57,7 @@ class AESCipher:
     def unpad(self, data: bytes) -> bytes:
         padding = data[-1]
         # Ensure padding is within valid range else there is no padding
-        if padding <= 0 or padding >= self.block_size:
+        if padding <= 0 or padding > self.block_size:
             return data
         return data[:-padding]
 

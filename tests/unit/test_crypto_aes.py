@@ -29,6 +29,13 @@ async def test_aes_encrypt_decrypt(key):
     assert original_text == decrypted_text
 
 
+@pytest.mark.parametrize("length", [15, 16, 17, 32])
+def test_aes_encrypt_decrypt_block_size_multiples(length: int):
+    aes = AESCipher("normal_string")
+
+    assert aes.decrypt(aes.encrypt(b"a" * length)) == "a" * length
+
+
 def test_random_secret_and_hash():
     secret, payment_hash = random_secret_and_hash(16)
 
