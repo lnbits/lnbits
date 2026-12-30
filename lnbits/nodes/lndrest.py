@@ -465,7 +465,7 @@ class LndRestNode(Node):
                 payment_hash=_decode_bytes(invoice["r_hash"]),
                 amount=invoice["value_msat"],
                 memo=invoice["memo"],
-                pending=invoice["state"] == "OPEN",
+                pending=invoice["state"] != "SETTLED",
                 paid_at=invoice["settle_date"],
                 expiry=int(invoice["creation_date"]) + int(invoice["expiry"]),
                 preimage=_decode_bytes(invoice["r_preimage"]),
