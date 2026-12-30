@@ -1,6 +1,6 @@
 import pytest
 
-from lnbits.core.crud.payments import get_payments
+from lnbits.core.crud.payments import get_payments, get_payments_history
 from lnbits.core.crud.users import delete_account, get_account
 from lnbits.core.crud.wallets import (
     create_wallet,
@@ -683,6 +683,7 @@ async def test_shared_wallet_receive_permission(from_wallet: Wallet):
     mirror_wallet = await get_wallet(mirror_wallet.id)
     assert mirror_wallet is not None
     assert mirror_wallet.balance == 100000
+    assert await get_payments_history(wallet_id=mirror_wallet.id) == []
 
     share = source_wallet.extra.find_share_for_wallet(mirror_wallet.id)
     assert share is not None
@@ -690,6 +691,9 @@ async def test_shared_wallet_receive_permission(from_wallet: Wallet):
     await update_wallet_share_permissions(source_wallet, share)
     shared_wallet_payments = await get_payments(wallet_id=mirror_wallet.id)
     assert len(shared_wallet_payments) == 2
+    source_history = await get_payments_history(wallet_id=source_wallet.id)
+    assert source_history
+    assert await get_payments_history(wallet_id=mirror_wallet.id) == source_history
 
     # check that paying is still not allowed after adding view permission
     with pytest.raises(

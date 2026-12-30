@@ -254,8 +254,17 @@
         </q-card-section>
       </q-card>
       <lnbits-wallet-charts
+        v-if="
+          !g.wallet.sharedWalletId ||
+          g.wallet.sharePermissions?.includes('view-payments')
+        "
         :payment-filter="paymentFilter"
         :chart-config="chartConfig"
+        :api-url="
+          g.wallet.sharedWalletId
+            ? `/api/v1/payments/stats/daily?wallet_id=${g.wallet.sharedWalletId}`
+            : undefined
+        "
       ></lnbits-wallet-charts>
     </div>
   </div>
