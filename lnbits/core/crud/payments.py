@@ -337,6 +337,15 @@ async def get_payments_history(
     values: dict[str, Any] = {
         "wallet_id": wallet_id,
     }
+    if wallet_id:
+        wallet = await get_wallet(wallet_id, conn=conn)
+        if not wallet or not wallet.can_view_payments:
+            return []
+        balance = wallet.balance_msat
+        values["wallet_id"] = wallet.source_wallet_id
+    else:
+        balance = await get_total_balance(conn=conn)
+
     # count outgoing payments if they are still pending
     where = [f"""
         wallet_id = :wallet_id AND (
@@ -360,14 +369,6 @@ async def get_payments_history(
         """,  # noqa: S608
         filters.values(values),
     )
-    if wallet_id:
-        wallet = await get_wallet(wallet_id, conn=conn)
-        if not wallet or not wallet.can_view_payments:
-            return []
-        balance = wallet.balance_msat
-        values["wallet_id"] = wallet.source_wallet_id
-    else:
-        balance = await get_total_balance(conn=conn)
 
     # since we dont know the balance at the starting point,
     # we take the current balance and walk backwards
