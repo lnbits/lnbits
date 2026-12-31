@@ -42,7 +42,8 @@ window.app.component('lnbits-language-dropdown', {
         {value: 'sk', label: 'Slovensky', display: '🇸🇰 SK'},
         {value: 'kr', label: '한국어', display: '🇰🇷 KR'},
         {value: 'fi', label: 'Suomi', display: '🇫🇮 FI'},
-        {value: 'fo', label: 'Føroyskt', display: '🇫🇴 FO'}
+        {value: 'fo', label: 'Føroyskt', display: '🇫🇴 FO'},
+        {value: 'fa', label: 'فارسی', display: '🇮🇷 FA'}
       ]
     }
   }
