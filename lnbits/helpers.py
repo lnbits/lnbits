@@ -235,7 +235,7 @@ def is_valid_email_address(email: str) -> bool:
 
 
 def is_valid_username(username: str) -> bool:
-    username_regex = r"(?=[a-zA-Z0-9._]{2,20}$)(?!.*[_.]{2})[^_.].*[^_.]"
+    username_regex = r"(?=[a-zA-Z0-9._]{2,20}\Z)(?!.*[_.]{2})[^_.].*[^_.]"
     return re.fullmatch(username_regex, username) is not None
 
 
@@ -253,13 +253,7 @@ def is_valid_external_id(external_id: str) -> bool:
 
 
 def is_valid_pubkey(pubkey: str) -> bool:
-    if len(pubkey) != 64:
-        return False
-    try:
-        int(pubkey, 16)
-        return True
-    except Exception as _:
-        return False
+    return re.fullmatch(r"[0-9a-fA-F]{64}", pubkey) is not None
 
 
 def create_access_token(data: dict, token_expire_minutes: int | None = None) -> str:

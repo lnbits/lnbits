@@ -159,9 +159,15 @@ def test_validation_helpers_valid(value, validator):
     [
         ("alice@example", is_valid_email_address),
         ("_alice", is_valid_username),
+        ("alice\n", is_valid_username),
         ("bad/label", is_valid_label),
         ("contains spaces", is_valid_external_id),
         ("xyz", is_valid_pubkey),
+        ("g" * 64, is_valid_pubkey),
+        ("0x" + "a" * 62, is_valid_pubkey),
+        (" " + "a" * 63, is_valid_pubkey),
+        ("a" * 63 + "\n", is_valid_pubkey),
+        ("a_" * 31 + "aa", is_valid_pubkey),
     ],
 )
 def test_validation_helpers_invalid(value, validator):
